@@ -11,9 +11,24 @@ export const PLAN_PRICES = {
 };
 // حدود رسائل المساعد اليومية حسب الباقة — أرقام اختبارية قابلة للتعديل بعد حساب التكلفة الفعلية.
 export const DAILY_LIMITS = { guest: 10, free: 10, plus: 100, pro: 300, creator: 600 };
+// نماذج المساعد (ديمو). المتحقق حيًا على مفتاح محمود 2026-12-08:
+// gemini-3.5-flash-lite يعمل، gemini-3.5-flash يعمل،
+// gemini-3.1-pro-preview حصته صفر على الطبقة المجانية (يحتاج فوترة مدفوعة)
+// فهو معروض «قريبًا» ومقفل — لا يدخل قائمة السماح ولا يُستدعى أبدًا.
+export const MODELS = {
+  fast: { providerId: 'gemini-3.5-flash-lite', label: 'السريع', available: true },
+  smart: { providerId: 'gemini-3.5-flash', label: 'الذكي', available: true },
+  pro: { providerId: 'gemini-3.1-pro-preview', label: 'الاحترافي', available: false },
+};
+// قائمة سماح صريحة بالموديلين الشغالين فقط — أي موديل آخر يُرفض 400.
+export const ALLOWED_MODELS = ['fast', 'smart'];
+// حد ديمو «الذكي» اليومي فوق حد الباقة العام: زائر 3، free ‏5، plus ‏20.
+// pro/creator بلا سقف إضافي — الذكي ضمن حد باقتهم اليومي (300/600).
+export const SMART_DAILY_LIMITS = { guest: 3, free: 5, plus: 20, pro: null, creator: null };
 // تقدير تكلفة تقريبي لكل رسالة (دولار) لسجل usage_log فقط — رقم مؤقت للمعايرة
 // بعد قياس استهلاك Gemini الفعلي، وليس سعرًا معلنًا للعميل.
 export const EST_COST_PER_MESSAGE = 0.001;
+export const EST_COST_PER_MODEL = { fast: 0.001, smart: 0.004 };
 export const MEMBERSHIP_DAYS = 30;
 
 export function getConfig(env = process.env) {
@@ -206,8 +221,9 @@ export async function usageToday(db, subject, day = todayKey()) {
 }
 
 // زيادة/إنقاص عدّاد اليوم مع تسجيل التكلفة التقديرية. يرجع العدد بعد التعديل.
-export async function bumpUsage(db, { userId = null, subject, delta, day = todayKey() }) {
-  const costDelta = delta > 0 ? EST_COST_PER_MESSAGE : -EST_COST_PER_MESSAGE;
+// costPerMessage يسمح بتقدير مختلف لكل موديل (السريع/الذكي).
+export async function bumpUsage(db, { userId = null, subject, delta, day = todayKey(), costPerMessage = EST_COST_PER_MESSAGE }) {
+  const costDelta = delta > 0 ? costPerMessage : -costPerMessage;
   const updated = await queryRows(db,
     `UPDATE usage_log SET messages = GREATEST(0, messages + $3),
        est_cost = GREATEST(0, est_cost + $4)
@@ -219,7 +235,7 @@ export async function bumpUsage(db, { userId = null, subject, delta, day = today
     const inserted = await queryRows(db,
       `INSERT INTO usage_log (user_id, subject, day, messages, est_cost)
        VALUES ($1,$2,$3,$4,$5) RETURNING messages`,
-      [userId, subject, day, delta, EST_COST_PER_MESSAGE * delta]);
+      [userId, subject, day, delta, costPerMessage * delta]);
     return Number(inserted[0].messages);
   } catch {
     // سباق إدراج متزامن: الصف صار موجودًا، حدّثه.

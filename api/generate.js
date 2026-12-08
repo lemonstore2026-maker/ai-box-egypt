@@ -4,24 +4,31 @@
 //
 // - يقرأ GEMINI_API_KEY من البيئة (لوحة Vercel، لا في الكود ولا السجلات
 //   ولا الردود). غياب المفتاح = 503 برسالة عربية واضحة.
-// - POST { message, history? } فقط. حد الرسالة 2000 حرف، والتاريخ
+// - POST { message, history?, model? } فقط. حد الرسالة 2000 حرف، والتاريخ
 //   الاختياري آخر 8 رسائل كحد أقصى وكل واحدة ≤2000 حرف.
-// - النموذج gemini-3.5-flash-lite (مُتحقق منه حيًا 2026-12-07 على هذا
-//   الحساب عبر MAZ Hub). لا تستخدم نماذج 2.5 ولا أسماء -latest: ترجع 404.
+// - النماذج (ديمو، متحقق حيًا 2026-12-08): fast = gemini-3.5-flash-lite
+//   وsmart = gemini-3.5-flash يعملان؛ pro (gemini-3.1-pro-preview) حصته
+//   صفر على الطبقة المجانية فيُعرض «قريبًا» ولا يدخل قائمة السماح أبدًا.
+//   أي model خارج ALLOWED_MODELS = 400. غياب model = fast (توافق خلفي).
+//   لا تستخدم نماذج 2.5 ولا أسماء -latest: ترجع 404.
 //   المصادقة بترويسة x-goog-api-key. maxOutputTokens مقيد ~600.
-// - الحد اليومي: زائر بلا حساب 10 رسائل/يوم/IP بذاكرة العملية (best effort).
-//   مسجّل دخول (كوكي جلسة + DATABASE_URL مضبوطة): الحد حسب الباقة الفعلية
+// - الحد اليومي العام: زائر 10/IP بذاكرة العملية؛ مسجّل دخول حسب الباقة
 //   (free 10، plus 100، pro 300، creator 600 — أرقام اختبارية في _lib.js)
-//   والعدّاد في usage_log بقاعدة البيانات. عضوية منتهية = حد free.
-//   فشل المزوّد لا يخصم من حد المستخدم في الحالتين.
+//   والعدّاد في usage_log. كل رسالة (سريع أو ذكي) تُحسب من الحد العام.
+// - حد ديمو «الذكي» الإضافي بعدّاد منفصل (subject لاحقته :smart، وللزائر
+//   مفتاح IP منفصل بنفس النمط): زائر 3، free ‏5، plus ‏20 يوميًا؛
+//   pro/creator الذكي ضمن حد باقتهم بلا سقف إضافي.
+//   فشل المزوّد لا يخصم من أي عدّاد.
+// - الرد يحمل model المستخدم وmodels بالمتبقي/الحد لكل موديل.
 // - السجلات: الحالة والأحجام فقط — لا المفتاح ولا محتوى الرسائل أبدًا.
 import {
   getConfig, neonDb, ensureSchema, queryRows, sessionUserId, getMembership,
-  usageToday, bumpUsage, DAILY_LIMITS, clientIp,
+  usageToday, bumpUsage, DAILY_LIMITS, SMART_DAILY_LIMITS, MODELS,
+  ALLOWED_MODELS, EST_COST_PER_MODEL, clientIp,
 } from './_lib.js';
 
-const MODEL = 'gemini-3.5-flash-lite';
-const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
+const geminiUrl = (modelKey) =>
+  `https://generativelanguage.googleapis.com/v1beta/models/${MODELS[modelKey].providerId}:generateContent`;
 
 const MAX_MESSAGE_CHARS = 2000;
 const MAX_HISTORY_ITEMS = 8;
@@ -34,33 +41,35 @@ const SYSTEM_INSTRUCTION = [
   'ردودك عملية ومختصرة ومباشرة، بأمثلة جاهزة للتطبيق عند الحاجة، من غير إطالة.',
   'لو سُئلت عن AI BOX أو الباقات أو الاشتراكات، اشرح بصدق: AI BOX عضوية محتوى وقوالب وتدريب ودعم بالعربي، مع مساعد ذكاء اصطناعي داخل المنصة برصيد استخدام يُشترى مقدمًا بالجنيه. هي ليست اشتراك ChatGPT Plus أو Claude Pro، ولا تبيع حسابات مشتركة أو كلمات مرور؛ من يريد اشتراكًا خارجيًا يشتريه بنفسه من مزوّده. الباقات التجريبية: FREE وPLUS 149 وPRO 349 وCREATOR 699 جنيهًا شهريًا، ورصيد الاستخدام منفصل.',
   'أنت نسخة تجريبية بحد يومي محدود من الرسائل؛ لو احتاج المستخدم أكثر، وجّهه بلطف لقائمة الانتظار أو واتساب في الصفحة.',
+  'النماذج في الديمو: «السريع» للردود اليومية، و«الذكي» لتحليل وكتابة أعمق بحد تجريبي يومي أصغر (أوسع مع الباقات الأعلى)، و«الاحترافي» قريبًا وغير متاح بعد — لا تدّعِ أنه شغال ولا أنك هو إن لم يكن موديلك الحالي.',
   'لا تخترع أسعارًا أو مواعيد أو وعودًا غير ما سبق. لو لا تعرف، قل ذلك واقترح التواصل عبر واتساب.',
 ].join('\n');
 
 // عدّاد زائر بذاكرة العملية: مفتاحه IP وتاريخ اليوم (UTC).
+// عدّاد «الذكي» المنفصل مفتاحه IP + '#smart' بنفس النمط.
 const dailyCounts = new Map();
 
 function todayKey() {
   return new Date().toISOString().slice(0, 10);
 }
 
-function guestUsedToday(ip) {
-  const entry = dailyCounts.get(ip);
+function guestUsedToday(key) {
+  const entry = dailyCounts.get(key);
   if (!entry || entry.day !== todayKey()) return 0;
   return entry.count;
 }
 
-function guestBump(ip, delta) {
+function guestBump(key, delta) {
   const day = todayKey();
-  const entry = dailyCounts.get(ip);
+  const entry = dailyCounts.get(key);
   if (!entry || entry.day !== day) {
-    dailyCounts.set(ip, { day, count: Math.max(0, delta) });
+    dailyCounts.set(key, { day, count: Math.max(0, delta) });
   } else {
     entry.count = Math.max(0, entry.count + delta);
   }
-  if (dailyCounts.size > 5000) {
-    for (const [key, value] of dailyCounts) {
-      if (value.day !== day) dailyCounts.delete(key);
+  if (dailyCounts.size > 10000) {
+    for (const [k, value] of dailyCounts) {
+      if (value.day !== day) dailyCounts.delete(k);
     }
   }
 }
@@ -75,7 +84,17 @@ function validateBody(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return { ok: false, error: 'invalid', message: 'طلب غير صالح.' };
   }
-  const { message, history } = body;
+  const { message, history, model } = body;
+  // قائمة سماح صريحة: fast/smart فقط. الاحترافي (pro) مقفل في الديمو
+  // لأنه يحتاج فوترة مدفوعة — لا يُستدعى ولا يُعدّ متاحًا.
+  if (model !== undefined && !ALLOWED_MODELS.includes(model)) {
+    return {
+      ok: false, error: 'model_not_allowed',
+      message: model === 'pro'
+        ? 'الموديل الاحترافي لسه «قريبًا» ومش متاح في الديمو — جرّب السريع أو الذكي.'
+        : 'موديل غير متاح — اختر السريع أو الذكي.',
+    };
+  }
   if (typeof message !== 'string' || !message.trim()) {
     return { ok: false, error: 'invalid', message: 'اكتب رسالة الأول.' };
   }
@@ -136,9 +155,12 @@ export function makeGenerateHandler({ config = getConfig, dbFactory = neonDb, fe
       return;
     }
 
+    const modelKey = body.model || 'fast';
+    const isSmart = modelKey === 'smart';
+
     // تحديد الحد: حساب مسجّل (قاعدة بيانات) أو زائر (IP بذاكرة العملية).
     const ip = clientIp(req);
-    let account = null; // { db, userId, plan, limit, used }
+    let account = null; // { db, userId, plan, limit, used, smartUsed }
     if (cfg.databaseUrl && cfg.sessionSecret) {
       const uid = sessionUserId(req, cfg.sessionSecret);
       if (uid) {
@@ -152,6 +174,7 @@ export function makeGenerateHandler({ config = getConfig, dbFactory = neonDb, fe
               db, userId: uid, plan,
               limit: DAILY_LIMITS[plan],
               used: await usageToday(db, 'u' + uid),
+              smartUsed: await usageToday(db, 'u' + uid + ':smart'),
             };
           }
         } catch (e) {
@@ -162,17 +185,48 @@ export function makeGenerateHandler({ config = getConfig, dbFactory = neonDb, fe
       }
     }
 
+    const plan = account ? account.plan : 'guest';
     const limit = account ? account.limit : DAILY_LIMITS.guest;
     const used = account ? account.used : guestUsedToday(ip);
+    // حد ديمو الذكي: null يعني ضمن حد الباقة اليومي بلا سقف إضافي (pro/creator).
+    const smartLimit = SMART_DAILY_LIMITS[plan];
+    const smartUsed = account ? account.smartUsed : guestUsedToday(ip + '#smart');
+
+    // المتبقي لكل موديل: السريع من الحد العام المشترك، والذكي من الأصغر
+    // بين سقفه التجريبي والمتبقي العام (أو العام وحده عند غياب السقف).
+    const modelsState = (usedNow, smartUsedNow) => ({
+      fast: { remaining: Math.max(0, limit - usedNow), limit },
+      smart: {
+        remaining: Math.max(0, Math.min(
+          smartLimit === null ? limit : smartLimit - smartUsedNow,
+          limit - usedNow)),
+        limit: smartLimit === null ? limit : smartLimit,
+      },
+    });
+
     if (used >= limit) {
       send(res, 429, {
         error: 'daily_limit',
         message: account
           ? `خلصت حد رسائل باقتك النهاردة (${limit} رسالة). رقّي باقتك أو كلمنا واتساب عشان تكمل.`
           : `خلصت رسائل التجربة النهاردة (${limit} رسائل). انضم لقائمة الانتظار أو كلمنا واتساب عشان تكمل من غير حدود.`,
+        model: modelKey,
         remaining: 0,
         limit,
-        plan: account ? account.plan : 'guest',
+        models: modelsState(used, smartUsed),
+        plan,
+      });
+      return;
+    }
+    if (isSmart && smartLimit !== null && smartUsed >= smartLimit) {
+      send(res, 429, {
+        error: 'smart_daily_limit',
+        message: `خلصت رسائل «الذكي» التجريبية النهاردة (${smartLimit} رسائل) — «السريع» لسه متاح، أو رقّي باقتك لحد أوسع.`,
+        model: modelKey,
+        remaining: 0,
+        limit: smartLimit,
+        models: modelsState(used, smartUsed),
+        plan,
       });
       return;
     }
@@ -186,17 +240,39 @@ export function makeGenerateHandler({ config = getConfig, dbFactory = neonDb, fe
     }
     contents.push({ role: 'user', parts: [{ text: message }] });
 
-    // احجز الرسالة من الحد قبل النداء حتى لا تُستغل الأخطاء للتجاوز،
-    // وأعدها لو فشل المزوّد حتى لا يخسر المستخدم تجربته بسبب عطل عندنا.
+    // احجز الرسالة من الحد العام (وعدّاد الذكي المنفصل إن كان الموديل ذكيًا)
+    // قبل النداء حتى لا تُستغل الأخطاء للتجاوز، وأعدها لو فشل المزوّد
+    // حتى لا يخسر المستخدم تجربته بسبب عطل عندنا.
+    const costPerMessage = EST_COST_PER_MODEL[modelKey];
     let usedAfter = used + 1;
+    let smartUsedAfter = smartUsed + (isSmart ? 1 : 0);
     if (account) {
-      usedAfter = await bumpUsage(account.db, { userId: account.userId, subject: 'u' + account.userId, delta: 1 });
+      usedAfter = await bumpUsage(account.db, {
+        userId: account.userId, subject: 'u' + account.userId, delta: 1, costPerMessage,
+      });
+      if (isSmart) {
+        smartUsedAfter = await bumpUsage(account.db, {
+          userId: account.userId, subject: 'u' + account.userId + ':smart', delta: 1, costPerMessage: 0,
+        });
+      }
     } else {
       guestBump(ip, 1);
+      if (isSmart) guestBump(ip + '#smart', 1);
     }
     const refund = async () => {
-      if (account) await bumpUsage(account.db, { userId: account.userId, subject: 'u' + account.userId, delta: -1 }).catch(() => {});
-      else guestBump(ip, -1);
+      if (account) {
+        await bumpUsage(account.db, {
+          userId: account.userId, subject: 'u' + account.userId, delta: -1, costPerMessage,
+        }).catch(() => {});
+        if (isSmart) {
+          await bumpUsage(account.db, {
+            userId: account.userId, subject: 'u' + account.userId + ':smart', delta: -1, costPerMessage: 0,
+          }).catch(() => {});
+        }
+      } else {
+        guestBump(ip, -1);
+        if (isSmart) guestBump(ip + '#smart', -1);
+      }
     };
 
     const doFetch = fetchImpl || fetch;
@@ -204,7 +280,7 @@ export function makeGenerateHandler({ config = getConfig, dbFactory = neonDb, fe
     const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
     let upstream;
     try {
-      upstream = await doFetch(GEMINI_URL, {
+      upstream = await doFetch(geminiUrl(modelKey), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
         body: JSON.stringify({
@@ -252,9 +328,18 @@ export function makeGenerateHandler({ config = getConfig, dbFactory = neonDb, fe
       return;
     }
 
-    const remaining = Math.max(0, limit - usedAfter);
-    console.log(JSON.stringify({ api: 'aibox-generate', status: 'ok', plan: account ? account.plan : 'guest', msgChars: message.length, outChars: text.length }));
-    send(res, 200, { text, remaining, limit, plan: account ? account.plan : 'guest' });
+    const models = modelsState(usedAfter, smartUsedAfter);
+    console.log(JSON.stringify({ api: 'aibox-generate', status: 'ok', plan, model: modelKey, msgChars: message.length, outChars: text.length }));
+    send(res, 200, {
+      text,
+      model: modelKey,
+      model_label: MODELS[modelKey].label,
+      // remaining/limit للموديل المستخدم (توافق مع الواجهة القديمة).
+      remaining: models[modelKey].remaining,
+      limit: models[modelKey].limit,
+      models,
+      plan,
+    });
   };
 }
 
