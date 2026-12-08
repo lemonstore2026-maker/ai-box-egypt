@@ -1,0 +1,933 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI BOX مصر — كل أدوات الذكاء الاصطناعي في صندوق واحد</title>
+<meta name="description" content="AI BOX: عضوية تجمع مكتبة Prompts عربية، قوالب جاهزة، مساعد ذكاء اصطناعي، تدريب ودعم — لعشرات المهن: مصممين، مسوّقين، فريلانسرز، أصحاب متاجر وأعمال، وغيرهم في مصر والسعودية.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800;900&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#0a0a0f; --bg2:#101018; --card:#15151f; --card2:#1b1b28;
+  --line:#262635; --text:#f4f2ec; --muted:#a7a5b8; --accent:#ffb020;
+  --accent-dark:#1a1200; --radius:16px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{font-family:'Tajawal',system-ui,sans-serif;background:var(--bg);color:var(--text);line-height:1.75;overflow-x:hidden}
+a{color:inherit;text-decoration:none}
+.wrap{max-width:1120px;margin:0 auto;padding:0 20px}
+section{padding:72px 0}
+h1,h2,h3{line-height:1.3;font-weight:800}
+h2{font-size:clamp(26px,4.5vw,38px);margin-bottom:12px}
+.sub{color:var(--muted);font-size:17px;max-width:680px;margin-bottom:36px}
+.accent{color:var(--accent)}
+/* header */
+header{position:sticky;top:0;z-index:50;background:rgba(10,10,15,.88);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.nav{display:flex;align-items:center;justify-content:space-between;padding:14px 0;gap:16px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:900;font-size:22px;letter-spacing:.5px}
+.logo svg{flex:none}
+.logo .box-word{color:var(--accent)}
+.nav-links{display:flex;gap:22px;color:var(--muted);font-weight:500;font-size:15px}
+.nav-links a:hover{color:var(--text)}
+.btn{display:inline-block;background:var(--accent);color:var(--accent-dark);font-weight:800;padding:13px 28px;border-radius:12px;font-size:16px;border:none;cursor:pointer;transition:transform .15s,box-shadow .15s}
+.btn:hover{transform:translateY(-2px);box-shadow:0 8px 28px rgba(255,176,32,.28)}
+.btn-ghost{background:transparent;color:var(--text);border:1px solid var(--line)}
+.btn-ghost:hover{border-color:var(--accent);box-shadow:none}
+.btn-sm{padding:9px 20px;font-size:15px}
+/* hero */
+.hero{padding:84px 0 64px;text-align:center;position:relative}
+.hero::before{content:"";position:absolute;inset:0;background:radial-gradient(560px 300px at 50% -60px,rgba(255,176,32,.16),transparent 70%);pointer-events:none}
+.badge{display:inline-block;border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:999px;padding:6px 16px;font-size:14px;font-weight:500;margin-bottom:22px}
+.badge b{color:var(--accent)}
+.hero h1{font-size:clamp(34px,6.5vw,58px);font-weight:900;max-width:820px;margin:0 auto 18px}
+.hero p{color:var(--muted);font-size:clamp(16px,2.6vw,20px);max-width:680px;margin:0 auto 34px}
+.hero-cta{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+.hero-note{margin-top:20px;color:var(--muted);font-size:14px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;max-width:760px;margin:52px auto 0}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:20px 12px}
+.stat .n{font-size:30px;font-weight:900;color:var(--accent)}
+.stat .l{color:var(--muted);font-size:14px}
+/* grids & cards */
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:28px 24px}
+.card .icon{width:52px;height:52px;border-radius:14px;background:rgba(255,176,32,.12);display:flex;align-items:center;justify-content:center;margin-bottom:16px}
+.card h3{font-size:19px;margin-bottom:8px}
+.card p{color:var(--muted);font-size:15px}
+.alt{background:var(--bg2);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+/* problem / solution */
+.ps{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.ps .card h3{font-size:21px}
+.ps ul{list-style:none;margin-top:10px}
+.ps li{padding:7px 0;color:var(--muted);border-bottom:1px dashed var(--line);font-size:15.5px}
+.ps li:last-child{border-bottom:none}
+.ps li::before{content:"✕ ";color:#ff6b6b;font-weight:800}
+.ps .sol li::before{content:"✓ ";color:var(--accent)}
+/* pricing */
+.pricing{display:grid;grid-template-columns:repeat(auto-fit,minmax(235px,1fr));gap:18px;align-items:stretch}
+.plan{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:30px 24px;display:flex;flex-direction:column;position:relative}
+.plan.hot{border-color:var(--accent);background:linear-gradient(180deg,rgba(255,176,32,.08),var(--card) 45%)}
+.plan .tag{position:absolute;top:-13px;right:22px;background:var(--accent);color:var(--accent-dark);font-size:13px;font-weight:800;border-radius:999px;padding:3px 14px}
+.plan .name{font-weight:900;font-size:18px;letter-spacing:1px}
+.plan .price{font-size:42px;font-weight:900;margin:10px 0 2px}
+.plan .price small{font-size:15px;color:var(--muted);font-weight:500}
+.plan .who{color:var(--muted);font-size:14.5px;margin-bottom:18px}
+.plan ul{list-style:none;flex:1;margin-bottom:24px}
+.plan li{padding:6px 0;color:var(--muted);font-size:15px;border-bottom:1px dashed var(--line)}
+.plan li:last-child{border-bottom:none}
+.plan li::before{content:"✓ ";color:var(--accent);font-weight:800}
+.plan li.no::before{content:"— ";color:var(--muted)}
+.plan .btn{text-align:center;width:100%}
+.notice{margin-top:26px;background:rgba(255,176,32,.07);border:1px solid rgba(255,176,32,.35);border-radius:var(--radius);padding:18px 22px;font-size:15.5px;color:#f0e3c8}
+/* prompts */
+.prompts{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.prompt{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:22px}
+.prompt .cat{display:inline-block;background:rgba(255,176,32,.12);color:var(--accent);font-size:12.5px;font-weight:700;border-radius:999px;padding:2px 12px;margin-bottom:10px}
+.prompt h3{font-size:17px;margin-bottom:8px}
+.prompt p{color:var(--muted);font-size:14.5px;background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:14px;white-space:pre-wrap}
+.copy{background:transparent;border:1px solid var(--line);color:var(--text);font-family:inherit;font-weight:700;font-size:14px;border-radius:10px;padding:8px 18px;cursor:pointer}
+.copy:hover{border-color:var(--accent);color:var(--accent)}
+/* chat demo */
+.chat-box{max-width:760px;margin:0 auto;background:var(--card);border:1px solid var(--line);border-radius:20px;overflow:hidden}
+.chat-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line);background:var(--card2)}
+.chat-head .t{font-weight:800}
+.chat-head .t span{color:var(--accent)}
+.chat-count{color:var(--muted);font-size:13.5px;font-weight:700;white-space:nowrap}
+.chat-count b{color:var(--accent)}
+.chat-msgs{height:380px;overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:12px}
+.msg{max-width:86%;padding:12px 16px;border-radius:16px;font-size:15.5px;white-space:pre-wrap;word-break:break-word}
+.msg.bot{align-self:flex-start;background:var(--bg2);border:1px solid var(--line);border-bottom-right-radius:4px}
+.msg.user{align-self:flex-end;background:var(--accent);color:var(--accent-dark);font-weight:500;border-bottom-left-radius:4px}
+.msg.sys{align-self:center;background:transparent;color:var(--muted);font-size:14px;text-align:center;max-width:100%}
+.msg.sys a{color:var(--accent);font-weight:800;text-decoration:underline}
+.msg.typing{color:var(--muted)}
+.chat-chips{display:flex;gap:8px;flex-wrap:wrap;padding:0 20px 14px}
+.chip{background:transparent;border:1px solid var(--line);color:var(--muted);font-family:inherit;font-size:13.5px;font-weight:700;border-radius:999px;padding:7px 14px;cursor:pointer}
+.chip:hover{border-color:var(--accent);color:var(--accent)}
+.chat-form{display:flex;gap:10px;padding:14px 16px;border-top:1px solid var(--line);background:var(--card2)}
+.chat-form textarea{flex:1;resize:none;max-height:110px;padding:12px 14px}
+.chat-form .btn{flex:none;padding:12px 24px}
+.chat-form .btn:disabled{opacity:.55;cursor:wait;transform:none;box-shadow:none}
+.chat-note{max-width:760px;margin:14px auto 0;color:var(--muted);font-size:13.5px;text-align:center}
+/* faq */
+.faq{max-width:820px}
+details{background:var(--card);border:1px solid var(--line);border-radius:14px;margin-bottom:12px;padding:4px 22px}
+summary{cursor:pointer;font-weight:800;font-size:16.5px;padding:16px 0;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";float:left;color:var(--accent);font-size:22px;font-weight:900}
+details[open] summary::after{content:"–"}
+details p{color:var(--muted);padding-bottom:18px;font-size:15.5px}
+/* form */
+.form-box{max-width:640px;margin:0 auto;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:36px 30px}
+.form-box h2{text-align:center}
+.form-box .sub{text-align:center;margin:0 auto 28px}
+label{display:block;font-weight:700;font-size:15px;margin:16px 0 7px}
+input,select,textarea{width:100%;background:var(--bg2);border:1px solid var(--line);border-radius:11px;color:var(--text);font-family:inherit;font-size:16px;padding:13px 15px}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent)}
+.form-box .btn{width:100%;margin-top:26px;font-size:17px;padding:15px}
+.form-note{text-align:center;color:var(--muted);font-size:13.5px;margin-top:14px}
+/* footer */
+footer{border-top:1px solid var(--line);padding:44px 0 34px;color:var(--muted);font-size:14.5px}
+.foot{display:flex;justify-content:space-between;gap:26px;flex-wrap:wrap;margin-bottom:26px}
+.foot h4{color:var(--text);margin-bottom:10px;font-size:15px}
+.legal{border-top:1px solid var(--line);padding-top:22px;display:grid;grid-template-columns:1fr 1fr;gap:26px}
+.legal h4{color:var(--text);margin-bottom:8px;font-size:15px}
+.copy-line{text-align:center;margin-top:28px;font-size:13.5px}
+.market-switch{display:inline-flex;border:1px solid var(--line);border-radius:999px;padding:3px;background:var(--card);gap:2px}
+.market-switch button{background:transparent;border:none;color:var(--muted);font-family:inherit;font-weight:800;font-size:14px;border-radius:999px;padding:7px 16px;cursor:pointer}
+.market-switch button.active{background:var(--accent);color:var(--accent-dark)}
+.market-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:28px}
+.market-row .lbl{font-weight:800;color:var(--muted);font-size:15px}
+.credit-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-top:18px}
+.credit{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:24px;text-align:center}
+.credit .amt{font-size:34px;font-weight:900;color:var(--accent)}
+.credit .amt small{font-size:15px;color:var(--muted);font-weight:500}
+.credit p{color:var(--muted);font-size:14.5px;margin-top:6px}
+/* professions */
+.prof-tools{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:26px}
+.prof-tools input{max-width:380px;flex:1;min-width:220px}
+.prof-count{color:var(--muted);font-weight:800;font-size:15px}
+.prof-count b{color:var(--accent)}
+.prof-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(255px,1fr));gap:16px}
+.prof{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:24px;display:flex;flex-direction:column}
+.prof h3{font-size:18px;margin-bottom:6px}
+.prof .pain{color:#f0c98a;font-size:14.5px;margin-bottom:12px}
+.prof ul{list-style:none;flex:1;margin-bottom:18px}
+.prof li{padding:5px 0;color:var(--muted);font-size:14.5px;border-bottom:1px dashed var(--line)}
+.prof li:last-child{border-bottom:none}
+.prof li::before{content:"✓ ";color:var(--accent);font-weight:800}
+.prof .copy{align-self:flex-start}
+.prof-empty{color:var(--muted);text-align:center;padding:34px 0;font-size:16px}
+.wa-float{position:fixed;bottom:20px;left:20px;z-index:60;background:#25d366;color:#06281a;font-weight:800;border-radius:999px;padding:13px 22px;box-shadow:0 10px 30px rgba(0,0,0,.45);font-size:15px}
+@media(max-width:760px){
+  .nav-links{display:none}
+  .ps{grid-template-columns:1fr}
+  .legal{grid-template-columns:1fr}
+  section{padding:52px 0}
+  .hero{padding:56px 0 44px}
+}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="#top" aria-label="AI BOX">
+      <svg width="34" height="34" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+        <path d="M24 4 42 14v20L24 44 6 34V14L24 4Z" stroke="#ffb020" stroke-width="3" stroke-linejoin="round"/>
+        <path d="M6 14l18 10 18-10M24 24v20" stroke="#ffb020" stroke-width="3" stroke-linejoin="round"/>
+      </svg>
+      <span>AI&nbsp;<span class="box-word">BOX</span></span>
+    </a>
+    <nav class="nav-links">
+      <a href="#features">ماذا تحصل</a>
+      <a href="#professions">لمن AI BOX؟</a>
+      <a href="#pricing">الباقات</a>
+      <a href="#try">جرّب المساعد</a>
+      <a href="#sample">عينة مجانية</a>
+      <a href="#services">الخدمات</a>
+      <a href="#faq">الأسئلة الشائعة</a>
+    </nav>
+    <div style="display:flex;align-items:center;gap:12px">
+      <div class="market-switch" role="group" aria-label="اختيار السوق">
+        <button type="button" data-market-btn="eg" class="active">مصر</button>
+        <button type="button" data-market-btn="sa">السعودية</button>
+      </div>
+      <a class="btn btn-sm" href="#join">انضم لقائمة الانتظار</a>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+
+<!-- البطل -->
+<section class="hero">
+  <div class="wrap">
+    <span class="badge" data-eg="الإطلاق التجريبي في مصر — عدد محدود من الأعضاء المؤسسين" data-sa="الإطلاق التجريبي في السعودية — عدد محدود من الأعضاء المؤسسين">الإطلاق التجريبي في مصر — <b>عدد محدود من الأعضاء المؤسسين</b></span>
+    <h1>كل أدوات الذكاء الاصطناعي اللي تحتاجها… <span class="accent">في صندوق واحد</span></h1>
+    <p data-eg="عضوية واحدة بالجنيه المصري تجمع مكتبة Prompts عربية جاهزة، قوالب احترافية، مساعد ذكاء اصطناعي، وتدريب ودعم بالعربي — بدل ما تشترك في عشر أدوات وتتوه بينها." data-sa="عضوية واحدة بالريال السعودي تجمع مكتبة Prompts عربية جاهزة، قوالب احترافية، مساعد ذكاء اصطناعي، وتدريب ودعم بالعربي — بدل ما تشترك في عشر أدوات وتتوه بينها.">عضوية واحدة بالجنيه المصري تجمع مكتبة Prompts عربية جاهزة، قوالب احترافية، مساعد ذكاء اصطناعي، وتدريب ودعم بالعربي — بدل ما تشترك في عشر أدوات وتتوه بينها.</p>
+    <div class="hero-cta">
+      <a class="btn" href="#join">احجز مكانك في قائمة الانتظار</a>
+      <a class="btn btn-ghost" href="#try">جرّب المساعد مجانًا</a>
+    </div>
+    <p class="hero-note">من غير دفع الآن — سجّل اهتمامك وهنكلمك على واتساب عند فتح باب العضوية.</p>
+    <div class="stats">
+      <div class="stat"><div class="n">+50</div><div class="l">Prompt عربي عند الإطلاق</div></div>
+      <div class="stat"><div class="n">10+</div><div class="l">قوالب احترافية عند الإطلاق</div></div>
+      <div class="stat"><div class="n" data-start-price>149ج</div><div class="l">تبدأ العضوية شهريًا</div></div>
+      <div class="stat"><div class="n">100%</div><div class="l">محتوى ودعم بالعربي</div></div>
+    </div>
+  </div>
+</section>
+
+<!-- المشكلة والحل -->
+<section class="alt">
+  <div class="wrap">
+    <h2>المشكلة اللي بنحلّها</h2>
+    <p class="sub">أدوات الذكاء الاصطناعي بقت كتير، وكل أداة باشتراك دولاري لوحدها — والنتيجة إنك بتدفع كتير وبتستفيد قليل.</p>
+    <div class="ps">
+      <div class="card">
+        <h3>من غير AI BOX</h3>
+        <ul>
+          <li>اشتراكات متفرقة بالدولار لأدوات ما بتستخدمش نصها</li>
+          <li>Prompts بالإنجليزية ما تناسبش شغلك ولا عملاءك</li>
+          <li>كل مرة تبدأ من الصفر: صياغة، تجربة، وتعديل</li>
+          <li>مفيش حد يشرحلك بالعربي أو يساعدك تختار الأداة الصح</li>
+          <li>عروض «حسابات مشتركة» رخيصة بتنقفل فجأة وتضيع شغلك</li>
+        </ul>
+      </div>
+      <div class="card sol">
+        <h3>مع <span class="accent">AI BOX</span></h3>
+        <ul>
+          <li data-eg="عضوية واحدة بالجنيه المصري ومحتوى مصمم لشغلك" data-sa="عضوية واحدة بالريال السعودي ومحتوى مصمم لشغلك">عضوية واحدة بالجنيه المصري ومحتوى مصمم لشغلك</li>
+          <li>مكتبة Prompts عربية مجرّبة لعشرات المهن والمجالات</li>
+          <li>قوالب جاهزة: عروض أسعار، محتوى، سوشيال ميديا، تقارير</li>
+          <li>تدريب ودعم بالعربي يختصر عليك أسابيع من التجربة</li>
+          <li>نموذج رسمي وآمن — من غير حسابات مشتركة ولا كلمات مرور</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ماذا تحصل -->
+<section id="features">
+  <div class="wrap">
+    <h2>ماذا تحصل عليه في عضويتك؟</h2>
+    <p class="sub">أربع ركائز مصممة تخليك تنجز أسرع من أول يوم — مش مجرد وصول لأداة.</p>
+    <div class="grid">
+      <div class="card">
+        <div class="icon"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#ffb020" stroke-width="2" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13Z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg></div>
+        <h3>مكتبة Prompts عربية</h3>
+        <p>صياغات جاهزة ومجرّبة ومصنفة حسب مجالك، وتكبر كل شهر للتصميم، كتابة المحتوى، التسويق، عروض الأسعار، وخدمة العملاء — انسخ، عدّل، وانجز.</p>
+      </div>
+      <div class="card">
+        <div class="icon"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#ffb020" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg></div>
+        <h3>قوالب وملفات جاهزة</h3>
+        <p>قوالب عروض تقديمية، ملفات شركات، خطط محتوى، وجداول تنظيم عمل — ملفات رقمية جاهزة للتعديل والاستخدام فورًا.</p>
+      </div>
+      <div class="card">
+        <div class="icon"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#ffb020" stroke-width="2" stroke-linecap="round"><path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.5L3 21l2-5.6A8.5 8.5 0 1 1 21 11.5Z"/></svg></div>
+        <h3>مساعد AI داخل المنصة</h3>
+        <p>استخدم نماذج ذكاء اصطناعي من داخل AI BOX برصيد استخدام واضح تدفعه مقدمًا — من غير اشتراكات دولية ولا مفاجآت.</p>
+      </div>
+      <div class="card">
+        <div class="icon"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#ffb020" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg></div>
+        <h3>تدريب ودعم بالعربي</h3>
+        <p>دروس قصيرة عملية، جلسات تدريب جماعية، ودعم فني يرد عليك بالعربي ويساعدك تختار الأداة المناسبة لكل مهمة.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- لمن AI BOX: المهن -->
+<section id="professions" class="alt">
+  <div class="wrap">
+    <h2>لمن AI BOX؟</h2>
+    <p class="sub">مهما كانت مهنتك، غالبًا عندك شغل متكرر بياكل وقتك: صياغة، محتوى، ردود، عروض، تلخيص. دوّر على مهنتك وشوف AI BOX يقدر يعملك إيه — وجرّب Prompt جاهز لمهنتك في المساعد.</p>
+    <div class="prof-tools">
+      <input id="profSearch" type="search" placeholder="اكتب مهنتك… مثال: عقارات، مونتاج، محاسبة" aria-label="ابحث عن مهنتك">
+      <span class="prof-count" id="profCount"></span>
+    </div>
+    <div class="prof-grid" id="profGrid"></div>
+    <p class="prof-empty" id="profEmpty" hidden>مهنتك مش ظاهرة؟ بنضيف مهن جديدة باستمرار — <a href="#join" style="color:var(--accent);font-weight:800">سجّل اهتمامك</a> وقولنا مهنتك وهنجهز لها محتوى.</p>
+  </div>
+</section>
+
+<!-- الباقات -->
+<section id="pricing" class="alt">
+  <div class="wrap">
+    <h2>باقات العضوية</h2>
+    <p class="sub" data-eg="أسعار إطلاق تجريبية بالجنيه المصري، مصممة على قد احتياجك — ابدأ مجانًا وارتقِ لما تحتاج أكثر." data-sa="أسعار إطلاق تجريبية بالريال السعودي، مصممة على قد احتياجك — ابدأ مجانًا وارتقِ لما تحتاج أكثر.">أسعار إطلاق تجريبية بالجنيه المصري، مصممة على قد احتياجك — ابدأ مجانًا وارتقِ لما تحتاج أكثر.</p>
+    <div class="market-row">
+      <span class="lbl">اختر سوقك:</span>
+      <div class="market-switch" role="group" aria-label="اختيار السوق">
+        <button type="button" data-market-btn="eg" class="active">مصر</button>
+        <button type="button" data-market-btn="sa">السعودية</button>
+      </div>
+      <span class="lbl" data-payment-note>الدفع في مصر: InstaPay أو محفظة إلكترونية أو تحويل بنكي.</span>
+    </div>
+    <div class="pricing">
+      <div class="plan">
+        <div class="name">FREE</div>
+        <div class="price" data-price-plan="FREE">0 <small>جنيه</small></div>
+        <p class="who">لتجربة المنصة والتعرف على الأدوات</p>
+        <ul>
+          <li>دليل أدوات الذكاء الاصطناعي</li>
+          <li>20 Prompt جاهزًا</li>
+          <li>مقالات ودروس للمبتدئين</li>
+          <li class="no">من غير رصيد استخدام AI مدفوع</li>
+        </ul>
+        <a class="btn btn-ghost" href="#join" data-plan-key="FREE">ابدأ مجانًا</a>
+      </div>
+      <div class="plan">
+        <div class="name">PLUS</div>
+        <div class="price" data-price-plan="PLUS">149 <small>جنيه / شهر</small></div>
+        <p class="who">للفريلانسرز وصناع المحتوى</p>
+        <ul>
+          <li>مكتبة Prompts كاملة</li>
+          <li>قوالب وملفات جاهزة</li>
+          <li>دروس قصيرة وتحديثات مستمرة</li>
+          <li>دعم فني أساسي بالعربي</li>
+          <li class="no">رصيد استخدام AI يُشترى منفصلًا</li>
+        </ul>
+        <a class="btn btn-ghost" href="#join" data-plan-key="PLUS">اختر PLUS</a>
+      </div>
+      <div class="plan hot">
+        <span class="tag">الأكثر اختيارًا</span>
+        <div class="name">PRO</div>
+        <div class="price" data-price-plan="PRO">349 <small>جنيه / شهر</small></div>
+        <p class="who">للمحترفين وأصحاب الأعمال الصغيرة</p>
+        <ul>
+          <li>كل مزايا PLUS</li>
+          <li>قوالب احترافية متقدمة</li>
+          <li>جلسة تدريب جماعية شهرية</li>
+          <li>أولوية في الدعم</li>
+          <li>خصومات على خدمات التصميم والأتمتة</li>
+          <li class="no">رصيد استخدام AI يُشترى منفصلًا</li>
+        </ul>
+        <a class="btn" href="#join" data-plan-key="PRO">اختر PRO</a>
+      </div>
+      <div class="plan">
+        <div class="name">CREATOR</div>
+        <div class="price" data-price-plan="CREATOR">699 <small>جنيه / شهر</small></div>
+        <p class="who">لصناع المحتوى والفرق الصغيرة</p>
+        <ul>
+          <li>كل مزايا PRO</li>
+          <li>جلسة استشارة جماعية متخصصة</li>
+          <li>قوالب محتوى وتصميم وتسويق</li>
+          <li>Workflows أتمتة جاهزة</li>
+          <li>مراجعة شهرية لطريقة استخدامك للأدوات</li>
+          <li>خصومات أكبر على الخدمات الاحترافية</li>
+        </ul>
+        <a class="btn btn-ghost" href="#join" data-plan-key="CREATOR">اختر CREATOR</a>
+      </div>
+    </div>
+    <div class="notice">
+      <b>توضيح مهم:</b> هذه الباقات هي عضوية في خدمات <b>AI BOX</b> ومحتواه ودعمه، وليست اشتراكات ChatGPT Plus أو Claude Pro أو أي خدمة خارجية. رصيد استخدام نماذج الذكاء الاصطناعي داخل المنصة يُشترى منفصلًا عند الحاجة، ولو عايز اشتراكك الشخصي في أي أداة خارجية بنساعدك تشتريه مباشرة من مزوّد الخدمة نفسه.
+    </div>
+
+    <h3 style="font-size:24px;margin-top:44px">باقات رصيد استخدام الـ AI</h3>
+    <p class="sub" style="margin-bottom:0">الرصيد منفصل عن العضوية: تشتريه مقدمًا وتستخدمه داخل المنصة بسقف واضح، ولما يخلص يقف الاستخدام تلقائيًا — من غير فواتير مفاجئة.</p>
+    <div class="credit-grid">
+      <div class="credit"><div class="amt" data-credit-idx="0">50 <small>جنيه</small></div><p>للبداية والتجربة العملية</p></div>
+      <div class="credit"><div class="amt" data-credit-idx="1">100 <small>جنيه</small></div><p>للاستخدام المنتظم في شغلك</p></div>
+      <div class="credit"><div class="amt" data-credit-idx="2">250 <small>جنيه</small></div><p>للاستخدام المكثف والفرق الصغيرة</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- عينة مجانية -->
+<section id="sample">
+  <div class="wrap">
+    <h2>عينة مجانية: 10 Prompts عربية جاهزة</h2>
+    <p class="sub">دي عينة صغيرة من المكتبة — انسخ أي Prompt وجرّبه بنفسك في أداة الذكاء الاصطناعي اللي تستخدمها. المكتبة الكاملة مصنفة حسب مجالك وتتحدث باستمرار.</p>
+    <div class="prompts" id="promptGrid"></div>
+  </div>
+</section>
+
+<!-- جرّب المساعد -->
+<section id="try">
+  <div class="wrap">
+    <h2>جرّب المساعد بنفسك</h2>
+    <p class="sub">دي نسخة تجريبية من مساعد AI BOX — اسأله عن محتوى، تصميم، عرض سعر، أو أي شغلانة واقفة معاك. ليك 10 رسائل مجانية كل يوم.</p>
+    <div class="chat-box">
+      <div class="chat-head">
+        <div class="t">مساعد <span>AI BOX</span> — تجريبي</div>
+        <div class="chat-count">متبقي النهاردة: <b id="chatRemaining">10</b> رسائل</div>
+      </div>
+      <div class="chat-msgs" id="chatMsgs" aria-live="polite"></div>
+      <div class="chat-chips" id="chatChips">
+        <button class="chip" type="button">اكتب لي 5 أفكار محتوى لصفحة ملابس</button>
+        <button class="chip" type="button">إزاي أكتب عرض سعر لعميل تصميم؟</button>
+        <button class="chip" type="button">إيه الفرق بين AI BOX واشتراك ChatGPT؟</button>
+      </div>
+      <form class="chat-form" id="chatForm">
+        <textarea id="chatInput" rows="1" maxlength="2000" placeholder="اكتب سؤالك هنا… (حد أقصى 2000 حرف)" aria-label="رسالتك للمساعد"></textarea>
+        <button class="btn" id="chatSend" type="submit">ابعت</button>
+      </form>
+    </div>
+    <p class="chat-note">تنبيه خصوصية: رسائلك بتتبعت إلى Google Gemini لمعالجتها وتوليد الرد، فما تكتبش بيانات حساسة. الردود مولّدة بالذكاء الاصطناعي وقد تخطئ — راجعها قبل الاعتماد عليها.</p>
+  </div>
+</section>
+
+<!-- خدمات احترافية -->
+<section id="services" class="alt">
+  <div class="wrap">
+    <h2>خدمات احترافية عند الطلب</h2>
+    <p class="sub">محتاج حد ينفذ بدالك؟ فريق AI BOX بيقدّم خدمات جاهزة بأسعار تُتفق عليها قبل التنفيذ، وأعضاء PRO وCREATOR ليهم خصومات.</p>
+    <div class="grid">
+      <div class="card"><h3>تصميم وهوية بصرية</h3><p>منشورات سوشيال ميديا، هوية بصرية مبسطة، ومواد تسويقية جاهزة للنشر.</p></div>
+      <div class="card"><h3>عروض وملفات شركات</h3><p>عروض تقديمية احترافية وملفات تعريف بالشركة (Company Profile) بمحتوى وتصميم متكامل.</p></div>
+      <div class="card"><h3>كتابة محتوى وسكريبتات</h3><p>محتوى تسويقي، سكريبتات فيديو، ووصف منتجات يبيع — بصوت علامتك التجارية.</p></div>
+      <div class="card"><h3>إعداد أدوات وتدريب</h3><p>إعداد حسابات وأدوات الذكاء الاصطناعي لفريقك، وتدريب فردي أو جماعي على استخدامها عمليًا.</p></div>
+      <div class="card"><h3>أتمتة وWorkflows</h3><p>ربط الأدوات ببعضها وأتمتة المهام المتكررة: ردود، تقارير، وتنظيم ملفات.</p></div>
+      <div class="card"><h3>استشارة اختيار الأدوات</h3><p>جلسة قصيرة نحدد فيها الأدوات والاشتراكات اللي تحتاجها فعلًا — وتوفّر الباقي.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- الأسئلة الشائعة -->
+<section id="faq">
+  <div class="wrap">
+    <h2>الأسئلة الشائعة</h2>
+    <p class="sub">إجابات صريحة قبل ما تسجّل — عشان تعرف بالضبط إنت بتشترك في إيه.</p>
+    <div class="faq">
+      <details>
+        <summary>هل ده اشتراك ChatGPT Plus أو Claude Pro؟</summary>
+        <p>لا. عضوية AI BOX ليست اشتراكًا في أي خدمة خارجية، ولا نبيع حسابات مشتركة أو كلمات مرور. العضوية بتديك مكتبة Prompts وقوالب ودروس ودعم، وإمكانية استخدام مساعد ذكاء اصطناعي داخل منصتنا برصيد تشتريه مقدمًا. ولو عايز ChatGPT Plus أو غيره، بتشتريه بنفسك مباشرة من الشركة صاحبة الخدمة، وإحنا نساعدك في الإعداد والاستخدام.</p>
+      </details>
+      <details>
+        <summary>إزاي بيشتغل رصيد استخدام الـ AI؟</summary>
+        <p data-eg="بتشتري رصيدًا مقدمًا (50 أو 100 أو 250 جنيهًا)، وكل عملية استخدام داخل المنصة تُخصم تكلفتها الفعلية حسب النموذج وحجم النص، مع عرض رصيدك المتبقي بوضوح وسقف استخدام يومي وشهري. لما الرصيد يخلص، الاستخدام بيقف تلقائيًا — مفيش فواتير مفاجئة." data-sa="بتشتري رصيدًا مقدمًا (19 أو 39 أو 99 ريالًا)، وكل عملية استخدام داخل المنصة تُخصم تكلفتها الفعلية حسب النموذج وحجم النص، مع عرض رصيدك المتبقي بوضوح وسقف استخدام يومي وشهري. لما الرصيد يخلص، الاستخدام بيقف تلقائيًا — مفيش فواتير مفاجئة.">بتشتري رصيدًا مقدمًا (50 أو 100 أو 250 جنيهًا)، وكل عملية استخدام داخل المنصة تُخصم تكلفتها الفعلية حسب النموذج وحجم النص، مع عرض رصيدك المتبقي بوضوح وسقف استخدام يومي وشهري. لما الرصيد يخلص، الاستخدام بيقف تلقائيًا — مفيش فواتير مفاجئة.</p>
+      </details>
+      <details>
+        <summary>إيه الفرق بين الباقات؟</summary>
+        <p>FREE للتجربة والتعلم الأساسي. PLUS بتفتح المكتبة والقوالب كاملة مع دعم أساسي. PRO بتضيف قوالب متقدمة وتدريبًا شهريًا وأولوية دعم وخصومات خدمات. CREATOR للفرق وصناع المحتوى: استشارات متخصصة وWorkflows جاهزة ومراجعة شهرية. رصيد استخدام الـ AI منفصل في كل الباقات.</p>
+      </details>
+      <details>
+        <summary>أدفع إزاي؟</summary>
+        <p data-eg="في مصر ومرحلة الإطلاق التجريبي: InstaPay أو محفظة إلكترونية أو تحويل بنكي، وبعد تأكيد الطلب هنبعتلك التفاصيل على واتساب. ومع إثبات الطلب هنفعّل بوابة دفع إلكترونية للدفع المباشر من الموقع." data-sa="في السعودية ومرحلة الإطلاق التجريبي: تحويل بنكي أو رابط دفع نرسله لك بعد تأكيد الطلب على واتساب. ومع إثبات الطلب هنفعّل وسائل دفع محلية إضافية ونعلن عنها قبل اعتمادها.">في مصر ومرحلة الإطلاق التجريبي: InstaPay أو محفظة إلكترونية أو تحويل بنكي، وبعد تأكيد الطلب هنبعتلك التفاصيل على واتساب.</p>
+      </details>
+      <details>
+        <summary>أقدر ألغي في أي وقت؟</summary>
+        <p>أيوه. العضوية شهرية وتقدر توقف التجديد في أي وقت، وتفضل مزاياك شغالة لنهاية الشهر المدفوع. رصيد الـ AI غير المستخدم يفضل في حسابك لاستخدامه لاحقًا وفق الشروط المعلنة عند الشراء.</p>
+      </details>
+      <details>
+        <summary>الصفحة دي بتطلب دفع دلوقتي؟</summary>
+        <p>لا. إحنا في مرحلة الإطلاق التجريبي وجمع قائمة الانتظار: سجّل اهتمامك من النموذج تحت، وهنكلمك على واتساب عند فتح العضوية بعرض الأعضاء المؤسسين. مفيش أي دفع قبل ما نتواصل معاك ونأكد التفاصيل.</p>
+      </details>
+    </div>
+  </div>
+</section>
+
+<!-- نموذج الاهتمام -->
+<section id="join" class="alt">
+  <div class="wrap">
+    <div class="form-box">
+      <h2>انضم لقائمة الانتظار</h2>
+      <p class="sub">سيب بياناتك وهنبعتلك رسالة واتساب جاهزة — اضغط الزر وابعتهالنا، وهنرد عليك بتفاصيل عرض الأعضاء المؤسسين.</p>
+      <form id="interestForm">
+        <label for="fName">الاسم</label>
+        <input id="fName" type="text" placeholder="اسمك الكريم" required>
+        <label for="fField">مجالك</label>
+        <select id="fField">
+          <option>مصمم / صانع محتوى</option>
+          <option>فريلانسر</option>
+          <option>صاحب عمل صغير</option>
+          <option>طالب / باحث</option>
+          <option>موظف / باحث عن عمل</option>
+          <option>أخرى</option>
+        </select>
+        <label for="fPlan">الباقة اللي تهمك</label>
+        <select id="fPlan">
+          <option>لسه بفكّر — عايز أعرف أكثر</option>
+          <option value="FREE">FREE</option>
+          <option value="PLUS">PLUS — 149 جنيه/شهر</option>
+          <option value="PRO">PRO — 349 جنيه/شهر</option>
+          <option value="CREATOR">CREATOR — 699 جنيه/شهر</option>
+          <option>خدمة احترافية (تصميم/تدريب/أتمتة)</option>
+        </select>
+        <label for="fMsg">عايز تستخدم الذكاء الاصطناعي في إيه؟ (اختياري)</label>
+        <textarea id="fMsg" rows="3" placeholder="مثال: كتابة محتوى لصفحتي، عروض أسعار للعملاء، تصميم منشورات…"></textarea>
+        <button class="btn" type="submit">ابعت على واتساب</button>
+        <p class="form-note">بالضغط على الزر هيتفتح واتساب برسالة جاهزة ببياناتك — إنت اللي بتبعتها بنفسك، ومفيش بيانات بتتسجل عندنا قبل كده.</p>
+      </form>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot">
+      <div>
+        <a class="logo" href="#top">
+          <svg width="28" height="28" viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M24 4 42 14v20L24 44 6 34V14L24 4Z" stroke="#ffb020" stroke-width="3" stroke-linejoin="round"/><path d="M6 14l18 10 18-10M24 24v20" stroke="#ffb020" stroke-width="3" stroke-linejoin="round"/></svg>
+          <span>AI&nbsp;<span class="box-word">BOX</span></span>
+        </a>
+        <p style="margin-top:10px;max-width:320px" data-eg="منصة هجينة لعملاء مصر: عضوية محتوى وقوالب، مساعد ذكاء اصطناعي برصيد واضح، وخدمات احترافية — كلها بالعربي." data-sa="منصة هجينة لعملاء السعودية: عضوية محتوى وقوالب، مساعد ذكاء اصطناعي برصيد واضح، وخدمات احترافية — كلها بالعربي.">منصة هجينة لعملاء مصر: عضوية محتوى وقوالب، مساعد ذكاء اصطناعي برصيد واضح، وخدمات احترافية — كلها بالعربي.</p>
+      </div>
+      <div>
+        <h4>روابط سريعة</h4>
+        <p><a href="#features">ماذا تحصل</a><br><a href="#pricing">الباقات</a><br><a href="#sample">عينة مجانية</a><br><a href="#faq">الأسئلة الشائعة</a></p>
+      </div>
+      <div>
+        <h4>تواصل معنا</h4>
+        <p><a href="https://wa.me/201288904626?text=%D8%A3%D9%87%D9%84%D9%8B%D8%A7%D8%8C%20%D8%B9%D8%A7%D9%8A%D8%B2%20%D8%A3%D8%B9%D8%B1%D9%81%20%D8%A3%D9%83%D8%AB%D8%B1%20%D8%B9%D9%86%20AI%20BOX" target="_blank" rel="noopener">واتساب</a><br><a href="#join">قائمة الانتظار</a></p>
+      </div>
+    </div>
+    <div class="legal">
+      <div>
+        <h4>شروط الاستخدام (مختصر)</h4>
+        <p>عضويات AI BOX تمنح حق الوصول لمحتوى المنصة وقوالبها ودعمها طوال فترة الاشتراك، وهي ليست اشتراكات في خدمات خارجية. لا يجوز مشاركة حساب العضوية أو إعادة بيع المحتوى. رصيد استخدام الـ AI يُخصم حسب الاستهلاك الفعلي ويتوقف الاستخدام عند نفاده. الأسعار المعروضة أسعار إطلاق تجريبية قابلة للتعديل قبل فتح باب الدفع، ويُعلن أي تغيير قبل تطبيقه على المشتركين.</p>
+      </div>
+      <div>
+        <h4>سياسة الخصوصية (مختصر)</h4>
+        <p>نجمع أقل قدر ممكن من البيانات: الاسم ووسيلة التواصل وبيانات الاشتراك اللازمة لتقديم الخدمة. لا نبيع بياناتك ولا نشاركها مع طرف ثالث إلا بما يلزم لتشغيل الخدمة أو بموجب القانون. رسائل نموذج الاهتمام تصلنا عبر واتساب بإرسالك أنت، وتقدر تطلب حذف بياناتك في أي وقت بالتواصل معنا.</p>
+      </div>
+    </div>
+    <p class="copy-line">© 2026 AI BOX — جميع الحقوق محفوظة. أسماء ChatGPT وClaude وغيرها علامات تجارية لأصحابها، وذكرها للتوضيح فقط.</p>
+  </div>
+</footer>
+
+<a class="wa-float" href="https://wa.me/201288904626?text=%D8%A3%D9%87%D9%84%D9%8B%D8%A7%D8%8C%20%D8%B9%D8%A7%D9%8A%D8%B2%20%D8%A3%D8%B9%D8%B1%D9%81%20%D8%A3%D9%83%D8%AB%D8%B1%20%D8%B9%D9%86%20AI%20BOX" target="_blank" rel="noopener">كلمنا واتساب</a>
+
+<script>
+var WA_NUMBER = '201288904626';
+
+var PROMPTS = [
+ {cat:'تصميم', title:'بريف تصميم منشور سوشيال ميديا',
+  text:'تصرّف كمدير فني. اكتب لي بريف تصميم كامل لمنشور إنستجرام عن [المنتج/الخدمة] موجّه لـ[الجمهور]: الفكرة البصرية، النص الرئيسي (لا يزيد عن 6 كلمات)، النص المساعد، الألوان المقترحة وسبب اختيارها، وتوزيع العناصر. اديني 3 بدائل مختلفة الأسلوب.'},
+ {cat:'تصميم', title:'أفكار هوية بصرية من الصفر',
+  text:'أنا بأسس مشروع [نوع المشروع] واسمه [الاسم] وجمهوري [الجمهور]. اقترح 3 اتجاهات هوية بصرية مختلفة: شخصية كل اتجاه، لوحة ألوان (مع أكواد HEX)، خطوط عربية مناسبة، وفكرة شعار بسيطة قابلة للتنفيذ. اختم بتوصيتك وأسبابها.'},
+ {cat:'فريلانس', title:'عرض سعر احترافي لعميل',
+  text:'اكتب عرض سعر احترافيًا بالعربية لمشروع [وصف المشروع] لعميل اسمه [اسم العميل]: ملخص الاحتياج، نطاق العمل بالتفصيل، ما لا يشمله العرض، الجدول الزمني، السعر وطريقة الدفع على دفعات، وشروط التعديلات. الأسلوب واثق ومختصر، من غير مبالغة.'},
+ {cat:'فريلانس', title:'رد على عميل بيطلب تخفيض',
+  text:'عميل قال لي: «السعر غالي، ممكن تخفيض؟» عن مشروع [وصف المشروع] بسعر [السعر]. اكتب 3 ردود مهنية بدرجات مختلفة: رد يثبّت السعر مع شرح القيمة، رد يقلل نطاق العمل بدل السعر، ورد يقدم خصمًا مشروطًا بالدفع المقدم. كل رد لا يزيد عن 4 أسطر.'},
+ {cat:'محتوى', title:'خطة محتوى شهر لصفحة',
+  text:'تصرّف كاستراتيجي محتوى. اعمل خطة محتوى 30 يومًا لصفحة [مجال الصفحة] على [المنصة]، جمهورها [الجمهور]: جدول فيه اليوم، نوع المحتوى، الفكرة، والهدف (تفاعل/بيع/ثقة). وزّع بين تعليمي وقصصي وترويجي بنسبة 60/25/15.'},
+ {cat:'محتوى', title:'سكريبت ريلز 30 ثانية',
+  text:'اكتب سكريبت ريلز مدته 30 ثانية عن [الموضوع] لجمهور [الجمهور]: خطّاف قوي في أول 3 ثوانٍ، 3 نقاط سريعة، وخاتمة بدعوة لاتخاذ إجراء. اكتب النص المنطوق والنص اللي يظهر على الشاشة في عمودين، واقترح وصفًا بصريًا لكل مشهد.'},
+ {cat:'أعمال صغيرة', title:'وصف منتج يبيع',
+  text:'اكتب وصفًا تسويقيًا لمنتج [اسم المنتج] مواصفاته: [المواصفات] وسعره [السعر]. الوصف يشمل: عنوانًا جذابًا، فقرة فوائد (مش مواصفات بس)، نقاط سريعة، وردًا على أهم اعتراضين عند العميل. الأسلوب بسيط وقريب من العميل المصري.'},
+ {cat:'أعمال صغيرة', title:'ردود جاهزة لخدمة العملاء',
+  text:'اعمل لي 10 ردود جاهزة مهذبة وقصيرة لصفحة [نوع النشاط] على أكثر الأسئلة تكرارًا: السعر، الشحن ومدته، الاستبدال والاسترجاع، طرق الدفع، وتأخر الرد. كل رد فيه مكان بين قوسين للبيانات المتغيرة، ونبرة ودودة من غير رسمية زايدة.'},
+ {cat:'إنتاجية', title:'تلخيص اجتماع وتحويله لمهام',
+  text:'دي ملاحظات اجتماع: [الصق الملاحظات]. لخّصها في: القرارات المتخذة، المهام ومسؤول كل مهمة وموعدها، والنقاط المعلّقة اللي محتاجة متابعة. لو معلومة ناقصة (مسؤول أو موعد) علّم عليها بـ«غير محدد» بدل ما تخترعها.'},
+ {cat:'إنتاجية', title:'تحسين سيرة ذاتية لوظيفة محددة',
+  text:'دي سيرتي الذاتية: [الصق السيرة] وده وصف الوظيفة اللي هقدّم عليها: [الصق الوصف]. أعد صياغة قسم الخبرات بحيث يبرز الإنجازات القابلة للقياس والكلمات المفتاحية في الوصف، من غير اختراع خبرات مش موجودة، واديني قائمة بالفجوات اللي محتاج أطوّرها.'}
+];
+
+var grid = document.getElementById('promptGrid');
+PROMPTS.forEach(function(p, i){
+  var d = document.createElement('div');
+  d.className = 'prompt';
+  d.innerHTML = '<span class="cat"></span><h3></h3><p></p><button class="copy" type="button">انسخ الـ Prompt</button>';
+  d.querySelector('.cat').textContent = p.cat;
+  d.querySelector('h3').textContent = (i+1) + '. ' + p.title;
+  d.querySelector('p').textContent = p.text;
+  d.querySelector('.copy').addEventListener('click', function(){
+    var btn = this;
+    function done(){ btn.textContent = 'اتنسخ ✓'; setTimeout(function(){ btn.textContent = 'انسخ الـ Prompt'; }, 1800); }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(p.text).then(done).catch(function(){ fallback(); });
+    } else { fallback(); }
+    function fallback(){
+      var ta = document.createElement('textarea');
+      ta.value = p.text; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); done(); } catch(e) {}
+      document.body.removeChild(ta);
+    }
+  });
+  grid.appendChild(d);
+});
+
+// ===== المهن: سجلّ واحد قابل للتوسع =====
+// إضافة مهنة جديدة = سطر واحد هنا، والبطاقة والفلتر وخيارات نموذج الاهتمام تتولد تلقائيًا.
+var PROFESSIONS = [
+ {name:'مصممون', kw:'تصميم جرافيك هوية براندنج', pain:'العميل عايز 3 بدائل «مختلفة تمامًا» قبل بكرة.',
+  uses:['بريفات تصميم وأفكار هوية بصرية بسرعة','نصوص منشورات وإعلانات بصوت البراند','عروض تقديمية تعرض شغلك باحتراف'],
+  prompt:'أنا مصمم جرافيك. اديني 3 أفكار هوية بصرية مختلفة لمشروع قهوة مختصة: شخصية كل فكرة، ألوانها، وفكرة شعار بسيطة.'},
+ {name:'صناع محتوى', kw:'يوتيوب تيك توك ريلز محتوى', pain:'أفكار المحتوى بتخلص أسرع من مواعيد النشر.',
+  uses:['خطط محتوى شهرية بأفكار جاهزة','سكريبتات فيديو بهوك قوي','عناوين ووصف يجذب المشاهدة'],
+  prompt:'أنا صانع محتوى عن الطبخ السريع. اديني خطة 7 أيام ريلز: الفكرة والهوك في أول 3 ثوانٍ لكل فيديو.'},
+ {name:'مونتيرون وفيديو', kw:'مونتاج فيديو إخراج تعديل', pain:'ساعات بتضيع في تفريغ وكتابة وصف وترجمة.',
+  uses:['تفريغ وتلخيص مقابلات طويلة','كتابة تعليق صوتي ونصوص على الشاشة','أفكار قصّات ونسخ قصيرة من فيديو طويل'],
+  prompt:'أنا مونتير. عندي فيديو مقابلة 40 دقيقة عن ريادة الأعمال، اقترح 5 مقاطع قصيرة تصلح ريلز واكتب هوك لكل مقطع.'},
+ {name:'مصورون', kw:'تصوير فوتوغرافي كاميرا جلسات', pain:'تسويق نفسك أصعب من التصوير نفسه.',
+  uses:['وصف باقات جلسات التصوير وبيعها','محتوى إنستجرام يعرض أعمالك','ردود جاهزة على استفسارات الحجز'],
+  prompt:'أنا مصور أفراح. اكتب وصفًا تسويقيًا لباقة تصوير متوسطة يوضح القيمة من غير ما يركز على السعر بس.'},
+ {name:'مسوّقون رقميون', kw:'تسويق إعلانات ممولة حملات', pain:'كل حملة محتاجة نسخ إعلانية جديدة من الصفر.',
+  uses:['نسخ إعلانات بزوايا بيع مختلفة','تحليل منافسين وخطط حملات','تقارير أداء مفهومة للعميل'],
+  prompt:'أنا مسوّق رقمي. اكتب 5 نسخ إعلان فيسبوك لمتجر عطور بزوايا مختلفة: هدية، ثبات، وسعر.'},
+ {name:'مديرو سوشيال ميديا', kw:'سوشيال ميديا إدارة صفحات مجتمع', pain:'تقويم محتوى وردود يومية ما بيخلصوش.',
+  uses:['تقويم محتوى شهري كامل','ردود جاهزة على التعليقات والرسائل','أفكار تفاعل ومسابقات للصفحة'],
+  prompt:'أنا مدير سوشيال ميديا لصفحة مطعم. اعمل تقويم محتوى أسبوع: الفكرة ونوع المنشور وهدف كل يوم.'},
+ {name:'فريلانسرز', kw:'عمل حر مستقل عملاء مشاريع', pain:'عروض الأسعار والمتابعة بياكلوا وقت التنفيذ.',
+  uses:['عروض أسعار احترافية في دقائق','ردود على طلبات التخفيض والتعديلات','رسائل متابعة وتحصيل مهذبة'],
+  prompt:'أنا فريلانسر كتابة محتوى. اكتب عرض سعر لمشروع 20 مقالًا لعميل جديد: النطاق والمدة وطريقة الدفع.'},
+ {name:'أصحاب متاجر إلكترونية', kw:'متجر إلكتروني تجارة منتجات شوبيفاي', pain:'وصف منتجات كتير، وكل وصف شبه التاني.',
+  uses:['وصف منتجات يبيع بفوائد واضحة','ردود خدمة عملاء وشحن واسترجاع','حملات موسمية وعروض جاهزة'],
+  prompt:'عندي متجر إلكتروني لمنتجات العناية بالبشرة. اكتب وصفًا يبيع لسيروم فيتامين سي مع رد على اعتراض السعر.'},
+ {name:'أصحاب أعمال صغيرة', kw:'مشروع صغير شركة إدارة تشغيل', pain:'إنت المدير والتسويق وخدمة العملاء في نفس الوقت.',
+  uses:['محتوى تسويقي ووصف خدمات','تنظيم مهام وتلخيص اجتماعات','قوالب عروض وملف شركة جاهزة'],
+  prompt:'أنا صاحب شركة صيانة تكييف. اكتب 5 أفكار منشورات تجيب عملاء قبل موسم الصيف.'},
+ {name:'مطاعم وكافيهات', kw:'مطعم كافيه أكل منيو ضيافة', pain:'المنيو ثابت والمنشورات بتتكرر كل أسبوع.',
+  uses:['وصف أطباق يشهّي ويبيع','أفكار عروض ومناسبات موسمية','ردود على تقييمات وشكاوى العملاء'],
+  prompt:'عندي كافيه. اكتب وصفًا شهيًا قصيرًا لثلاثة مشروبات صيفية جديدة واقترح عرضًا لنهاية الأسبوع.'},
+ {name:'عقارات', kw:'عقارات شقق بيع إيجار وسيط', pain:'كل وحدة محتاجة إعلان مختلف يشد المشتري.',
+  uses:['إعلانات وحدات بوصف بيعي قوي','رسائل متابعة للعملاء المهتمين','محتوى يبني ثقة في منطقتك'],
+  prompt:'أنا وسيط عقاري. اكتب إعلانًا لشقة 3 غرف في مدينة نصر قريبة من المدارس، بأسلوب يركز على العائلات.'},
+ {name:'مبيعات وخدمة عملاء', kw:'مبيعات خدمة عملاء كول سنتر دعم', pain:'نفس الأسئلة والاعتراضات كل يوم.',
+  uses:['سكريبتات بيع ورد على الاعتراضات','ردود جاهزة مهذبة وسريعة','تلخيص مكالمات وتقارير متابعة'],
+  prompt:'أنا في المبيعات. العميل بيقول «هفكر وأرد عليك». اديني 3 ردود مهذبة ترجع الحوار من غير ضغط.'},
+ {name:'موارد بشرية وتوظيف', kw:'موارد بشرية توظيف مقابلات hr', pain:'إعلانات وظائف وفرز سير ذاتية بياخدوا أيام.',
+  uses:['إعلانات وظائف واضحة وجذابة','أسئلة مقابلات حسب الدور','رسائل قبول ورفض مهنية'],
+  prompt:'أنا مسؤول توظيف. اكتب إعلان وظيفة محاسب خبرة سنتين لشركة تجارية، بمهام ومتطلبات واضحة.'},
+ {name:'محاسبون', kw:'محاسبة مالية ضرائب فواتير', pain:'تقارير وشرح أرقام للعملاء بياخد وقت طويل.',
+  uses:['صياغة تقارير وملخصات مالية مفهومة','قوالب متابعة فواتير وتحصيل','شرح مبسط للعميل من غير مصطلحات معقدة'],
+  prompt:'أنا محاسب. اكتب رسالة مهذبة لعميل متأخر في سداد فاتورة من شهر، بلهجة مهنية تحافظ على العلاقة.'},
+ {name:'مهندسون', kw:'هندسة مدني معماري مشاريع مقاولات', pain:'تقارير ومراسلات فنية بتتكرر بصياغات مختلفة.',
+  uses:['صياغة تقارير تقدم أعمال ومراسلات','ملخصات اجتماعات موقع ومهام','عروض فنية وملفات تأهيل'],
+  prompt:'أنا مهندس موقع. اكتب قالب تقرير تقدم أعمال أسبوعي مختصر: منجز، معوقات، وخطة الأسبوع الجاي.'},
+ {name:'مبرمجون', kw:'برمجة تطوير كود سوفتوير', pain:'توثيق وشرح كود أبطأ من كتابة الكود نفسه.',
+  uses:['شرح ومراجعة كود واقتراح تحسينات','كتابة توثيق ورسائل commit واضحة','تحويل متطلبات لمهام وخطوات تنفيذ'],
+  prompt:'أنا مبرمج. اشرح لي ببساطة الفرق بين التخزين المؤقت وقاعدة البيانات، ومتى أستخدم كل واحد في تطبيق ويب.'},
+ {name:'مترجمون وكتّاب', kw:'ترجمة كتابة تحرير مقالات', pain:'مسودات أولى ومراجعة لغوية بتستهلك اليوم.',
+  uses:['مسودات ومخططات مقالات بسرعة','إعادة صياغة بأساليب مختلفة','ترجمة أولية مع الحفاظ على المعنى'],
+  prompt:'أنا كاتب محتوى. اعمل مخطط مقال عن فوائد العمل عن بُعد للشركات الصغيرة: مقدمة و5 عناوين وخاتمة.'},
+ {name:'معلمون ومدربون', kw:'تعليم تدريب شرح دروس كورسات', pain:'تحضير دروس وأسئلة لكل مستوى من الصفر.',
+  uses:['خطط دروس وأنشطة تفاعلية','أسئلة واختبارات بمستويات مختلفة','شرح مبسط بأمثلة من الحياة اليومية'],
+  prompt:'أنا مدرس رياضيات. اشرح الكسور لطالب في الصف الخامس بأمثلة من الأكل، وبعدين اديني 3 أسئلة تدريب.'},
+ {name:'طلاب وباحثون', kw:'طالب بحث دراسة جامعة مذاكرة', pain:'مصادر كتير ووقت قليل قبل التسليم.',
+  uses:['تلخيص وتنظيم مصادر البحث','خطط مذاكرة ومراجعة قبل الامتحان','صياغة أكاديمية وترتيب أفكار'],
+  prompt:'أنا طالب جامعي. اعمل لي خطة مذاكرة 7 أيام لمادة الإحصاء قبل الامتحان، بجلسات قصيرة ومراجعة أخيرة.'},
+ {name:'موظفون وباحثون عن عمل', kw:'وظيفة سيرة ذاتية cv مقابلة', pain:'سيرة ذاتية واحدة لكل الوظائف ما بتجيبش رد.',
+  uses:['تحسين سيرة ذاتية حسب كل وظيفة','خطابات تقديم ورسائل متابعة','تحضير لأسئلة المقابلات الشائعة'],
+  prompt:'أنا بدوّر على شغل خدمة عملاء. اديني أهم 5 أسئلة مقابلة متوقعة وإزاي أجاوب عليها بأمثلة من خبرتي.'}
+];
+
+var profGrid = document.getElementById('profGrid');
+var profSearch = document.getElementById('profSearch');
+var profCount = document.getElementById('profCount');
+var profEmpty = document.getElementById('profEmpty');
+
+function normalizeAr(s){
+  return (s || '').toLowerCase()
+    .replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+    .replace(/[\u064B-\u0652]/g, '').trim();
+}
+function renderProfessions(filter){
+  var q = normalizeAr(filter);
+  var shown = 0;
+  profGrid.innerHTML = '';
+  PROFESSIONS.forEach(function(p){
+    var hay = normalizeAr(p.name + ' ' + p.kw + ' ' + p.pain + ' ' + p.uses.join(' '));
+    if (q && hay.indexOf(q) === -1) return;
+    shown++;
+    var d = document.createElement('div');
+    d.className = 'prof';
+    d.innerHTML = '<h3></h3><p class="pain"></p><ul></ul><button class="copy" type="button">جرّب Prompt لمهنتك</button>';
+    d.querySelector('h3').textContent = p.name;
+    d.querySelector('.pain').textContent = 'أكتر حاجة بتوجعك: ' + p.pain;
+    var ul = d.querySelector('ul');
+    p.uses.forEach(function(u){
+      var li = document.createElement('li');
+      li.textContent = u;
+      ul.appendChild(li);
+    });
+    d.querySelector('.copy').addEventListener('click', function(){
+      var input = document.getElementById('chatInput');
+      input.value = p.prompt;
+      document.getElementById('try').scrollIntoView({ behavior: 'smooth' });
+      setTimeout(function(){ input.focus(); }, 600);
+    });
+    profGrid.appendChild(d);
+  });
+  profEmpty.hidden = shown > 0;
+  profCount.innerHTML = q
+    ? 'ظاهر <b>' + shown + '</b> من ' + PROFESSIONS.length + ' مهنة'
+    : '<b>+' + PROFESSIONS.length + ' مهنة</b> ونزيد';
+}
+profSearch.addEventListener('input', function(){ renderProfessions(profSearch.value); });
+renderProfessions('');
+
+// خيارات مجال نموذج الاهتمام تتولد من نفس السجل
+(function(){
+  var sel = document.getElementById('fField');
+  if (!sel) return;
+  sel.innerHTML = '';
+  PROFESSIONS.forEach(function(p){
+    var o = document.createElement('option');
+    o.textContent = p.name;
+    sel.appendChild(o);
+  });
+  var other = document.createElement('option');
+  other.textContent = 'أخرى';
+  sel.appendChild(other);
+})();
+
+// ===== السوقان: مصر والسعودية =====
+// كل الأسعار أدناه أسعار إطلاق اختبارية تحتاج اعتماد محمود قبل النشر، وليست أسعارًا رسمية.
+var MARKETS = {
+  eg: { label: 'مصر', currency: 'جنيه', currencyShort: 'ج',
+        plans: { FREE: 0, PLUS: 149, PRO: 349, CREATOR: 699 },
+        credits: [50, 100, 250],
+        paymentNote: 'الدفع في مصر: InstaPay أو محفظة إلكترونية أو تحويل بنكي.' },
+  sa: { label: 'السعودية', currency: 'ريال', currencyShort: 'ر.س',
+        plans: { FREE: 0, PLUS: 49, PRO: 99, CREATOR: 199 },
+        credits: [19, 39, 99],
+        paymentNote: 'الدفع في السعودية: تحويل بنكي أو رابط دفع بعد تأكيد الطلب على واتساب.' }
+};
+var currentMarket = 'eg';
+try {
+  var savedMarket = localStorage.getItem('aibox_market');
+  if (savedMarket === 'eg' || savedMarket === 'sa') currentMarket = savedMarket;
+} catch(e){}
+
+function planLabel(key, market) {
+  if (key === 'FREE') return 'FREE';
+  return key + ' \u2014 ' + MARKETS[market].plans[key] + ' ' + MARKETS[market].currency + '/شهر';
+}
+function applyMarket(market) {
+  currentMarket = market;
+  var m = MARKETS[market];
+  try { localStorage.setItem('aibox_market', market); } catch(e){}
+  document.querySelectorAll('[data-market-btn]').forEach(function(b){
+    b.classList.toggle('active', b.getAttribute('data-market-btn') === market);
+  });
+  document.querySelectorAll('[data-eg]').forEach(function(el){
+    el.textContent = el.getAttribute(market === 'sa' ? 'data-sa' : 'data-eg');
+  });
+  document.querySelectorAll('[data-price-plan]').forEach(function(el){
+    var key = el.getAttribute('data-price-plan');
+    el.innerHTML = m.plans[key] + ' <small>' + m.currency + (key === 'FREE' ? '' : ' / شهر') + '</small>';
+  });
+  document.querySelectorAll('[data-credit-idx]').forEach(function(el){
+    var i = parseInt(el.getAttribute('data-credit-idx'), 10);
+    el.innerHTML = m.credits[i] + ' <small>' + m.currency + '</small>';
+  });
+  var start = document.querySelector('[data-start-price]');
+  if (start) start.textContent = m.plans.PLUS + m.currencyShort;
+  var note = document.querySelector('[data-payment-note]');
+  if (note) note.textContent = m.paymentNote;
+  var sel = document.getElementById('fPlan');
+  if (sel) {
+    var prev = sel.value;
+    sel.querySelectorAll('option[value]').forEach(function(opt){
+      opt.textContent = planLabel(opt.value, market);
+    });
+    sel.value = prev;
+  }
+  document.title = 'AI BOX ' + m.label + ' \u2014 كل أدوات الذكاء الاصطناعي في صندوق واحد';
+}
+document.querySelectorAll('[data-market-btn]').forEach(function(b){
+  b.addEventListener('click', function(){ applyMarket(b.getAttribute('data-market-btn')); });
+});
+applyMarket(currentMarket);
+
+// اختيار الباقة من بطاقات الأسعار يعبّي النموذج
+document.querySelectorAll('[data-plan-key]').forEach(function(a){
+  a.addEventListener('click', function(){
+    document.getElementById('fPlan').value = a.getAttribute('data-plan-key');
+  });
+});
+
+// نموذج الاهتمام يفتح واتساب برسالة جاهزة تتضمن السوق والباقة والعملة
+document.getElementById('interestForm').addEventListener('submit', function(e){
+  e.preventDefault();
+  var name = document.getElementById('fName').value.trim();
+  var field = document.getElementById('fField').value;
+  var sel = document.getElementById('fPlan');
+  var plan = sel.options[sel.selectedIndex].text;
+  var msg = document.getElementById('fMsg').value.trim();
+  var m = MARKETS[currentMarket];
+  var lines = [
+    'أهلًا AI BOX، عايز أنضم لقائمة الانتظار.',
+    'السوق: ' + m.label + ' (' + m.currency + ')',
+    'الاسم: ' + name,
+    'المجال: ' + field,
+    'الباقة اللي تهمني: ' + plan
+  ];
+  if (msg) lines.push('هستخدم الذكاء الاصطناعي في: ' + msg);
+  window.open('https://wa.me/' + WA_NUMBER + '?text=' + encodeURIComponent(lines.join('\n')), '_blank');
+});
+// ===== المساعد التجريبي =====
+// المتصفح يكلم /api/generate على نفس النطاق فقط — لا مفتاح هنا أبدًا.
+(function(){
+  var DAILY_LIMIT = 10;
+  var msgsEl = document.getElementById('chatMsgs');
+  var formEl = document.getElementById('chatForm');
+  var inputEl = document.getElementById('chatInput');
+  var sendEl = document.getElementById('chatSend');
+  var remainingEl = document.getElementById('chatRemaining');
+  var chipsEl = document.getElementById('chatChips');
+  var history = []; // آخر رسائل المحادثة {role:'user'|'model', text}
+  var busy = false;
+
+  function todayStr(){ return new Date().toISOString().slice(0,10); }
+  function localUsed(){
+    try {
+      if (localStorage.getItem('aibox_chat_day') !== todayStr()) return 0;
+      return parseInt(localStorage.getItem('aibox_chat_used') || '0', 10) || 0;
+    } catch(e){ return 0; }
+  }
+  function setLocalUsed(n){
+    try {
+      localStorage.setItem('aibox_chat_day', todayStr());
+      localStorage.setItem('aibox_chat_used', String(n));
+    } catch(e){}
+  }
+  function showRemaining(remaining){
+    remainingEl.textContent = String(Math.max(0, remaining));
+  }
+  showRemaining(DAILY_LIMIT - localUsed());
+
+  function addMsg(kind, text){
+    var d = document.createElement('div');
+    d.className = 'msg ' + kind;
+    d.textContent = text;
+    msgsEl.appendChild(d);
+    msgsEl.scrollTop = msgsEl.scrollHeight;
+    return d;
+  }
+  function addSysWithWa(text){
+    var d = document.createElement('div');
+    d.className = 'msg sys';
+    d.appendChild(document.createTextNode(text + ' '));
+    var a = document.createElement('a');
+    a.href = 'https://wa.me/' + WA_NUMBER + '?text=' + encodeURIComponent('أهلًا AI BOX، جرّبت المساعد وعايز أكمل من غير حدود.');
+    a.target = '_blank'; a.rel = 'noopener';
+    a.textContent = 'كلمنا واتساب';
+    d.appendChild(a);
+    d.appendChild(document.createTextNode(' أو '));
+    var b = document.createElement('a');
+    b.href = '#join'; b.textContent = 'انضم لقائمة الانتظار';
+    d.appendChild(b);
+    msgsEl.appendChild(d);
+    msgsEl.scrollTop = msgsEl.scrollHeight;
+  }
+
+  addMsg('bot', 'أهلًا بيك في AI BOX 👋 أنا المساعد التجريبي. اسألني عن فكرة محتوى، صياغة عرض سعر، خطة تسويق لشغلك… أو جرّب واحدة من الاقتراحات تحت.');
+
+  function setBusy(v){
+    busy = v;
+    sendEl.disabled = v;
+    sendEl.textContent = v ? 'بيفكر…' : 'ابعت';
+  }
+
+  function send(text){
+    text = (text || '').trim();
+    if (!text || busy) return;
+    if (DAILY_LIMIT - localUsed() <= 0) {
+      addSysWithWa('خلصت رسائل التجربة النهاردة (10 رسائل).');
+      return;
+    }
+    addMsg('user', text);
+    inputEl.value = '';
+    if (chipsEl) chipsEl.style.display = 'none';
+    setBusy(true);
+    var typing = addMsg('bot typing', 'المساعد بيكتب…');
+
+    fetch('/api/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: text, history: history.slice(-8) })
+    }).then(function(r){
+      return r.json().catch(function(){ return {}; }).then(function(data){
+        return { status: r.status, data: data };
+      });
+    }).then(function(res){
+      typing.remove();
+      var data = res.data || {};
+      if (res.status === 200 && data.text) {
+        addMsg('bot', data.text);
+        history.push({ role: 'user', text: text });
+        history.push({ role: 'model', text: data.text });
+        history = history.slice(-8);
+        if (typeof data.remaining === 'number') {
+          setLocalUsed(DAILY_LIMIT - data.remaining);
+          showRemaining(data.remaining);
+          if (data.remaining <= 0) addSysWithWa('دي كانت آخر رسالة تجريبية النهاردة.');
+        } else {
+          setLocalUsed(localUsed() + 1);
+          showRemaining(DAILY_LIMIT - localUsed());
+        }
+      } else if (data.error === 'daily_limit') {
+        setLocalUsed(DAILY_LIMIT);
+        showRemaining(0);
+        addSysWithWa(data.message || 'خلصت رسائل التجربة النهاردة.');
+      } else if (data.error === 'not_configured') {
+        addSysWithWa(data.message || 'المساعد التجريبي لسه ما اتفعّلش.');
+      } else {
+        addMsg('sys', data.message || 'حصلت مشكلة مؤقتة — جرّب تاني بعد شوية.');
+      }
+    }).catch(function(){
+      typing.remove();
+      addMsg('sys', 'مش قادر أوصل للمساعد دلوقتي — اتأكد من النت وجرّب تاني.');
+    }).then(function(){ setBusy(false); inputEl.focus(); });
+  }
+
+  formEl.addEventListener('submit', function(e){
+    e.preventDefault();
+    send(inputEl.value);
+  });
+  inputEl.addEventListener('keydown', function(e){
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      send(inputEl.value);
+    }
+  });
+  if (chipsEl) {
+    chipsEl.querySelectorAll('.chip').forEach(function(chip){
+      chip.addEventListener('click', function(){ send(chip.textContent); });
+    });
+  }
+})();
+</script>
+</body>
+</html>
