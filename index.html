@@ -168,6 +168,22 @@ footer{border-top:1px solid var(--line);padding:44px 0 34px;color:var(--muted);f
   section{padding:52px 0}
   .hero{padding:56px 0 44px}
 }
+
+/* account */
+.account-tabs{display:flex;gap:8px;justify-content:center;margin-bottom:8px}
+.account-tabs button{background:transparent;border:1px solid var(--line);color:var(--muted);font-family:inherit;font-weight:800;font-size:15px;border-radius:999px;padding:8px 22px;cursor:pointer}
+.account-tabs button.active{background:var(--accent);color:var(--accent-dark);border-color:var(--accent)}
+.account-msg{text-align:center;font-weight:700;font-size:15px;margin-top:16px;min-height:24px}
+.account-msg.err{color:#ff8a7a}
+.account-msg.ok{color:#8fe3a8}
+.account-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin:22px 0}
+.account-stat{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:16px;text-align:center}
+.account-stat .v{font-size:22px;font-weight:900;color:var(--accent)}
+.account-stat .l{color:var(--muted);font-size:13.5px}
+.order-row{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:1px dashed var(--line);padding:10px 0;font-size:15px;color:var(--muted)}
+.order-row b{color:var(--text)}
+.credit .btn{margin-top:14px;width:100%}
+.plan .buy-note{text-align:center;color:var(--muted);font-size:13px;margin-top:10px}
 </style>
 </head>
 <body>
@@ -189,6 +205,7 @@ footer{border-top:1px solid var(--line);padding:44px 0 34px;color:var(--muted);f
       <a href="#sample">عينة مجانية</a>
       <a href="#services">الخدمات</a>
       <a href="#faq">الأسئلة الشائعة</a>
+      <a href="#account" id="navAccount">حسابي</a>
     </nav>
     <div style="display:flex;align-items:center;gap:12px">
       <div class="market-switch" role="group" aria-label="اختيار السوق">
@@ -320,7 +337,7 @@ footer{border-top:1px solid var(--line);padding:44px 0 34px;color:var(--muted);f
           <li>مقالات ودروس للمبتدئين</li>
           <li class="no">من غير رصيد استخدام AI مدفوع</li>
         </ul>
-        <a class="btn btn-ghost" href="#join" data-plan-key="FREE">ابدأ مجانًا</a>
+        <a class="btn btn-ghost" href="#account" data-plan-key="FREE">ابدأ مجانًا — أنشئ حسابك</a>
       </div>
       <div class="plan">
         <div class="name">PLUS</div>
@@ -333,7 +350,8 @@ footer{border-top:1px solid var(--line);padding:44px 0 34px;color:var(--muted);f
           <li>دعم فني أساسي بالعربي</li>
           <li class="no">رصيد استخدام AI يُشترى منفصلًا</li>
         </ul>
-        <a class="btn btn-ghost" href="#join" data-plan-key="PLUS">اختر PLUS</a>
+        <button type="button" class="btn btn-ghost" data-buy-plan="plus">اشترك في PLUS</button>
+        <p class="buy-note">دفع يدوي بعد تأكيد الطلب على واتساب</p>
       </div>
       <div class="plan hot">
         <span class="tag">الأكثر اختيارًا</span>
@@ -348,7 +366,8 @@ footer{border-top:1px solid var(--line);padding:44px 0 34px;color:var(--muted);f
           <li>خصومات على خدمات التصميم والأتمتة</li>
           <li class="no">رصيد استخدام AI يُشترى منفصلًا</li>
         </ul>
-        <a class="btn" href="#join" data-plan-key="PRO">اختر PRO</a>
+        <button type="button" class="btn" data-buy-plan="pro">اشترك في PRO</button>
+        <p class="buy-note">دفع يدوي بعد تأكيد الطلب على واتساب</p>
       </div>
       <div class="plan">
         <div class="name">CREATOR</div>
@@ -362,7 +381,8 @@ footer{border-top:1px solid var(--line);padding:44px 0 34px;color:var(--muted);f
           <li>مراجعة شهرية لطريقة استخدامك للأدوات</li>
           <li>خصومات أكبر على الخدمات الاحترافية</li>
         </ul>
-        <a class="btn btn-ghost" href="#join" data-plan-key="CREATOR">اختر CREATOR</a>
+        <button type="button" class="btn btn-ghost" data-buy-plan="creator">اشترك في CREATOR</button>
+        <p class="buy-note">دفع يدوي بعد تأكيد الطلب على واتساب</p>
       </div>
     </div>
     <div class="notice">
@@ -372,9 +392,9 @@ footer{border-top:1px solid var(--line);padding:44px 0 34px;color:var(--muted);f
     <h3 style="font-size:24px;margin-top:44px">باقات رصيد استخدام الـ AI</h3>
     <p class="sub" style="margin-bottom:0">الرصيد منفصل عن العضوية: تشتريه مقدمًا وتستخدمه داخل المنصة بسقف واضح، ولما يخلص يقف الاستخدام تلقائيًا — من غير فواتير مفاجئة.</p>
     <div class="credit-grid">
-      <div class="credit"><div class="amt" data-credit-idx="0">50 <small>جنيه</small></div><p>للبداية والتجربة العملية</p></div>
-      <div class="credit"><div class="amt" data-credit-idx="1">100 <small>جنيه</small></div><p>للاستخدام المنتظم في شغلك</p></div>
-      <div class="credit"><div class="amt" data-credit-idx="2">250 <small>جنيه</small></div><p>للاستخدام المكثف والفرق الصغيرة</p></div>
+      <div class="credit"><div class="amt" data-credit-idx="0">50 <small>جنيه</small></div><p>للبداية والتجربة العملية</p><button type="button" class="btn btn-ghost btn-sm" data-buy-credit="0">اشترِ الرصيد</button></div>
+      <div class="credit"><div class="amt" data-credit-idx="1">100 <small>جنيه</small></div><p>للاستخدام المنتظم في شغلك</p><button type="button" class="btn btn-ghost btn-sm" data-buy-credit="1">اشترِ الرصيد</button></div>
+      <div class="credit"><div class="amt" data-credit-idx="2">250 <small>جنيه</small></div><p>للاستخدام المكثف والفرق الصغيرة</p><button type="button" class="btn btn-ghost btn-sm" data-buy-credit="2">اشترِ الرصيد</button></div>
     </div>
   </div>
 </section>
@@ -459,6 +479,68 @@ footer{border-top:1px solid var(--line);padding:44px 0 34px;color:var(--muted);f
         <summary>الصفحة دي بتطلب دفع دلوقتي؟</summary>
         <p>لا. إحنا في مرحلة الإطلاق التجريبي وجمع قائمة الانتظار: سجّل اهتمامك من النموذج تحت، وهنكلمك على واتساب عند فتح العضوية بعرض الأعضاء المؤسسين. مفيش أي دفع قبل ما نتواصل معاك ونأكد التفاصيل.</p>
       </details>
+    </div>
+  </div>
+</section>
+
+
+<!-- الحساب والعضوية -->
+<section id="account">
+  <div class="wrap">
+    <div class="form-box">
+      <h2>حسابي</h2>
+      <p class="sub">أنشئ حسابك مجانًا، واشترك في أي باقة بدفع يدوي مؤكد على واتساب — مفيش دفع إلكتروني ولا خصم تلقائي في مرحلة الإطلاق التجريبي.</p>
+
+      <div id="accountGuest">
+        <div class="account-tabs" role="group" aria-label="دخول أو إنشاء حساب">
+          <button type="button" id="tabLogin" class="active">تسجيل دخول</button>
+          <button type="button" id="tabRegister">إنشاء حساب</button>
+        </div>
+        <form id="loginForm">
+          <label for="loginEmail">البريد الإلكتروني</label>
+          <input id="loginEmail" type="email" required autocomplete="email" placeholder="name@example.com">
+          <label for="loginPassword">كلمة السر</label>
+          <input id="loginPassword" type="password" required autocomplete="current-password" placeholder="كلمة السر">
+          <button class="btn" type="submit">دخول</button>
+          <p class="form-note"><a href="#" id="showReset" style="color:var(--accent);font-weight:800">نسيت كلمة السر؟</a></p>
+        </form>
+        <form id="registerForm" hidden>
+          <label for="regName">الاسم</label>
+          <input id="regName" type="text" required autocomplete="name" placeholder="اسمك الكريم">
+          <label for="regEmail">البريد الإلكتروني</label>
+          <input id="regEmail" type="email" required autocomplete="email" placeholder="name@example.com">
+          <label for="regPassword">كلمة السر (8 حروف على الأقل)</label>
+          <input id="regPassword" type="password" required minlength="8" autocomplete="new-password" placeholder="كلمة سر قوية">
+          <button class="btn" type="submit">أنشئ حسابي مجانًا</button>
+          <p class="form-note">سوقك الحالي في الصفحة هو اللي هيتسجل في حسابك — بدّله من مبدّل «مصر / السعودية» قبل التسجيل لو محتاج.</p>
+        </form>
+        <form id="resetForm" hidden>
+          <label for="resetEmail">بريدك المسجل</label>
+          <input id="resetEmail" type="email" autocomplete="email" placeholder="name@example.com">
+          <button class="btn btn-ghost" type="submit">اطلب رمز إعادة تعيين</button>
+          <p class="form-note">في مرحلة الإطلاق التجريبي الرمز بيوصلك على واتساب من فريقنا، مش بالبريد.</p>
+          <label for="resetToken">الرمز اللي وصلك</label>
+          <input id="resetToken" type="text" autocomplete="one-time-code" placeholder="الصق الرمز هنا">
+          <label for="resetPassword">كلمة السر الجديدة (8 حروف على الأقل)</label>
+          <input id="resetPassword" type="password" minlength="8" autocomplete="new-password" placeholder="كلمة سر جديدة">
+          <button class="btn" type="button" id="resetConfirmBtn">غيّر كلمة السر</button>
+        </form>
+      </div>
+
+      <div id="accountPanel" hidden>
+        <p class="sub" id="accountHello"></p>
+        <div class="account-grid">
+          <div class="account-stat"><div class="v" id="accPlan">—</div><div class="l">باقتك الحالية</div></div>
+          <div class="account-stat"><div class="v" id="accStatus">—</div><div class="l">حالة العضوية</div></div>
+          <div class="account-stat"><div class="v" id="accEnds">—</div><div class="l">تنتهي في</div></div>
+          <div class="account-stat"><div class="v" id="accUsage">—</div><div class="l">رسائل المساعد النهاردة</div></div>
+        </div>
+        <h3 style="font-size:19px;margin-bottom:8px">طلباتي</h3>
+        <div id="accOrders"><p class="form-note">لسه مفيش طلبات — اختر باقة من فوق.</p></div>
+        <button class="btn btn-ghost" type="button" id="logoutBtn" style="margin-top:24px">تسجيل خروج</button>
+      </div>
+
+      <p class="account-msg" id="accountMsg" aria-live="polite"></p>
     </div>
   </div>
 </section>
@@ -822,6 +904,7 @@ document.getElementById('interestForm').addEventListener('submit', function(e){
       localStorage.setItem('aibox_chat_used', String(n));
     } catch(e){}
   }
+  var serverRemaining = null;
   function showRemaining(remaining){
     remainingEl.textContent = String(Math.max(0, remaining));
   }
@@ -863,8 +946,8 @@ document.getElementById('interestForm').addEventListener('submit', function(e){
   function send(text){
     text = (text || '').trim();
     if (!text || busy) return;
-    if (DAILY_LIMIT - localUsed() <= 0) {
-      addSysWithWa('خلصت رسائل التجربة النهاردة (10 رسائل).');
+    if (serverRemaining !== null && serverRemaining <= 0) {
+      addSysWithWa('خلصت رسائل النهاردة. رقّي باقتك أو كلمنا واتساب عشان تكمل.');
       return;
     }
     addMsg('user', text);
@@ -890,15 +973,16 @@ document.getElementById('interestForm').addEventListener('submit', function(e){
         history.push({ role: 'model', text: data.text });
         history = history.slice(-8);
         if (typeof data.remaining === 'number') {
-          setLocalUsed(DAILY_LIMIT - data.remaining);
+          serverRemaining = data.remaining;
+          if (typeof data.limit === 'number') setLocalUsed(Math.max(0, data.limit - data.remaining));
           showRemaining(data.remaining);
-          if (data.remaining <= 0) addSysWithWa('دي كانت آخر رسالة تجريبية النهاردة.');
+          if (data.remaining <= 0) addSysWithWa('دي كانت آخر رسالة النهاردة.');
         } else {
           setLocalUsed(localUsed() + 1);
           showRemaining(DAILY_LIMIT - localUsed());
         }
       } else if (data.error === 'daily_limit') {
-        setLocalUsed(DAILY_LIMIT);
+        serverRemaining = 0;
         showRemaining(0);
         addSysWithWa(data.message || 'خلصت رسائل التجربة النهاردة.');
       } else if (data.error === 'not_configured') {
@@ -927,6 +1011,187 @@ document.getElementById('interestForm').addEventListener('submit', function(e){
       chip.addEventListener('click', function(){ send(chip.textContent); });
     });
   }
+})();
+
+// ===== الحساب والعضوية والشراء اليدوي =====
+// كلمات السر والجلسات على الخادم فقط؛ المتصفح يحمل كوكي httpOnly لا يقرأها.
+(function(){
+  var guestEl = document.getElementById('accountGuest');
+  var panelEl = document.getElementById('accountPanel');
+  var msgEl = document.getElementById('accountMsg');
+  var navEl = document.getElementById('navAccount');
+  var currentAccount = null;
+  var PLAN_AR = { free:'FREE', plus:'PLUS', pro:'PRO', creator:'CREATOR' };
+  var STATUS_AR = { active:'نشطة', expired:'منتهية', suspended:'موقوفة', cancelled:'ملغاة' };
+  var ORDER_AR = { pending:'بانتظار تأكيد الدفع', confirmed:'مؤكد ومفعّل', rejected:'مرفوض' };
+
+  function say(text, ok){
+    msgEl.textContent = text || '';
+    msgEl.className = 'account-msg ' + (text ? (ok ? 'ok' : 'err') : '');
+  }
+  function api(path, opts){
+    opts = opts || {};
+    opts.headers = { 'Content-Type': 'application/json' };
+    if (opts.body) opts.body = JSON.stringify(opts.body);
+    return fetch(path, opts).then(function(r){
+      return r.json().catch(function(){ return {}; }).then(function(data){
+        return { status: r.status, data: data };
+      });
+    });
+  }
+  function fmtDate(v){
+    if (!v) return '—';
+    var d = new Date(v);
+    return isNaN(d) ? '—' : d.toLocaleDateString('ar-EG');
+  }
+  function renderOrders(items){
+    var box = document.getElementById('accOrders');
+    box.innerHTML = '';
+    if (!items || !items.length) {
+      box.innerHTML = '<p class="form-note">لسه مفيش طلبات — اختر باقة من فوق.</p>';
+      return;
+    }
+    items.forEach(function(o){
+      var row = document.createElement('div');
+      row.className = 'order-row';
+      var label = o.kind === 'credit' ? ('رصيد استخدام ' + o.credit_amount) : ('باقة ' + (PLAN_AR[o.plan] || o.plan));
+      var left = document.createElement('span');
+      left.innerHTML = 'طلب <b>#' + o.id + '</b> — ' + label;
+      var right = document.createElement('span');
+      right.textContent = o.amount + ' ' + (o.currency === 'SAR' ? 'ريال' : 'جنيه') + ' · ' + (ORDER_AR[o.status] || o.status);
+      row.appendChild(left); row.appendChild(right);
+      box.appendChild(row);
+    });
+  }
+  function renderAccount(data){
+    currentAccount = data && data.authed ? data : null;
+    if (!currentAccount) {
+      guestEl.hidden = false; panelEl.hidden = true;
+      if (navEl) navEl.textContent = 'حسابي';
+      return;
+    }
+    guestEl.hidden = true; panelEl.hidden = false;
+    if (navEl) navEl.textContent = 'حسابي (' + PLAN_AR[currentAccount.plan] + ')';
+    document.getElementById('accountHello').textContent =
+      'أهلًا ' + currentAccount.user.name + ' — سوقك: ' + (currentAccount.user.market === 'sa' ? 'السعودية' : 'مصر');
+    document.getElementById('accPlan').textContent = PLAN_AR[currentAccount.plan] || currentAccount.plan;
+    document.getElementById('accStatus').textContent = STATUS_AR[currentAccount.membership_status] || currentAccount.membership_status;
+    document.getElementById('accEnds').textContent = fmtDate(currentAccount.membership_ends_at);
+    document.getElementById('accUsage').textContent = currentAccount.usage_today + ' / ' + currentAccount.daily_limit;
+    var rem = document.getElementById('chatRemaining');
+    if (rem) rem.textContent = String(Math.max(0, currentAccount.daily_limit - currentAccount.usage_today));
+    api('/api/orders', { method: 'GET' }).then(function(res){
+      if (res.status === 200) renderOrders(res.data.items);
+    }).catch(function(){});
+  }
+  function refreshAccount(){
+    return api('/api/auth?action=me', { method: 'GET' }).then(function(res){
+      renderAccount(res.status === 200 ? res.data : null);
+    }).catch(function(){ renderAccount(null); });
+  }
+
+  var tabLogin = document.getElementById('tabLogin');
+  var tabRegister = document.getElementById('tabRegister');
+  function showForm(which){
+    document.getElementById('loginForm').hidden = which !== 'login';
+    document.getElementById('registerForm').hidden = which !== 'register';
+    document.getElementById('resetForm').hidden = which !== 'reset';
+    tabLogin.classList.toggle('active', which === 'login');
+    tabRegister.classList.toggle('active', which === 'register');
+    say('');
+  }
+  tabLogin.addEventListener('click', function(){ showForm('login'); });
+  tabRegister.addEventListener('click', function(){ showForm('register'); });
+  document.getElementById('showReset').addEventListener('click', function(e){
+    e.preventDefault(); showForm('reset');
+  });
+
+  document.getElementById('registerForm').addEventListener('submit', function(e){
+    e.preventDefault(); say('بننشئ حسابك…', true);
+    api('/api/auth?action=register', { method: 'POST', body: {
+      name: document.getElementById('regName').value.trim(),
+      email: document.getElementById('regEmail').value.trim(),
+      password: document.getElementById('regPassword').value,
+      market: currentMarket
+    }}).then(function(res){
+      if (res.status === 201) { renderAccount(res.data); say('اتعمل حسابك — أهلًا بيك في AI BOX.', true); }
+      else say(res.data.message || 'حصلت مشكلة — جرّب تاني.');
+    }).catch(function(){ say('مش قادر أوصل للخادم دلوقتي.'); });
+  });
+  document.getElementById('loginForm').addEventListener('submit', function(e){
+    e.preventDefault(); say('بنسجّل دخولك…', true);
+    api('/api/auth?action=login', { method: 'POST', body: {
+      email: document.getElementById('loginEmail').value.trim(),
+      password: document.getElementById('loginPassword').value
+    }}).then(function(res){
+      if (res.status === 200) { renderAccount(res.data); say('أهلًا بيك من جديد.', true); }
+      else say(res.data.message || 'حصلت مشكلة — جرّب تاني.');
+    }).catch(function(){ say('مش قادر أوصل للخادم دلوقتي.'); });
+  });
+  document.getElementById('resetForm').addEventListener('submit', function(e){
+    e.preventDefault();
+    api('/api/auth?action=reset-request', { method: 'POST', body: {
+      email: document.getElementById('resetEmail').value.trim()
+    }}).then(function(res){
+      say(res.data.message || 'اتسجل طلبك.', res.status === 200);
+    }).catch(function(){ say('مش قادر أوصل للخادم دلوقتي.'); });
+  });
+  document.getElementById('resetConfirmBtn').addEventListener('click', function(){
+    api('/api/auth?action=reset-confirm', { method: 'POST', body: {
+      token: document.getElementById('resetToken').value.trim(),
+      password: document.getElementById('resetPassword').value
+    }}).then(function(res){
+      if (res.status === 200) { showForm('login'); say(res.data.message, true); }
+      else say(res.data.message || 'حصلت مشكلة — جرّب تاني.');
+    }).catch(function(){ say('مش قادر أوصل للخادم دلوقتي.'); });
+  });
+  document.getElementById('logoutBtn').addEventListener('click', function(){
+    api('/api/auth?action=logout', { method: 'POST' }).then(function(){
+      renderAccount(null); showForm('login'); say('اتسجل خروجك.', true);
+    }).catch(function(){ renderAccount(null); });
+  });
+
+  function buy(body, label){
+    if (!currentAccount) {
+      showForm('register');
+      document.getElementById('account').scrollIntoView({ behavior: 'smooth' });
+      say('أنشئ حسابك الأول عشان نربط الطلب بيك، وبعدها اختر الباقة تاني.');
+      return;
+    }
+    say('بننشئ طلبك…', true);
+    api('/api/orders', { method: 'POST', body: body }).then(function(res){
+      if (res.status === 201 && res.data.order) {
+        var o = res.data.order;
+        say('اتسجل طلبك رقم #' + o.id + ' — كمّل الدفع اليدوي على واتساب.', true);
+        var lines = [
+          'أهلًا AI BOX، عايز أكمل دفع طلبي.',
+          'رقم الطلب: #' + o.id,
+          'الطلب: ' + label,
+          'المبلغ: ' + o.amount + ' ' + (o.currency === 'SAR' ? 'ريال' : 'جنيه'),
+          'الاسم: ' + currentAccount.user.name,
+          'البريد: ' + currentAccount.user.email
+        ];
+        window.open('https://wa.me/' + WA_NUMBER + '?text=' + encodeURIComponent(lines.join('\n')), '_blank');
+        refreshAccount();
+      } else {
+        say(res.data.message || 'حصلت مشكلة في إنشاء الطلب — جرّب تاني.');
+      }
+    }).catch(function(){ say('مش قادر أوصل للخادم دلوقتي.'); });
+  }
+  document.querySelectorAll('[data-buy-plan]').forEach(function(b){
+    b.addEventListener('click', function(){
+      var plan = b.getAttribute('data-buy-plan');
+      buy({ kind: 'plan', plan: plan }, 'باقة ' + PLAN_AR[plan]);
+    });
+  });
+  document.querySelectorAll('[data-buy-credit]').forEach(function(b){
+    b.addEventListener('click', function(){
+      var idx = parseInt(b.getAttribute('data-buy-credit'), 10);
+      buy({ kind: 'credit', credit_idx: idx }, 'باقة رصيد استخدام');
+    });
+  });
+
+  refreshAccount();
 })();
 </script>
 </body>
