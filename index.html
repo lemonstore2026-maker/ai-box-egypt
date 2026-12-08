@@ -111,6 +111,28 @@ header{position:sticky;top:0;z-index:50;background:rgba(10,10,15,.88);backdrop-f
 .chat-form .btn{flex:none;padding:12px 24px}
 .chat-form .btn:disabled{opacity:.55;cursor:wait;transform:none;box-shadow:none}
 .chat-note{max-width:760px;margin:14px auto 0;color:var(--muted);font-size:13.5px;text-align:center}
+/* models demo */
+.demo-badge{display:inline-block;background:rgba(255,176,32,.14);color:var(--accent);border:1px solid rgba(255,176,32,.4);font-size:13px;font-weight:800;border-radius:999px;padding:3px 14px;vertical-align:middle;margin-inline-start:10px}
+.models-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(255px,1fr));gap:16px}
+.model-card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:26px 24px;display:flex;flex-direction:column}
+.model-card.hot{border-color:var(--accent);background:linear-gradient(180deg,rgba(255,176,32,.08),var(--card) 45%)}
+.model-card.locked{opacity:.72}
+.model-card .mname{font-size:21px;font-weight:900}
+.model-card .mname .tag{font-size:12.5px;font-weight:800;border-radius:999px;padding:2px 12px;margin-inline-start:8px;vertical-align:middle;background:rgba(255,176,32,.14);color:var(--accent)}
+.model-card.locked .mname .tag{background:var(--card2);color:var(--muted)}
+.model-card .mid{color:var(--muted);font-size:13.5px;direction:ltr;text-align:right;font-weight:700;margin:2px 0 12px}
+.model-card p{color:var(--muted);font-size:15px;flex:1}
+.model-card ul{list-style:none;margin-top:14px}
+.model-card li{padding:5px 0;color:var(--muted);font-size:14.5px;border-bottom:1px dashed var(--line)}
+.model-card li:last-child{border-bottom:none}
+.model-card li::before{content:"✓ ";color:var(--accent);font-weight:800}
+.model-card.locked li::before{content:"🔒 ";font-size:12px}
+.model-switch{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:14px 20px 0}
+.model-switch .lbl{font-weight:800;color:var(--muted);font-size:14px}
+.model-switch button{background:transparent;border:1px solid var(--line);color:var(--muted);font-family:inherit;font-weight:800;font-size:14px;border-radius:999px;padding:7px 16px;cursor:pointer}
+.model-switch button.active{background:var(--accent);color:var(--accent-dark);border-color:var(--accent)}
+.model-switch button:disabled{opacity:.55;cursor:not-allowed}
+.msg .msg-model{display:block;margin-top:8px;font-size:12px;font-weight:800;color:var(--accent)}
 /* faq */
 .faq{max-width:820px}
 details{background:var(--card);border:1px solid var(--line);border-radius:14px;margin-bottom:12px;padding:4px 22px}
@@ -201,6 +223,7 @@ footer{border-top:1px solid var(--line);padding:44px 0 34px;color:var(--muted);f
       <a href="#features">ماذا تحصل</a>
       <a href="#professions">لمن AI BOX؟</a>
       <a href="#pricing">الباقات</a>
+      <a href="#models">النماذج</a>
       <a href="#try">جرّب المساعد</a>
       <a href="#sample">عينة مجانية</a>
       <a href="#services">الخدمات</a>
@@ -408,15 +431,61 @@ footer{border-top:1px solid var(--line);padding:44px 0 34px;color:var(--muted);f
   </div>
 </section>
 
+<!-- النماذج (ديمو) -->
+<section id="models" class="alt">
+  <div class="wrap">
+    <h2>النماذج اللي هتشتغل بيها<span class="demo-badge">ديمو</span></h2>
+    <p class="sub">مساعد AI BOX بيشتغل بنماذج Google Gemini من داخل المنصة — تختار الموديل حسب الشغلانة، وكل موديل ليه حد يومي واضح حسب باقتك. جرّب السريع والذكي بنفسك تحت.</p>
+    <div class="models-grid">
+      <div class="model-card">
+        <div class="mname">السريع<span class="tag">متاح في الديمو</span></div>
+        <div class="mid">Gemini 3.5 Flash-Lite</div>
+        <p>ردود يومية سريعة: أفكار محتوى، صياغات، ردود عملاء، وتلخيص — الشغلانة الخفيفة اللي بتتكرر كل يوم.</p>
+        <ul>
+          <li>للزائر والمجاني وPLUS — وكل الباقات</li>
+          <li>حد يومي حسب الباقة (زائر ومجاني: 10 رسائل)</li>
+          <li>أسرع رد وأخف تكلفة</li>
+        </ul>
+      </div>
+      <div class="model-card hot">
+        <div class="mname">الذكي<span class="tag">تجربة ديمو محدودة</span></div>
+        <div class="mid">Gemini 3.5 Flash</div>
+        <p>تحليل وكتابة أعمق: خطط تسويق، عروض أسعار مفصلة، سكريبتات، ومقارنات — لما الشغلانة محتاجة تفكير أكتر.</p>
+        <ul>
+          <li>PRO وCREATOR: ضمن حد الباقة اليومي</li>
+          <li>ديمو: زائر 3، مجاني 5، PLUS ‏20 رسالة/يوم</li>
+          <li>جودة أعلى في المهام المركّبة</li>
+        </ul>
+      </div>
+      <div class="model-card locked">
+        <div class="mname">الاحترافي<span class="tag">قريبًا</span></div>
+        <div class="mid">Gemini Pro</div>
+        <p>أقوى استدلال للمهام المعقدة وطويلة النفس. لسه مش شغال: تفعيله مرتبط بتشغيل الفوترة المدفوعة عند المزوّد، وهنعلن أول ما يفتح.</p>
+        <ul>
+          <li>مقفل في الديمو الحالي</li>
+          <li>يُفعَّل مع الفوترة المدفوعة</li>
+          <li>مش هنبيعه قبل ما يشتغل فعليًا</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- جرّب المساعد -->
 <section id="try">
   <div class="wrap">
     <h2>جرّب المساعد بنفسك</h2>
-    <p class="sub">دي نسخة تجريبية من مساعد AI BOX — اسأله عن محتوى، تصميم، عرض سعر، أو أي شغلانة واقفة معاك. ليك 10 رسائل مجانية كل يوم.</p>
+    <p class="sub">دي نسخة تجريبية من مساعد AI BOX — اختر الموديل واسأله عن محتوى، تصميم، عرض سعر، أو أي شغلانة واقفة معاك. ليك 10 رسائل «سريع» مجانية كل يوم، و3 رسائل «ذكي» للتجربة.</p>
     <div class="chat-box">
       <div class="chat-head">
         <div class="t">مساعد <span>AI BOX</span> — تجريبي</div>
-        <div class="chat-count">متبقي النهاردة: <b id="chatRemaining">10</b> رسائل</div>
+        <div class="chat-count">متبقي النهاردة (<span id="chatModelName">السريع</span>): <b id="chatRemaining">10</b> رسائل</div>
+      </div>
+      <div class="model-switch" role="group" aria-label="اختيار الموديل">
+        <span class="lbl">الموديل:</span>
+        <button type="button" data-model-btn="fast" class="active">السريع</button>
+        <button type="button" data-model-btn="smart">الذكي</button>
+        <button type="button" data-model-btn="pro" disabled title="يُفعَّل مع الفوترة المدفوعة">الاحترافي 🔒 قريبًا</button>
       </div>
       <div class="chat-msgs" id="chatMsgs" aria-live="polite"></div>
       <div class="chat-chips" id="chatChips">
@@ -882,11 +951,16 @@ document.getElementById('interestForm').addEventListener('submit', function(e){
 // المتصفح يكلم /api/generate على نفس النطاق فقط — لا مفتاح هنا أبدًا.
 (function(){
   var DAILY_LIMIT = 10;
+  var MODEL_LABELS = { fast: 'السريع', smart: 'الذكي' };
+  var selectedModel = 'fast';
+  // متبقي كل موديل كما يعرفه الخادم (يبدأ بقيم الزائر ويتحدث من كل رد).
+  var modelRemaining = { fast: null, smart: null };
   var msgsEl = document.getElementById('chatMsgs');
   var formEl = document.getElementById('chatForm');
   var inputEl = document.getElementById('chatInput');
   var sendEl = document.getElementById('chatSend');
   var remainingEl = document.getElementById('chatRemaining');
+  var modelNameEl = document.getElementById('chatModelName');
   var chipsEl = document.getElementById('chatChips');
   var history = []; // آخر رسائل المحادثة {role:'user'|'model', text}
   var busy = false;
@@ -904,16 +978,38 @@ document.getElementById('interestForm').addEventListener('submit', function(e){
       localStorage.setItem('aibox_chat_used', String(n));
     } catch(e){}
   }
-  var serverRemaining = null;
-  function showRemaining(remaining){
-    remainingEl.textContent = String(Math.max(0, remaining));
+  function showRemaining(){
+    if (modelNameEl) modelNameEl.textContent = MODEL_LABELS[selectedModel];
+    var r = modelRemaining[selectedModel];
+    if (r === null) r = selectedModel === 'fast' ? DAILY_LIMIT - localUsed() : 3;
+    remainingEl.textContent = String(Math.max(0, r));
   }
-  showRemaining(DAILY_LIMIT - localUsed());
+  showRemaining();
 
-  function addMsg(kind, text){
+  // مبدّل الموديل: السريع والذكي قابلان للتجربة، الاحترافي مقفل (disabled).
+  document.querySelectorAll('[data-model-btn]').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      var m = btn.getAttribute('data-model-btn');
+      if (!MODEL_LABELS[m]) return;
+      selectedModel = m;
+      document.querySelectorAll('[data-model-btn]').forEach(function(b){
+        b.classList.toggle('active', b === btn);
+      });
+      showRemaining();
+      inputEl.focus();
+    });
+  });
+
+  function addMsg(kind, text, modelLabel){
     var d = document.createElement('div');
     d.className = 'msg ' + kind;
     d.textContent = text;
+    if (modelLabel) {
+      var tag = document.createElement('span');
+      tag.className = 'msg-model';
+      tag.textContent = 'الموديل: ' + modelLabel;
+      d.appendChild(tag);
+    }
     msgsEl.appendChild(d);
     msgsEl.scrollTop = msgsEl.scrollHeight;
     return d;
@@ -946,8 +1042,12 @@ document.getElementById('interestForm').addEventListener('submit', function(e){
   function send(text){
     text = (text || '').trim();
     if (!text || busy) return;
-    if (serverRemaining !== null && serverRemaining <= 0) {
-      addSysWithWa('خلصت رسائل النهاردة. رقّي باقتك أو كلمنا واتساب عشان تكمل.');
+    if (modelRemaining[selectedModel] !== null && modelRemaining[selectedModel] <= 0) {
+      if (selectedModel === 'smart' && (modelRemaining.fast === null || modelRemaining.fast > 0)) {
+        addMsg('sys', 'خلصت رسائل «الذكي» التجريبية النهاردة — بدّل لـ«السريع» وكمل، أو رقّي باقتك لحد أوسع.');
+      } else {
+        addSysWithWa('خلصت رسائل النهاردة. رقّي باقتك أو كلمنا واتساب عشان تكمل.');
+      }
       return;
     }
     addMsg('user', text);
@@ -959,7 +1059,7 @@ document.getElementById('interestForm').addEventListener('submit', function(e){
     fetch('/api/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text, history: history.slice(-8) })
+      body: JSON.stringify({ message: text, history: history.slice(-8), model: selectedModel })
     }).then(function(r){
       return r.json().catch(function(){ return {}; }).then(function(data){
         return { status: r.status, data: data };
@@ -968,22 +1068,40 @@ document.getElementById('interestForm').addEventListener('submit', function(e){
       typing.remove();
       var data = res.data || {};
       if (res.status === 200 && data.text) {
-        addMsg('bot', data.text);
+        addMsg('bot', data.text, data.model_label || MODEL_LABELS[data.model] || MODEL_LABELS[selectedModel]);
         history.push({ role: 'user', text: text });
         history.push({ role: 'model', text: data.text });
         history = history.slice(-8);
-        if (typeof data.remaining === 'number') {
-          serverRemaining = data.remaining;
-          if (typeof data.limit === 'number') setLocalUsed(Math.max(0, data.limit - data.remaining));
-          showRemaining(data.remaining);
-          if (data.remaining <= 0) addSysWithWa('دي كانت آخر رسالة النهاردة.');
+        if (data.models) {
+          if (data.models.fast) {
+            modelRemaining.fast = data.models.fast.remaining;
+            if (typeof data.models.fast.limit === 'number') {
+              setLocalUsed(Math.max(0, data.models.fast.limit - data.models.fast.remaining));
+            }
+          }
+          if (data.models.smart) modelRemaining.smart = data.models.smart.remaining;
+          showRemaining();
+          if (modelRemaining[selectedModel] <= 0) {
+            addMsg('sys', selectedModel === 'smart'
+              ? 'دي كانت آخر رسالة «ذكي» النهاردة — «السريع» لسه متاح.'
+              : 'دي كانت آخر رسالة النهاردة.');
+          }
+        } else if (typeof data.remaining === 'number') {
+          modelRemaining[selectedModel] = data.remaining;
+          showRemaining();
         } else {
           setLocalUsed(localUsed() + 1);
-          showRemaining(DAILY_LIMIT - localUsed());
+          showRemaining();
         }
+      } else if (data.error === 'smart_daily_limit') {
+        modelRemaining.smart = 0;
+        if (data.models && data.models.fast) modelRemaining.fast = data.models.fast.remaining;
+        showRemaining();
+        addMsg('sys', data.message || 'خلصت رسائل «الذكي» التجريبية النهاردة — بدّل لـ«السريع» وكمل.');
       } else if (data.error === 'daily_limit') {
-        serverRemaining = 0;
-        showRemaining(0);
+        modelRemaining.fast = 0;
+        modelRemaining.smart = 0;
+        showRemaining();
         addSysWithWa(data.message || 'خلصت رسائل التجربة النهاردة.');
       } else if (data.error === 'not_configured') {
         addSysWithWa(data.message || 'المساعد التجريبي لسه ما اتفعّلش.');
@@ -1079,7 +1197,10 @@ document.getElementById('interestForm').addEventListener('submit', function(e){
     document.getElementById('accEnds').textContent = fmtDate(currentAccount.membership_ends_at);
     document.getElementById('accUsage').textContent = currentAccount.usage_today + ' / ' + currentAccount.daily_limit;
     var rem = document.getElementById('chatRemaining');
-    if (rem) rem.textContent = String(Math.max(0, currentAccount.daily_limit - currentAccount.usage_today));
+    var remModel = document.getElementById('chatModelName');
+    if (rem && (!remModel || remModel.textContent === 'السريع')) {
+      rem.textContent = String(Math.max(0, currentAccount.daily_limit - currentAccount.usage_today));
+    }
     api('/api/orders', { method: 'GET' }).then(function(res){
       if (res.status === 200) renderOrders(res.data.items);
     }).catch(function(){});
