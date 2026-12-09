@@ -178,6 +178,10 @@ async function callProvider({ modelKey, cfg, history, message, doFetch, signal }
   // anthropic: system حقل علوي، والأدوار تتناوب بادئة بـuser — ادمج المتتالي.
   // Haiku 5.5 تفكيره التكيفي شغال افتراضيًا وتوكنز التفكير تُحسب من
   // max_tokens، فالسقف أعلى حتى لا يرجع الرد فاضيًا بعد التفكير.
+  // الجسم نظيف عمدًا: لا temperature/top_p/top_k (قيم غير افتراضية =
+  // 400 على Haiku 5.5) ولا thinking/budget_tokens (التفكير اليدوي مرفوض،
+  // والتكيفي افتراضي) ولا output_config (حتى يبقى الطلب صالحًا لو ضُبط
+  // ANTHROPIC_MODEL على موديل أقدم) ولا prefill مساعد (آخر دور user دائمًا).
   const merged = [];
   for (const t of turns) {
     const last = merged[merged.length - 1];
@@ -205,15 +209,23 @@ async function callProvider({ modelKey, cfg, history, message, doFetch, signal }
   };
 }
 
-// تصنيف خطأ المزوّد من الحالة وحقول code/type/status فقط — نص خطأ
-// المزوّد لا يصل للمستخدم ولا للسجلات أبدًا (قد يحمل تفاصيل حساب).
-// الفئات: billing (رصيد/حصة المزوّد) / model_unavailable (موديل متقاعد
-// أو غير موجود) / provider_auth (مفتاح/صلاحية) / rate_limited / upstream.
+// تصنيف خطأ المزوّد من الحالة وحقول code/type/status، مع فحص داخلي
+// محدود لنص message لالتقاط حالة Anthropic المعروفة: نفاد الرصيد يرجع
+// 400 invalid_request_error ورسالته «credit balance too low» (وحدود
+// إنفاق المنظمة/مساحة العمل ترجع 400 كذلك) — النص نفسه لا يصل للمستخدم
+// ولا للسجلات أبدًا (قد يحمل تفاصيل حساب)، والسجل يحمل فقط code/type
+// منقّى بصيغة آمنة. الفئات: billing (رصيد/حصة/حد إنفاق المزوّد) /
+// model_unavailable / provider_auth / invalid_request (بارامتر غير
+// متوافق عندنا) / rate_limited / upstream.
+const BILLING_MESSAGE = /credit balance (is )?too low|insufficient (credit|balance|quota)|purchase credits|reached your specified (api|workspace api) usage limits|billing (error|issue|problem)/i;
+
 function classifyUpstream(status, data) {
   const err = data?.error && typeof data.error === 'object' ? data.error : {};
   const tag = [err.code, err.type, err.status]
     .filter((v) => typeof v === 'string').join(' ').toLowerCase();
-  if (status === 402 || /insufficient_quota|billing|credit|payment_required|quota_exceeded/.test(tag)) {
+  const message = typeof err.message === 'string' ? err.message : '';
+  if (status === 402 || /insufficient_quota|billing|credit|payment_required|quota_exceeded/.test(tag)
+      || BILLING_MESSAGE.test(message)) {
     return 'billing';
   }
   if (status === 404 || /model_not_found|not_found|model.*(retired|deprecated|unavailable)/.test(tag)) {
@@ -225,13 +237,25 @@ function classifyUpstream(status, data) {
   if (status === 429 || /rate_limit|resource_exhausted|overloaded/.test(tag)) {
     return 'rate_limited';
   }
+  if (status === 400 || /invalid_request/.test(tag)) {
+    return 'invalid_request';
+  }
   return 'upstream';
+}
+
+// رمز/نوع خطأ المزوّد للسجل فقط، منقّى: حروف وأرقام و_.- بحد 64 حرفًا،
+// وإلا يُحذف — لا نص رسالة ولا تفاصيل حساب في السجل أبدًا.
+function sanitizedErrorTag(data) {
+  const err = data?.error && typeof data.error === 'object' ? data.error : {};
+  const clean = (v) => (typeof v === 'string' && /^[a-z0-9_.-]{1,64}$/i.test(v) ? v : undefined);
+  return { provider_error_code: clean(err.code), provider_error_type: clean(err.type) };
 }
 
 const UPSTREAM_MESSAGES = {
   billing: (label) => `موديل ${label} واقف دلوقتي عشان رصيد/حصة المزوّد عندنا خلصت — جرّب موديلًا آخر، وهنرجّعه أول ما يتشحن.`,
   model_unavailable: (label) => `موديل ${label} مش متاح عند المزوّد دلوقتي (يمكن اتحدّث أو تقاعد) — جرّب موديلًا آخر وبلّغنا عشان نصلّحه.`,
   provider_auth: (label) => `موديل ${label} مش مفعّل صح من ناحيتنا دلوقتي — جرّب موديلًا آخر وبلّغنا عشان نراجع التفعيل.`,
+  invalid_request: (label) => `إعداد موديل ${label} عندنا محتاج مراجعة دلوقتي — جرّب موديلًا آخر وبلّغنا عشان نصلّحه.`,
   rate_limited: () => 'المساعد مضغوط دلوقتي — استنى دقيقة وجرّب تاني.',
   upstream: () => 'حصلت مشكلة مؤقتة عند مزوّد الذكاء الاصطناعي — جرّب تاني بعد شوية.',
 };
@@ -416,6 +440,7 @@ export function makeGenerateHandler({ config = getConfig, dbFactory = neonDb, fe
       const category = classifyUpstream(upstream.status, errData);
       console.log(JSON.stringify({
         api: 'aibox-generate', status: category, http: upstream.status, model: modelKey,
+        ...sanitizedErrorTag(errData),
       }));
       const httpOut = category === 'rate_limited' ? 429
         : category === 'upstream' ? 502 : 503;
@@ -423,6 +448,7 @@ export function makeGenerateHandler({ config = getConfig, dbFactory = neonDb, fe
         billing: 'provider_billing',
         model_unavailable: 'provider_model_unavailable',
         provider_auth: 'provider_auth',
+        invalid_request: 'provider_request_error',
         rate_limited: 'rate_limited',
         upstream: 'upstream',
       }[category];
