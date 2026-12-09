@@ -1,6 +1,7 @@
 // AI BOX — مكتبة مشتركة: إعداد، قاعدة بيانات، مصادقة، عضويات، استخدام.
-// لا أسرار في الكود: DATABASE_URL وSESSION_SECRET وADMIN_TOKEN وGEMINI_API_KEY
-// من بيئة Vercel فقط. نفس نمط منصة futurerise (~/workspace/team/platform/api/_lib.js).
+// لا أسرار في الكود: DATABASE_URL وSESSION_SECRET وADMIN_TOKEN ومفاتيح
+// المزوّدين (GEMINI_API_KEY وOPENAI_API_KEY وANTHROPIC_API_KEY) من بيئة
+// Vercel فقط. نفس نمط منصة futurerise (~/workspace/team/platform/api/_lib.js).
 import crypto from 'node:crypto';
 
 // ---------- ثوابت المنتج (أسعار وحدود اختبارية — تحتاج اعتماد محمود وحساب تكلفة) ----------
@@ -16,19 +17,38 @@ export const DAILY_LIMITS = { guest: 10, free: 10, plus: 100, pro: 300, creator:
 // gemini-3.1-pro-preview حصته صفر على الطبقة المجانية (يحتاج فوترة مدفوعة)
 // فهو معروض «قريبًا» ومقفل — لا يدخل قائمة السماح ولا يُستدعى أبدًا.
 export const MODELS = {
-  fast: { providerId: 'gemini-3.5-flash-lite', label: 'السريع', available: true },
-  smart: { providerId: 'gemini-3.5-flash', label: 'الذكي', available: true },
-  pro: { providerId: 'gemini-3.1-pro-preview', label: 'الاحترافي', available: false },
+  fast: { provider: 'gemini', providerId: 'gemini-3.5-flash-lite', label: 'السريع', env: 'GEMINI_API_KEY', available: true },
+  smart: { provider: 'gemini', providerId: 'gemini-3.5-flash', label: 'الذكي', env: 'GEMINI_API_KEY', available: true },
+  // ChatGPT وClaude (2026-12-09 بطلب محمود): موديلات اقتصادية افتراضية
+  // قابلة للضبط من البيئة بلا تعديل كود. التوفر الفعلي = وجود المفتاح.
+  chatgpt: { provider: 'openai', providerId: 'gpt-4o-mini', label: 'ChatGPT', env: 'OPENAI_API_KEY', available: true },
+  claude: { provider: 'anthropic', providerId: 'claude-3-5-haiku-20241022', label: 'Claude', env: 'ANTHROPIC_API_KEY', available: true },
+  pro: { provider: 'gemini', providerId: 'gemini-3.1-pro-preview', label: 'الاحترافي', env: 'GEMINI_API_KEY', available: false },
 };
-// قائمة سماح صريحة بالموديلين الشغالين فقط — أي موديل آخر يُرفض 400.
-export const ALLOWED_MODELS = ['fast', 'smart'];
-// حد ديمو «الذكي» اليومي فوق حد الباقة العام: زائر 3، free ‏5، plus ‏20.
-// pro/creator بلا سقف إضافي — الذكي ضمن حد باقتهم اليومي (300/600).
+// قائمة سماح صريحة بالموديلات الشغالة فقط — أي موديل آخر يُرفض 400.
+export const ALLOWED_MODELS = ['fast', 'smart', 'chatgpt', 'claude'];
+// حد ديمو إضافي فوق حد الباقة العام للموديلات الأقوى/المدفوعة (الذكي
+// وChatGPT وClaude — أرقام اختبارية بنفس منطق عدّاد الذكي): زائر 3،
+// free ‏5، plus ‏20. pro/creator بلا سقف إضافي — ضمن حد باقتهم اليومي.
 export const SMART_DAILY_LIMITS = { guest: 3, free: 5, plus: 20, pro: null, creator: null };
+export const PREMIUM_MODELS = ['smart', 'chatgpt', 'claude'];
+// توفر كل موديل وموديله الفعلي من الإعداد — بلا أي قيم مفاتيح أبدًا.
+export function modelAvailability(cfg) {
+  const keys = { gemini: cfg.geminiKey, openai: cfg.openaiKey, anthropic: cfg.anthropicKey };
+  const overrides = { chatgpt: cfg.openaiModel, claude: cfg.anthropicModel };
+  return ALLOWED_MODELS.map((id) => ({
+    id,
+    label: MODELS[id].label,
+    provider: MODELS[id].provider,
+    model: overrides[id] || MODELS[id].providerId,
+    env: MODELS[id].env,
+    available: Boolean(keys[MODELS[id].provider]),
+  }));
+}
 // تقدير تكلفة تقريبي لكل رسالة (دولار) لسجل usage_log فقط — رقم مؤقت للمعايرة
 // بعد قياس استهلاك Gemini الفعلي، وليس سعرًا معلنًا للعميل.
 export const EST_COST_PER_MESSAGE = 0.001;
-export const EST_COST_PER_MODEL = { fast: 0.001, smart: 0.004 };
+export const EST_COST_PER_MODEL = { fast: 0.001, smart: 0.004, chatgpt: 0.002, claude: 0.002 };
 export const MEMBERSHIP_DAYS = 30;
 
 export function getConfig(env = process.env) {
@@ -37,6 +57,10 @@ export function getConfig(env = process.env) {
     sessionSecret: env.SESSION_SECRET || '',
     adminToken: env.ADMIN_TOKEN || '',
     geminiKey: env.GEMINI_API_KEY || '',
+    openaiKey: env.OPENAI_API_KEY || '',
+    openaiModel: env.OPENAI_MODEL || '',
+    anthropicKey: env.ANTHROPIC_API_KEY || '',
+    anthropicModel: env.ANTHROPIC_MODEL || '',
   };
 }
 
