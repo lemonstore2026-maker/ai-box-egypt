@@ -433,7 +433,7 @@ footer{border-top:1px solid var(--line);padding:44px 0 34px;color:var(--muted);f
 <section id="models" class="alt">
   <div class="wrap">
     <h2>النماذج اللي هتشتغل بيها<span class="demo-badge">ديمو</span></h2>
-    <p class="sub">مساعد AI BOX بيشتغل بنماذج Google Gemini من داخل المنصة — تختار الموديل حسب الشغلانة، وكل موديل ليه حد يومي واضح حسب باقتك. جرّب السريع والذكي بنفسك تحت.</p>
+    <p class="sub">مساعد AI BOX بيشتغل بنماذج Gemini وChatGPT وClaude من داخل المنصة — تختار الموديل حسب الشغلانة، وكل موديل ليه حد يومي واضح حسب باقتك. جرّبهم بنفسك تحت.</p>
     <div class="models-grid">
       <div class="model-card">
         <div class="mname">السريع<span class="tag">متاح في الديمو</span></div>
@@ -455,6 +455,26 @@ footer{border-top:1px solid var(--line);padding:44px 0 34px;color:var(--muted);f
           <li>جودة أعلى في المهام المركّبة</li>
         </ul>
       </div>
+            <div class="model-card">
+        <div class="mname">ChatGPT<span class="tag">تجربة ديمو محدودة</span></div>
+        <div class="mid">gpt-4o-mini</div>
+        <p>كتابة وتحليل وصياغات قوية من OpenAI داخل المنصة — بنفس حدود الديمو والباقات، ومن غير اشتراك خارجي.</p>
+        <ul>
+          <li>PRO وCREATOR: ضمن حد الباقة اليومي</li>
+          <li>ديمو: زائر 3، مجاني 5، PLUS ‏20 رسالة/يوم</li>
+          <li>يظهر متاحًا عند تفعيله في المنصة</li>
+        </ul>
+      </div>
+      <div class="model-card">
+        <div class="mname">Claude<span class="tag">تجربة ديمو محدودة</span></div>
+        <div class="mid">claude-3-5-haiku</div>
+        <p>كتابة عربية دقيقة ومراجعة نصوص من Anthropic داخل المنصة — بنفس حدود الديمو والباقات، ومن غير اشتراك خارجي.</p>
+        <ul>
+          <li>PRO وCREATOR: ضمن حد الباقة اليومي</li>
+          <li>ديمو: زائر 3، مجاني 5، PLUS ‏20 رسالة/يوم</li>
+          <li>يظهر متاحًا عند تفعيله في المنصة</li>
+        </ul>
+      </div>
       <div class="model-card locked">
         <div class="mname">الاحترافي<span class="tag">قريبًا</span></div>
         <div class="mid">Gemini Pro</div>
@@ -473,7 +493,7 @@ footer{border-top:1px solid var(--line);padding:44px 0 34px;color:var(--muted);f
 <section id="try">
   <div class="wrap">
     <h2>جرّب المساعد بنفسك</h2>
-    <p class="sub">دي نسخة تجريبية من مساعد AI BOX — اختر الموديل واسأله عن محتوى، تصميم، عرض سعر، أو أي شغلانة واقفة معاك. ليك 10 رسائل «سريع» مجانية كل يوم، و3 رسائل «ذكي» للتجربة.</p>
+    <p class="sub">دي نسخة تجريبية من مساعد AI BOX — اختر الموديل واسأله عن محتوى، تصميم، عرض سعر، أو أي شغلانة واقفة معاك. ليك 10 رسائل «سريع» مجانية كل يوم، و3 رسائل تجربة لكل موديل أقوى (الذكي وChatGPT وClaude).</p>
     <div class="chat-box">
       <div class="chat-head">
         <div class="t">مساعد <span>AI BOX</span> — تجريبي</div>
@@ -483,6 +503,8 @@ footer{border-top:1px solid var(--line);padding:44px 0 34px;color:var(--muted);f
         <span class="lbl">الموديل:</span>
         <button type="button" data-model-btn="fast" class="active">السريع</button>
         <button type="button" data-model-btn="smart">الذكي</button>
+        <button type="button" data-model-btn="chatgpt">ChatGPT</button>
+        <button type="button" data-model-btn="claude">Claude</button>
         <button type="button" data-model-btn="pro" disabled title="يُفعَّل مع الفوترة المدفوعة">الاحترافي 🔒 قريبًا</button>
       </div>
       <div class="chat-msgs" id="chatMsgs" aria-live="polite"></div>
@@ -496,7 +518,7 @@ footer{border-top:1px solid var(--line);padding:44px 0 34px;color:var(--muted);f
         <button class="btn" id="chatSend" type="submit">ابعت</button>
       </form>
     </div>
-    <p class="chat-note">تنبيه خصوصية: رسائلك بتتبعت إلى Google Gemini لمعالجتها وتوليد الرد، فما تكتبش بيانات حساسة. الردود مولّدة بالذكاء الاصطناعي وقد تخطئ — راجعها قبل الاعتماد عليها.</p>
+    <p class="chat-note">تنبيه خصوصية: رسائلك بتتبعت إلى مزوّد الموديل اللي اخترته (Google أو OpenAI أو Anthropic) لمعالجتها وتوليد الرد، فما تكتبش بيانات حساسة. الردود مولّدة بالذكاء الاصطناعي وقد تخطئ — راجعها قبل الاعتماد عليها.</p>
   </div>
 </section>
 
@@ -949,10 +971,10 @@ document.getElementById('interestForm').addEventListener('submit', function(e){
 // المتصفح يكلم /api/generate على نفس النطاق فقط — لا مفتاح هنا أبدًا.
 (function(){
   var DAILY_LIMIT = 10;
-  var MODEL_LABELS = { fast: 'السريع', smart: 'الذكي' };
+  var MODEL_LABELS = { fast: 'السريع', smart: 'الذكي', chatgpt: 'ChatGPT', claude: 'Claude' };
   var selectedModel = 'fast';
   // متبقي كل موديل كما يعرفه الخادم (يبدأ بقيم الزائر ويتحدث من كل رد).
-  var modelRemaining = { fast: null, smart: null };
+  var modelRemaining = { fast: null, smart: null, chatgpt: null, claude: null };
   var msgsEl = document.getElementById('chatMsgs');
   var formEl = document.getElementById('chatForm');
   var inputEl = document.getElementById('chatInput');
@@ -984,7 +1006,16 @@ document.getElementById('interestForm').addEventListener('submit', function(e){
   }
   showRemaining();
 
-  // مبدّل الموديل: السريع والذكي قابلان للتجربة، الاحترافي مقفل (disabled).
+  // توفر الموديلات من الخادم: غير المتاح (مفتاحه غائب) يتعطّل بعنوان واضح.
+  fetch('/api/generate').then(function(r){ return r.json(); }).then(function(data){
+    (data.models || []).forEach(function(m){
+      if (m.available) return;
+      var btn = document.querySelector('[data-model-btn="' + m.id + '"]');
+      if (btn) { btn.disabled = true; btn.title = 'لسه ما اتفعّلش في المنصة'; btn.textContent = m.label + ' 🔒'; }
+    });
+  }).catch(function(){});
+
+  // مبدّل الموديل: المتاح قابل للتجربة، الاحترافي مقفل (disabled).
   document.querySelectorAll('[data-model-btn]').forEach(function(btn){
     btn.addEventListener('click', function(){
       var m = btn.getAttribute('data-model-btn');
@@ -1041,8 +1072,8 @@ document.getElementById('interestForm').addEventListener('submit', function(e){
     text = (text || '').trim();
     if (!text || busy) return;
     if (modelRemaining[selectedModel] !== null && modelRemaining[selectedModel] <= 0) {
-      if (selectedModel === 'smart' && (modelRemaining.fast === null || modelRemaining.fast > 0)) {
-        addMsg('sys', 'خلصت رسائل «الذكي» التجريبية النهاردة — بدّل لـ«السريع» وكمل، أو رقّي باقتك لحد أوسع.');
+      if (selectedModel !== 'fast' && (modelRemaining.fast === null || modelRemaining.fast > 0)) {
+        addMsg('sys', 'خلصت رسائل «' + MODEL_LABELS[selectedModel] + '» التجريبية النهاردة — بدّل لـ«السريع» وكمل، أو رقّي باقتك لحد أوسع.');
       } else {
         addSysWithWa('خلصت رسائل النهاردة. رقّي باقتك أو كلمنا واتساب عشان تكمل.');
       }
@@ -1077,11 +1108,13 @@ document.getElementById('interestForm').addEventListener('submit', function(e){
               setLocalUsed(Math.max(0, data.models.fast.limit - data.models.fast.remaining));
             }
           }
-          if (data.models.smart) modelRemaining.smart = data.models.smart.remaining;
+          ['smart','chatgpt','claude'].forEach(function(m){
+            if (data.models[m]) modelRemaining[m] = data.models[m].remaining;
+          });
           showRemaining();
           if (modelRemaining[selectedModel] <= 0) {
-            addMsg('sys', selectedModel === 'smart'
-              ? 'دي كانت آخر رسالة «ذكي» النهاردة — «السريع» لسه متاح.'
+            addMsg('sys', selectedModel !== 'fast'
+              ? 'دي كانت آخر رسالة «' + MODEL_LABELS[selectedModel] + '» النهاردة — «السريع» لسه متاح.'
               : 'دي كانت آخر رسالة النهاردة.');
           }
         } else if (typeof data.remaining === 'number') {
@@ -1092,13 +1125,15 @@ document.getElementById('interestForm').addEventListener('submit', function(e){
           showRemaining();
         }
       } else if (data.error === 'smart_daily_limit') {
-        modelRemaining.smart = 0;
+        modelRemaining[data.model || selectedModel] = 0;
         if (data.models && data.models.fast) modelRemaining.fast = data.models.fast.remaining;
         showRemaining();
-        addMsg('sys', data.message || 'خلصت رسائل «الذكي» التجريبية النهاردة — بدّل لـ«السريع» وكمل.');
+        addMsg('sys', data.message || 'خلصت رسائل الموديل التجريبية النهاردة — بدّل لـ«السريع» وكمل.');
       } else if (data.error === 'daily_limit') {
         modelRemaining.fast = 0;
         modelRemaining.smart = 0;
+        modelRemaining.chatgpt = 0;
+        modelRemaining.claude = 0;
         showRemaining();
         addSysWithWa(data.message || 'خلصت رسائل التجربة النهاردة.');
       } else if (data.error === 'not_configured') {
