@@ -244,6 +244,21 @@ body.assistant-open{overflow:hidden}
 .account-stat .l{color:var(--muted);font-size:13.5px}
 .order-row{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:1px dashed var(--line);padding:10px 0;font-size:15px;color:var(--muted)}
 .order-row b{color:var(--text)}
+.sub-panel{border:2px solid var(--ink);border-radius:8px;background:linear-gradient(180deg,#FCF6DE,var(--card) 55%);padding:22px;margin:22px 0;text-align:right}
+.sub-panel h3{font-size:19px;margin:18px 0 10px}
+.sub-panel h3:first-child{margin-top:0}
+.usage-row{display:grid;grid-template-columns:110px 1fr 130px;gap:12px;align-items:center;padding:8px 0;border-bottom:1px dashed var(--line);font-size:14.5px}
+.usage-row:last-child{border-bottom:none}
+.usage-bar{height:10px;background:var(--bg2);border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.usage-bar i{display:block;height:100%;background:var(--light);border-inline-end:2px solid var(--wood)}
+.usage-num{color:var(--muted);font-weight:700;white-space:nowrap}
+.pending-note{background:rgba(242,217,139,.25);border:1px solid var(--wood);border-radius:8px;padding:12px 16px;font-size:15px;margin:14px 0}
+.sub-actions{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}
+.order-status{font-weight:800;white-space:nowrap}
+.order-status.pending{color:var(--wood)}
+.order-status.confirmed{color:#2e6b34}
+.order-status.rejected{color:#a33327}
+@media(max-width:640px){.usage-row{grid-template-columns:90px 1fr}.usage-num{grid-column:1/-1}}
 .credit .btn{margin-top:14px;width:100%}
 .plan .buy-note{text-align:center;color:var(--muted);font-size:13px;margin-top:10px}
 </style>
@@ -636,15 +651,35 @@ body.assistant-open{overflow:hidden}
 
       <div id="accountPanel" hidden>
         <p class="sub" id="accountHello"></p>
-        <div class="account-grid">
-          <div class="account-stat"><div class="v" id="accPlan">—</div><div class="l">باقتك الحالية</div></div>
-          <div class="account-stat"><div class="v" id="accStatus">—</div><div class="l">حالة العضوية</div></div>
-          <div class="account-stat"><div class="v" id="accEnds">—</div><div class="l">تنتهي في</div></div>
-          <div class="account-stat"><div class="v" id="accUsage">—</div><div class="l">رسائل المساعد النهاردة</div></div>
+        <div class="sub-panel" id="subscriptionPanel">
+          <h3>إدارة اشتراكي</h3>
+          <div class="account-grid" style="margin:0">
+            <div class="account-stat"><div class="v" id="accPlan">—</div><div class="l">باقتك الحالية</div></div>
+            <div class="account-stat"><div class="v" id="accStatus">—</div><div class="l">حالة الاشتراك</div></div>
+            <div class="account-stat"><div class="v" id="accEnds">—</div><div class="l">ينتهي في</div></div>
+            <div class="account-stat"><div class="v" id="accDays">—</div><div class="l">أيام متبقية</div></div>
+            <div class="account-stat"><div class="v" id="accUsage">—</div><div class="l">رسائل المساعد النهاردة</div></div>
+          </div>
+          <p class="pending-note" id="accPending" hidden></p>
+          <h3>استخدام النماذج النهاردة</h3>
+          <div id="accModels"><p class="form-note">بنحمّل استخدامك…</p></div>
+          <h3>ترقية أو تجديد</h3>
+          <div class="sub-actions" id="accPlanActions"></div>
+          <h3>شحن رصيد استخدام</h3>
+          <div class="sub-actions" id="accCreditActions"></div>
+          <p class="form-note">الطلب بيتسجل هنا وبيفتح واتساب لإكمال الدفع اليدوي — التفعيل بعد تأكيدنا للدفع، ومفيش خصم تلقائي.</p>
+          <h3>طلباتي</h3>
+          <div id="accOrders"><p class="form-note">لسه مفيش طلبات — اختر باقة من فوق.</p></div>
+          <h3>تغيير كلمة السر</h3>
+          <form id="changePasswordForm">
+            <label for="cpCurrent">كلمة السر الحالية</label>
+            <input id="cpCurrent" type="password" required autocomplete="current-password" placeholder="كلمة السر الحالية">
+            <label for="cpNew">كلمة السر الجديدة (8 حروف على الأقل)</label>
+            <input id="cpNew" type="password" required minlength="8" autocomplete="new-password" placeholder="كلمة سر جديدة">
+            <button class="btn btn-ghost" type="submit">غيّر كلمة السر</button>
+          </form>
         </div>
-        <h3 style="font-size:19px;margin-bottom:8px">طلباتي</h3>
-        <div id="accOrders"><p class="form-note">لسه مفيش طلبات — اختر باقة من فوق.</p></div>
-        <button class="btn btn-ghost" type="button" id="logoutBtn" style="margin-top:24px">تسجيل خروج</button>
+        <button class="btn btn-ghost" type="button" id="logoutBtn">تسجيل خروج</button>
       </div>
 
       <p class="account-msg" id="accountMsg" aria-live="polite"></p>
@@ -1284,7 +1319,12 @@ document.getElementById('interestForm').addEventListener('submit', function(e){
       var left = document.createElement('span');
       left.innerHTML = 'طلب <b>#' + o.id + '</b> — ' + label;
       var right = document.createElement('span');
-      right.textContent = o.amount + ' ' + (o.currency === 'SAR' ? 'ريال' : 'جنيه') + ' · ' + (ORDER_AR[o.status] || o.status);
+      var st = document.createElement('span');
+      st.className = 'order-status ' + o.status;
+      st.textContent = ORDER_AR[o.status] || o.status;
+      right.textContent = o.amount + ' ' + (o.currency === 'SAR' ? 'ريال' : 'جنيه') +
+        (o.created_at ? ' · ' + fmtDate(o.created_at) : '') + ' · ';
+      right.appendChild(st);
       row.appendChild(left); row.appendChild(right);
       box.appendChild(row);
     });
@@ -1309,8 +1349,53 @@ document.getElementById('interestForm').addEventListener('submit', function(e){
     if (rem && (!remModel || remModel.textContent === 'السريع')) {
       rem.textContent = String(Math.max(0, currentAccount.daily_limit - currentAccount.usage_today));
     }
-    api('/api/orders', { method: 'GET' }).then(function(res){
-      if (res.status === 200) renderOrders(res.data.items);
+    renderSubscription();
+  }
+  function renderSubscription(){
+    api('/api/subscription', { method: 'GET' }).then(function(res){
+      if (res.status !== 200 || !currentAccount) return;
+      var d = res.data, cur = d.pricing.currency === 'SAR' ? 'ريال' : 'جنيه';
+      document.getElementById('accDays').textContent =
+        d.membership.days_remaining === null ? 'بلا انتهاء' : d.membership.days_remaining + ' يوم';
+      if (!d.membership.ends_at) document.getElementById('accEnds').textContent = 'بلا انتهاء';
+      var pend = document.getElementById('accPending');
+      pend.hidden = !d.pending_orders;
+      if (d.pending_orders) pend.textContent =
+        'عندك ' + d.pending_orders + ' طلب بانتظار تأكيد الدفع — كمّل الدفع على واتساب برقم الطلب وهنفعّله بعد التأكيد.';
+      var modelsBox = document.getElementById('accModels');
+      modelsBox.innerHTML = '';
+      d.usage.models.forEach(function(m){
+        var row = document.createElement('div'); row.className = 'usage-row';
+        var name = document.createElement('b'); name.textContent = m.label;
+        var bar = document.createElement('div'); bar.className = 'usage-bar';
+        var fill = document.createElement('i');
+        fill.style.width = (m.limit ? Math.min(100, m.used / m.limit * 100) : 0) + '%';
+        bar.appendChild(fill);
+        var num = document.createElement('span'); num.className = 'usage-num';
+        num.textContent = 'استخدمت ' + m.used + ' من ' + m.limit + ' · متبقي ' + m.remaining;
+        row.appendChild(name); row.appendChild(bar); row.appendChild(num);
+        modelsBox.appendChild(row);
+      });
+      var planBox = document.getElementById('accPlanActions');
+      planBox.innerHTML = '';
+      ['plus','pro','creator'].forEach(function(plan){
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'btn btn-ghost btn-sm';
+        b.textContent = (plan === d.plan ? 'جدّد ' : 'رقّي إلى ') + PLAN_AR[plan] +
+          ' — ' + d.pricing.plans[plan] + ' ' + cur + '/شهر';
+        b.addEventListener('click', function(){ buy({ kind:'plan', plan:plan }, 'باقة ' + PLAN_AR[plan]); });
+        planBox.appendChild(b);
+      });
+      var creditBox = document.getElementById('accCreditActions');
+      creditBox.innerHTML = '';
+      d.pricing.credits.forEach(function(amount, idx){
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'btn btn-ghost btn-sm';
+        b.textContent = 'اشحن رصيد ' + amount + ' ' + cur;
+        b.addEventListener('click', function(){ buy({ kind:'credit', credit_idx:idx }, 'باقة رصيد استخدام'); });
+        creditBox.appendChild(b);
+      });
+      renderOrders(d.orders);
     }).catch(function(){});
   }
   function refreshAccount(){
@@ -1372,6 +1457,19 @@ document.getElementById('interestForm').addEventListener('submit', function(e){
     }}).then(function(res){
       if (res.status === 200) { showForm('login'); say(res.data.message, true); }
       else say(res.data.message || 'حصلت مشكلة — جرّب تاني.');
+    }).catch(function(){ say('مش قادر أوصل للخادم دلوقتي.'); });
+  });
+  document.getElementById('changePasswordForm').addEventListener('submit', function(e){
+    e.preventDefault(); say('بنغيّر كلمة السر…', true);
+    api('/api/auth?action=change-password', { method: 'POST', body: {
+      current_password: document.getElementById('cpCurrent').value,
+      password: document.getElementById('cpNew').value
+    }}).then(function(res){
+      if (res.status === 200) {
+        document.getElementById('cpCurrent').value = '';
+        document.getElementById('cpNew').value = '';
+        say(res.data.message || 'اتغيرت كلمة السر.', true);
+      } else say(res.data.message || 'حصلت مشكلة — جرّب تاني.');
     }).catch(function(){ say('مش قادر أوصل للخادم دلوقتي.'); });
   });
   document.getElementById('logoutBtn').addEventListener('click', function(){
