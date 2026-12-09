@@ -3,8 +3,13 @@
 // المتصفح لا يتصل بـ Google مباشرة ولا يحمل أي مفتاح أبدًا.
 //
 // - ثلاثة مزوّدين من الخادم فقط بمفاتيح البيئة (لوحة Vercel، لا في الكود
-//   ولا السجلات ولا الردود): Gemini وChatGPT (OPENAI_API_KEY) وClaude
-//   (ANTHROPIC_API_KEY). غياب مفتاح الموديل المختار = 503 يسمّي المتغير.
+//   ولا السجلات ولا الردود): Gemini وChatGPT (OPENAI_API_KEY، افتراضي
+//   gpt-4o-mini — صالح لكن إيقافه 2027-01-14) وClaude (ANTHROPIC_API_KEY،
+//   افتراضي claude-haiku-5-5؛ السابق claude-3-5-haiku-20241022 تقاعد
+//   2026-02-19 فكان يرجع 404). التجاوز بـOPENAI_MODEL/ANTHROPIC_MODEL.
+//   غياب مفتاح الموديل المختار = 503 يسمّي المتغير.
+//   أخطاء المزوّد مصنّفة للمستخدم: فوترة/رصيد، موديل غير متاح، تفعيل،
+//   ضغط، مؤقت — من code/type/status فقط بلا تسريب نص المزوّد.
 //   GET يعيد توفر الموديلات للواجهة بلا أي قيم مفاتيح.
 // - POST { message, history?, model? } فقط. حد الرسالة 2000 حرف، والتاريخ
 //   الاختياري آخر 8 رسائل كحد أقصى وكل واحدة ≤2000 حرف.
@@ -171,6 +176,8 @@ async function callProvider({ modelKey, cfg, history, message, doFetch, signal }
     return { upstream, extract: (d) => String(d?.choices?.[0]?.message?.content || '').trim() };
   }
   // anthropic: system حقل علوي، والأدوار تتناوب بادئة بـuser — ادمج المتتالي.
+  // Haiku 5.5 تفكيره التكيفي شغال افتراضيًا وتوكنز التفكير تُحسب من
+  // max_tokens، فالسقف أعلى حتى لا يرجع الرد فاضيًا بعد التفكير.
   const merged = [];
   for (const t of turns) {
     const last = merged[merged.length - 1];
@@ -187,7 +194,7 @@ async function callProvider({ modelKey, cfg, history, message, doFetch, signal }
     },
     body: JSON.stringify({
       model: info.model, system: SYSTEM_INSTRUCTION, messages: merged,
-      max_tokens: MAX_OUTPUT_TOKENS,
+      max_tokens: MAX_OUTPUT_TOKENS * 3,
     }),
     signal,
   });
@@ -197,6 +204,37 @@ async function callProvider({ modelKey, cfg, history, message, doFetch, signal }
       .filter((b) => b?.type === 'text').map((b) => b.text || '').join('').trim(),
   };
 }
+
+// تصنيف خطأ المزوّد من الحالة وحقول code/type/status فقط — نص خطأ
+// المزوّد لا يصل للمستخدم ولا للسجلات أبدًا (قد يحمل تفاصيل حساب).
+// الفئات: billing (رصيد/حصة المزوّد) / model_unavailable (موديل متقاعد
+// أو غير موجود) / provider_auth (مفتاح/صلاحية) / rate_limited / upstream.
+function classifyUpstream(status, data) {
+  const err = data?.error && typeof data.error === 'object' ? data.error : {};
+  const tag = [err.code, err.type, err.status]
+    .filter((v) => typeof v === 'string').join(' ').toLowerCase();
+  if (status === 402 || /insufficient_quota|billing|credit|payment_required|quota_exceeded/.test(tag)) {
+    return 'billing';
+  }
+  if (status === 404 || /model_not_found|not_found|model.*(retired|deprecated|unavailable)/.test(tag)) {
+    return 'model_unavailable';
+  }
+  if (status === 401 || status === 403 || /authentication|permission|invalid_api_key|api_key_invalid/.test(tag)) {
+    return 'provider_auth';
+  }
+  if (status === 429 || /rate_limit|resource_exhausted|overloaded/.test(tag)) {
+    return 'rate_limited';
+  }
+  return 'upstream';
+}
+
+const UPSTREAM_MESSAGES = {
+  billing: (label) => `موديل ${label} واقف دلوقتي عشان رصيد/حصة المزوّد عندنا خلصت — جرّب موديلًا آخر، وهنرجّعه أول ما يتشحن.`,
+  model_unavailable: (label) => `موديل ${label} مش متاح عند المزوّد دلوقتي (يمكن اتحدّث أو تقاعد) — جرّب موديلًا آخر وبلّغنا عشان نصلّحه.`,
+  provider_auth: (label) => `موديل ${label} مش مفعّل صح من ناحيتنا دلوقتي — جرّب موديلًا آخر وبلّغنا عشان نراجع التفعيل.`,
+  rate_limited: () => 'المساعد مضغوط دلوقتي — استنى دقيقة وجرّب تاني.',
+  upstream: () => 'حصلت مشكلة مؤقتة عند مزوّد الذكاء الاصطناعي — جرّب تاني بعد شوية.',
+};
 
 export function makeGenerateHandler({ config = getConfig, dbFactory = neonDb, fetchImpl = null } = {}) {
   return async (req, res) => {
@@ -370,16 +408,29 @@ export function makeGenerateHandler({ config = getConfig, dbFactory = neonDb, fe
     }
     clearTimeout(timer);
 
-    if (upstream.status === 429) {
-      await refund();
-      console.log(JSON.stringify({ api: 'aibox-generate', status: 'rate_limited' }));
-      send(res, 429, { error: 'rate_limited', message: 'المساعد مضغوط دلوقتي — استنى دقيقة وجرّب تاني.' });
-      return;
-    }
     if (!upstream.ok) {
       await refund();
-      console.log(JSON.stringify({ api: 'aibox-generate', status: 'upstream_error', http: upstream.status }));
-      send(res, 502, { error: 'upstream', message: 'حصلت مشكلة مؤقتة — جرّب تاني بعد شوية.' });
+      // نقرأ الجسم للتصنيف فقط (code/type/status) — لا يُعاد ولا يُسجَّل.
+      let errData = null;
+      try { errData = await upstream.json(); } catch { errData = null; }
+      const category = classifyUpstream(upstream.status, errData);
+      console.log(JSON.stringify({
+        api: 'aibox-generate', status: category, http: upstream.status, model: modelKey,
+      }));
+      const httpOut = category === 'rate_limited' ? 429
+        : category === 'upstream' ? 502 : 503;
+      const errorCode = {
+        billing: 'provider_billing',
+        model_unavailable: 'provider_model_unavailable',
+        provider_auth: 'provider_auth',
+        rate_limited: 'rate_limited',
+        upstream: 'upstream',
+      }[category];
+      send(res, httpOut, {
+        error: errorCode,
+        message: UPSTREAM_MESSAGES[category](modelInfo.label),
+        model: modelKey,
+      });
       return;
     }
 
@@ -389,6 +440,16 @@ export function makeGenerateHandler({ config = getConfig, dbFactory = neonDb, fe
     } catch {
       await refund();
       send(res, 502, { error: 'upstream', message: 'حصلت مشكلة مؤقتة — جرّب تاني بعد شوية.' });
+      return;
+    }
+    if (data?.stop_reason === 'refusal') {
+      await refund();
+      console.log(JSON.stringify({ api: 'aibox-generate', status: 'refusal', model: modelKey }));
+      send(res, 502, {
+        error: 'refusal',
+        message: 'المساعد مقدرش يرد على الطلب ده — جرّب تصيغه بشكل مختلف أو اختر موديلًا آخر.',
+        model: modelKey,
+      });
       return;
     }
     const text = extract(data);

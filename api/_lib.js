@@ -21,8 +21,14 @@ export const MODELS = {
   smart: { provider: 'gemini', providerId: 'gemini-3.5-flash', label: 'الذكي', env: 'GEMINI_API_KEY', available: true },
   // ChatGPT وClaude (2026-12-09 بطلب محمود): موديلات اقتصادية افتراضية
   // قابلة للضبط من البيئة بلا تعديل كود. التوفر الفعلي = وجود المفتاح.
+  // Claude: الافتراضي السابق claude-3-5-haiku-20241022 تقاعد 2026-02-19
+  // (طلباته ترجع 404 not_found_error — سبب خطأ محمود الحي 2026-12-09)،
+  // فالافتراضي الآن أحدث Haiku نشط claude-haiku-5-5 (وثائق Anthropic،
+  // تحقق 2026-12-09). ChatGPT: gpt-4o-mini ما زال صالحًا لكنه Deprecated
+  // وإيقافه 2027-01-14 والبديل الرسمي gpt-6-luna — يُرحَّل قبلها (موديل
+  // استدلالي: يحتاج مراجعة بارامترات، لا تبديل أعمى).
   chatgpt: { provider: 'openai', providerId: 'gpt-4o-mini', label: 'ChatGPT', env: 'OPENAI_API_KEY', available: true },
-  claude: { provider: 'anthropic', providerId: 'claude-3-5-haiku-20241022', label: 'Claude', env: 'ANTHROPIC_API_KEY', available: true },
+  claude: { provider: 'anthropic', providerId: 'claude-haiku-5-5', label: 'Claude', env: 'ANTHROPIC_API_KEY', available: true },
   pro: { provider: 'gemini', providerId: 'gemini-3.1-pro-preview', label: 'الاحترافي', env: 'GEMINI_API_KEY', available: false },
 };
 // قائمة سماح صريحة بالموديلات الشغالة فقط — أي موديل آخر يُرفض 400.
