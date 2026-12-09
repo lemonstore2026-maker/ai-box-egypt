@@ -82,6 +82,22 @@ export function makeAuthHandler({ config = getConfig, dbFactory = neonDb } = {})
         return sendJson(res, 200, { authed: true, ...(await accountPayload(db, user)) });
       }
 
+      if (action === 'change-password') {
+        // تغيير كلمة المرور للمشترك المسجل: جلسته + كلمته الحالية شرط.
+        const uid = sessionUserId(req, cfg.sessionSecret);
+        if (!uid) return sendJson(res, 401, { error: 'unauthorized', message: 'سجّل دخول أولًا.' });
+        const rows = await queryRows(db, 'SELECT * FROM users WHERE id=$1', [uid]);
+        const user = rows[0];
+        if (!user || !verifyPassword(String(body.current_password || ''), user.password_hash)) {
+          return sendJson(res, 401, { error: 'bad_credentials', message: 'كلمة السر الحالية غير صحيحة.' });
+        }
+        const password = String(body.password || '');
+        if (password.length < 8) return sendJson(res, 400, { error: 'validation', message: 'كلمة السر الجديدة 8 حروف على الأقل.' });
+        await queryRows(db, 'UPDATE users SET password_hash=$1 WHERE id=$2',
+          [hashPassword(password), uid]);
+        return sendJson(res, 200, { ok: true, message: 'اتغيرت كلمة السر.' });
+      }
+
       if (action === 'reset-request') {
         // رد عام دائمًا حتى لا نكشف هل البريد مسجل. لا بريد في MVP:
         // الطلب يُسجَّل والإدارة تولّد الرمز وتوصله واتساب.
