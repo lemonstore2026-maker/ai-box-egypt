@@ -205,6 +205,32 @@ footer{border-top:1px solid var(--line);padding:44px 0 34px;color:var(--muted);f
   .hero{padding:56px 0 44px}
 }
 
+
+/* assistant popup */
+.assistant-overlay{position:fixed;inset:0;z-index:100;background:rgba(18,40,58,.58);display:flex;align-items:center;justify-content:center;padding:16px}
+.assistant-overlay[hidden]{display:none}
+.assistant-dialog{width:min(760px,100%);max-height:calc(100dvh - 32px);overflow-y:auto;animation:assistant-in .22s ease-out}
+@keyframes assistant-in{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.assistant-dialog{animation:none}}
+.assistant-dialog .chat-box{max-width:none;border:2px solid var(--ink);box-shadow:0 24px 60px rgba(18,40,58,.35);display:flex;flex-direction:column;max-height:calc(100dvh - 110px)}
+.assistant-dialog .chat-msgs{height:auto;flex:1;min-height:170px}
+.assistant-dialog .chat-note{background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);padding:10px 16px;max-width:none}
+.chat-close{flex:none;width:38px;height:38px;border:2px solid var(--ink);border-radius:50%;background:var(--light);color:var(--ink);font-size:19px;font-weight:900;line-height:1;cursor:pointer;font-family:inherit}
+.chat-close:hover{background:var(--paper)}
+.chat-head-right{display:flex;align-items:center;gap:12px}
+.assistant-float{position:fixed;bottom:20px;right:20px;z-index:90;background:var(--light);color:var(--ink);border:2px solid var(--ink);font-family:inherit;font-weight:900;font-size:15.5px;border-radius:999px;padding:13px 22px;cursor:pointer;box-shadow:0 10px 30px rgba(18,40,58,.3)}
+.assistant-float:hover{background:var(--paper)}
+.try-card{max-width:760px;margin:0 auto;background:var(--card);border:2px solid var(--ink);border-radius:20px;padding:34px 30px;text-align:center;box-shadow:0 8px 0 rgba(242,217,139,.65)}
+.try-card p{color:var(--muted);font-size:16px;max-width:560px;margin:0 auto 22px}
+body.assistant-open{overflow:hidden}
+@media(max-width:640px){
+  .assistant-overlay{padding:8px}
+  .assistant-dialog{max-height:calc(100dvh - 16px)}
+  .assistant-dialog .chat-box{max-height:calc(100dvh - 92px);border-radius:14px}
+  .chat-head{flex-wrap:wrap}
+  .assistant-float{bottom:14px;right:14px;padding:11px 18px}
+}
+
 /* account */
 .account-tabs{display:flex;gap:8px;justify-content:center;margin-bottom:8px}
 .account-tabs button{background:transparent;border:1px solid var(--line);color:var(--muted);font-family:inherit;font-weight:800;font-size:15px;border-radius:999px;padding:8px 22px;cursor:pointer}
@@ -235,7 +261,7 @@ footer{border-top:1px solid var(--line);padding:44px 0 34px;color:var(--muted);f
       <a href="#professions">لمن AI BOX؟</a>
       <a href="#pricing">الباقات</a>
       <a href="#models">النماذج</a>
-      <a href="#try">جرّب المساعد</a>
+      <a href="#try" data-open-assistant>جرّب المساعد</a>
       <a href="#sample">عينة مجانية</a>
       <a href="#services">الخدمات</a>
       <a href="#faq">الأسئلة الشائعة</a>
@@ -261,7 +287,7 @@ footer{border-top:1px solid var(--line);padding:44px 0 34px;color:var(--muted);f
     <p data-eg="عضوية واحدة بالجنيه المصري تجمع مكتبة Prompts عربية جاهزة، قوالب احترافية، مساعد ذكاء اصطناعي، وتدريب ودعم بالعربي — بدل ما تشترك في عشر أدوات وتتوه بينها." data-sa="عضوية واحدة بالريال السعودي تجمع مكتبة Prompts عربية جاهزة، قوالب احترافية، مساعد ذكاء اصطناعي، وتدريب ودعم بالعربي — بدل ما تشترك في عشر أدوات وتتوه بينها.">عضوية واحدة بالجنيه المصري تجمع مكتبة Prompts عربية جاهزة، قوالب احترافية، مساعد ذكاء اصطناعي، وتدريب ودعم بالعربي — بدل ما تشترك في عشر أدوات وتتوه بينها.</p>
     <div class="hero-cta">
       <a class="btn" href="#join">احجز مكانك في قائمة الانتظار</a>
-      <a class="btn btn-ghost" href="#try">جرّب المساعد مجانًا</a>
+      <a class="btn btn-ghost" href="#try" data-open-assistant>جرّب المساعد مجانًا</a>
     </div>
     <p class="hero-note">من غير دفع الآن — سجّل اهتمامك وهنكلمك على واتساب عند فتح باب العضوية.</p>
     <div class="stats">
@@ -507,31 +533,10 @@ footer{border-top:1px solid var(--line);padding:44px 0 34px;color:var(--muted);f
   <div class="wrap">
     <h2>جرّب المساعد بنفسك</h2>
     <p class="sub">دي نسخة تجريبية من مساعد AI BOX — اختر الموديل واسأله عن محتوى، تصميم، عرض سعر، أو أي شغلانة واقفة معاك. ليك 10 رسائل «سريع» مجانية كل يوم، و3 رسائل تجربة لكل موديل أقوى (الذكي وChatGPT وClaude).</p>
-    <div class="chat-box">
-      <div class="chat-head">
-        <div class="t">مساعد <span>AI BOX</span> — تجريبي</div>
-        <div class="chat-count">متبقي النهاردة (<span id="chatModelName">السريع</span>): <b id="chatRemaining">10</b> رسائل</div>
-      </div>
-      <div class="model-switch" role="group" aria-label="اختيار الموديل">
-        <span class="lbl">الموديل:</span>
-        <button type="button" data-model-btn="fast" class="active">السريع</button>
-        <button type="button" data-model-btn="smart">الذكي</button>
-        <button type="button" data-model-btn="chatgpt">ChatGPT</button>
-        <button type="button" data-model-btn="claude">Claude</button>
-        <button type="button" data-model-btn="pro" disabled title="يُفعَّل مع الفوترة المدفوعة">الاحترافي 🔒 قريبًا</button>
-      </div>
-      <div class="chat-msgs" id="chatMsgs" aria-live="polite"></div>
-      <div class="chat-chips" id="chatChips">
-        <button class="chip" type="button">اكتب لي 5 أفكار محتوى لصفحة ملابس</button>
-        <button class="chip" type="button">إزاي أكتب عرض سعر لعميل تصميم؟</button>
-        <button class="chip" type="button">إيه الفرق بين AI BOX واشتراك ChatGPT؟</button>
-      </div>
-      <form class="chat-form" id="chatForm">
-        <textarea id="chatInput" rows="1" maxlength="2000" placeholder="اكتب سؤالك هنا… (حد أقصى 2000 حرف)" aria-label="رسالتك للمساعد"></textarea>
-        <button class="btn" id="chatSend" type="submit">ابعت</button>
-      </form>
+    <div class="try-card">
+      <p>المساعد بيفتح في نافذة منبثقة — اختر الموديل (السريع، الذكي، ChatGPT، Claude) واسأله عن شغلانتك. ليك 10 رسائل «سريع» مجانية كل يوم، و3 رسائل تجربة لكل موديل أقوى.</p>
+      <button class="btn" type="button" data-open-assistant>افتح المساعد التجريبي</button>
     </div>
-    <p class="chat-note">تنبيه خصوصية: رسائلك بتتبعت إلى مزوّد الموديل اللي اخترته (Google أو OpenAI أو Anthropic) لمعالجتها وتوليد الرد، فما تكتبش بيانات حساسة. الردود مولّدة بالذكاء الاصطناعي وقد تخطئ — راجعها قبل الاعتماد عليها.</p>
   </div>
 </section>
 
@@ -718,6 +723,38 @@ footer{border-top:1px solid var(--line);padding:44px 0 34px;color:var(--muted);f
   </div>
 </footer>
 
+
+<!-- نافذة المساعد المنبثقة -->
+<div class="assistant-overlay" id="assistantOverlay" hidden>
+  <div class="assistant-dialog" role="dialog" aria-modal="true" aria-label="مساعد AI BOX التجريبي">
+    <div class="chat-box">
+      <div class="chat-head">
+        <div class="t">مساعد <span>AI BOX</span> — تجريبي</div>
+        <div class="chat-head-right"><div class="chat-count">متبقي النهاردة (<span id="chatModelName">السريع</span>): <b id="chatRemaining">10</b> رسائل</div><button class="chat-close" id="chatClose" type="button" aria-label="إغلاق المساعد">✕</button></div>
+      </div>
+      <div class="model-switch" role="group" aria-label="اختيار الموديل">
+        <span class="lbl">الموديل:</span>
+        <button type="button" data-model-btn="fast" class="active">السريع</button>
+        <button type="button" data-model-btn="smart">الذكي</button>
+        <button type="button" data-model-btn="chatgpt">ChatGPT</button>
+        <button type="button" data-model-btn="claude">Claude</button>
+        <button type="button" data-model-btn="pro" disabled title="يُفعَّل مع الفوترة المدفوعة">الاحترافي 🔒 قريبًا</button>
+      </div>
+      <div class="chat-msgs" id="chatMsgs" aria-live="polite"></div>
+      <div class="chat-chips" id="chatChips">
+        <button class="chip" type="button">اكتب لي 5 أفكار محتوى لصفحة ملابس</button>
+        <button class="chip" type="button">إزاي أكتب عرض سعر لعميل تصميم؟</button>
+        <button class="chip" type="button">إيه الفرق بين AI BOX واشتراك ChatGPT؟</button>
+      </div>
+      <form class="chat-form" id="chatForm">
+        <textarea id="chatInput" rows="1" maxlength="2000" placeholder="اكتب سؤالك هنا… (حد أقصى 2000 حرف)" aria-label="رسالتك للمساعد"></textarea>
+        <button class="btn" id="chatSend" type="submit">ابعت</button>
+      </form>
+    </div>
+    <p class="chat-note">تنبيه خصوصية: رسائلك بتتبعت إلى مزوّد الموديل اللي اخترته (Google أو OpenAI أو Anthropic) لمعالجتها وتوليد الرد، فما تكتبش بيانات حساسة. الردود مولّدة بالذكاء الاصطناعي وقد تخطئ — راجعها قبل الاعتماد عليها.</p>
+  </div>
+</div>
+<button class="assistant-float" id="assistantFloat" type="button" data-open-assistant aria-haspopup="dialog">💬 جرّب المساعد</button>
 <a class="wa-float" href="https://wa.me/201288904626?text=%D8%A3%D9%87%D9%84%D9%8B%D8%A7%D8%8C%20%D8%B9%D8%A7%D9%8A%D8%B2%20%D8%A3%D8%B9%D8%B1%D9%81%20%D8%A3%D9%83%D8%AB%D8%B1%20%D8%B9%D9%86%20AI%20BOX" target="_blank" rel="noopener">كلمنا واتساب</a>
 
 <script>
@@ -867,8 +904,7 @@ function renderProfessions(filter){
     d.querySelector('.copy').addEventListener('click', function(){
       var input = document.getElementById('chatInput');
       input.value = p.prompt;
-      document.getElementById('try').scrollIntoView({ behavior: 'smooth' });
-      setTimeout(function(){ input.focus(); }, 600);
+      if (window.openAssistant) window.openAssistant();
     });
     profGrid.appendChild(d);
   });
@@ -1018,6 +1054,32 @@ document.getElementById('interestForm').addEventListener('submit', function(e){
     remainingEl.textContent = String(Math.max(0, r));
   }
   showRemaining();
+
+  // ===== نافذة المساعد المنبثقة: تظهر أول الصفحة دائمًا =====
+  var overlayEl = document.getElementById('assistantOverlay');
+  var lastOpener = null;
+  function openAssistant(opener){
+    lastOpener = opener || document.activeElement;
+    overlayEl.hidden = false;
+    document.body.classList.add('assistant-open');
+    setTimeout(function(){ inputEl.focus(); }, 60);
+  }
+  function closeAssistant(){
+    overlayEl.hidden = true;
+    document.body.classList.remove('assistant-open');
+    if (lastOpener && lastOpener.focus) lastOpener.focus();
+  }
+  window.openAssistant = openAssistant;
+  window.closeAssistant = closeAssistant;
+  document.querySelectorAll('[data-open-assistant]').forEach(function(el){
+    el.addEventListener('click', function(e){ e.preventDefault(); openAssistant(el); });
+  });
+  document.getElementById('chatClose').addEventListener('click', closeAssistant);
+  overlayEl.addEventListener('click', function(e){ if (e.target === overlayEl) closeAssistant(); });
+  document.addEventListener('keydown', function(e){
+    if (e.key === 'Escape' && !overlayEl.hidden) closeAssistant();
+  });
+  openAssistant(); // تظهر تلقائيًا عند فتح الصفحة
 
   // توفر الموديلات من الخادم: غير المتاح (مفتاحه غائب) يتعطّل بعنوان واضح.
   fetch('/api/generate').then(function(r){ return r.json(); }).then(function(data){
