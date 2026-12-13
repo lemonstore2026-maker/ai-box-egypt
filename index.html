@@ -1521,5 +1521,159 @@ document.getElementById('interestForm').addEventListener('submit', function(e){
   refreshAccount();
 })();
 </script>
+<!-- AI BOX redesign 2026-12-13: Line-Studio-spirit shell + Mashrabiya identity + Minshawy Qur'an player. Presentation layer only; all existing IDs/handlers/API logic untouched. -->
+<style id="redesign-css">
+:root{--shell-bg:#E8E3D5;--neu:#F6F0E0;--neu2:#EFE7D2;--sh-d:rgba(91,59,42,.22);--sh-l:rgba(255,255,255,.85)}
+html[data-theme="dark"]{--bg:#101E29;--bg2:#0C1721;--card:#16283A;--card2:#1B3045;--line:#2C4358;--text:#F3EBD8;--muted:#C9BBA3;--shell-bg:#08131C;--neu:#142636;--neu2:#10202F;--sh-d:rgba(0,0,0,.55);--sh-l:rgba(255,255,255,.06)}
+html[data-theme="dark"] header{background:linear-gradient(180deg,#16283A,#10202F)}
+html[data-theme="dark"] .notice,html[data-theme="dark"] .plan .price{color:var(--text)}
+body{background:var(--shell-bg);padding:14px}
+@media(min-width:1024px){
+ body{display:grid;grid-template-columns:122px minmax(0,1fr) 302px;gap:14px;height:100dvh;overflow:hidden}
+ header{position:static;border:0;border-radius:34px;box-shadow:8px 8px 20px var(--sh-d),-8px -8px 20px var(--sh-l);overflow:hidden}
+ header .wrap.nav{flex-direction:column;align-items:center;justify-content:flex-start;height:100%;padding:16px 8px;gap:12px;overflow-y:auto;scrollbar-width:none}
+ .logo{flex-direction:column;gap:6px;font-size:17px;text-align:center}
+ .nav-links{flex-direction:column;align-items:stretch;overflow:visible;gap:6px;width:100%}
+ .nav-links a{text-align:center;padding:6px 4px;border-radius:999px;font-size:13.5px}
+ .nav-links a:hover{background:var(--neu2);box-shadow:inset 3px 3px 7px var(--sh-d),inset -3px -3px 7px var(--sh-l)}
+ .nav-actions{flex-direction:column;margin-top:auto;width:100%}
+ .nav-actions .btn{width:100%;text-align:center;padding:10px 6px;font-size:13.5px}
+ main{overflow-y:auto;border-radius:34px;background:var(--bg);box-shadow:8px 8px 20px var(--sh-d),-8px -8px 20px var(--sh-l);scrollbar-width:thin;scrollbar-color:var(--wood) transparent}
+ main::-webkit-scrollbar{width:8px}main::-webkit-scrollbar-thumb{background:var(--wood);border-radius:99px}
+ footer{grid-column:2;display:none}
+ body #sideWidgets{display:flex}
+}
+#sideWidgets{display:none;flex-direction:column;gap:14px;overflow-y:auto;padding:78px 2px 4px;scrollbar-width:none}
+.widget{background:var(--neu);border-radius:28px;padding:20px;box-shadow:7px 7px 16px var(--sh-d),-7px -7px 16px var(--sh-l)}
+.widget h3{font-size:15px;color:var(--wood);margin-bottom:8px}
+html[data-theme="dark"] .widget h3{color:var(--light)}
+.widget p{color:var(--muted);font-size:14px}
+.widget .big{font-size:24px;font-weight:900;color:var(--text)}
+.widget a.wbtn{display:inline-block;margin-top:12px;background:var(--light);color:var(--ink);font-weight:800;border-radius:999px;padding:8px 18px;font-size:14px;box-shadow:4px 4px 10px var(--sh-d)}
+section{padding:56px 0}
+.card,.plan,.stat,.prompt,.chat-box{border:0!important;border-radius:26px!important;background:var(--neu);box-shadow:7px 7px 16px var(--sh-d),-7px -7px 16px var(--sh-l)}
+.alt{background:transparent;border:0}
+.btn{border:0;border-radius:999px;box-shadow:5px 5px 12px var(--sh-d),-4px -4px 10px var(--sh-l)}
+.eyebrow{color:var(--wood);font-weight:800;font-size:14px;letter-spacing:1px;margin-bottom:6px}
+html[data-theme="dark"] .eyebrow{color:var(--light)}
+#themeToggle{background:var(--neu2);border:0;border-radius:999px;width:42px;height:42px;cursor:pointer;font-size:18px;box-shadow:4px 4px 9px var(--sh-d),-4px -4px 9px var(--sh-l);color:var(--text)}
+/* Qur'an corner player */
+#quranCorner{position:fixed;top:14px;left:14px;z-index:200;display:flex;align-items:center;gap:8px;background:var(--ink);color:#FBF8F1;border-radius:999px;padding:7px 8px 7px 14px;box-shadow:0 10px 26px rgba(18,40,58,.4);font-family:inherit}
+#quranCorner .qtitle{font-weight:800;font-size:14px;line-height:1.2;text-align:left}
+#quranCorner .qsurah{font-size:12px;color:var(--light);line-height:1.2;text-align:left}
+#qPlay{width:44px;height:44px;border-radius:50%;border:0;background:var(--light);color:var(--ink);font-size:18px;cursor:pointer;flex:none;display:flex;align-items:center;justify-content:center}
+#qPlay.playing{animation:qpulse 1.6s infinite}
+@keyframes qpulse{0%,100%{box-shadow:0 0 0 0 rgba(242,217,139,.55)}50%{box-shadow:0 0 0 9px rgba(242,217,139,0)}}
+#qChevron{background:transparent;border:0;color:#FBF8F1;font-size:16px;cursor:pointer;padding:6px}
+#qPanel{position:fixed;top:82px;left:14px;z-index:200;width:min(340px,calc(100vw - 28px));background:var(--neu);color:var(--text);border-radius:28px;padding:20px;box-shadow:10px 10px 26px var(--sh-d),-8px -8px 20px var(--sh-l);display:none}
+#qPanel.open{display:block}
+#qPanel h3{font-size:16px;margin-bottom:4px}
+#qPanel .qsub{color:var(--muted);font-size:13px;margin-bottom:14px}
+#qSelect{width:100%;padding:11px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--text);font-family:inherit;font-size:15px;margin-bottom:12px}
+.qchips{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:14px}
+.qchips button{background:var(--neu2);border:0;border-radius:999px;padding:6px 13px;font-family:inherit;font-weight:700;font-size:13px;cursor:pointer;color:var(--text);box-shadow:3px 3px 7px var(--sh-d)}
+.qrow{display:flex;align-items:center;gap:10px}
+.qrow button{background:var(--neu2);border:0;width:42px;height:42px;border-radius:50%;cursor:pointer;color:var(--text);font-size:16px;box-shadow:3px 3px 7px var(--sh-d);flex:none}
+#qProgress{flex:1;accent-color:var(--wood)}
+#qTime{font-size:12.5px;color:var(--muted);direction:ltr;white-space:nowrap}
+#qVol{width:90px;accent-color:var(--wood)}
+#qStatus{font-size:13px;color:var(--muted);margin-top:10px;min-height:20px}
+@media(max-width:1023px){
+ body{padding:8px}
+ header{border-radius:24px;top:8px}
+ #quranCorner{top:8px;left:8px;padding:5px 6px 5px 10px}
+ #quranCorner .qtitle{font-size:12.5px}
+ #qPlay{width:38px;height:38px}
+ #qPanel{top:68px;left:8px}
+ .nav{padding-top:58px!important}
+}
+</style>
+<aside id="sideWidgets" aria-label="ودجت جانبية">
+  <div class="widget"><h3>اشتراكي</h3><div class="big" id="wPlan">FREE</div><p id="wPlanNote">سجّل دخولك لعرض خطتك وموعد التجديد.</p><a class="wbtn" href="#account">إدارة اشتراكي</a></div>
+  <div class="widget"><h3>الاستخدام</h3><div class="big" id="wUsage">—</div><p>رصيدك واستهلاكك يظهران هنا بعد تسجيل الدخول.</p></div>
+  <div class="widget"><h3>برومبت اليوم</h3><p id="wPrompt"></p><a class="wbtn" href="#sample">جرّب العينة المجانية</a></div>
+  <div class="widget"><h3>AI BOX</h3><p>ذكاء عملي، في مساحة واحدة — عضوية وقوالب ومساعد لعشرين مهنة.</p><a class="wbtn" href="#pricing">شوف الباقات</a></div>
+</aside>
+<div id="quranCorner">
+  <button id="qPlay" type="button" aria-label="تشغيل القرآن الكريم بصوت المنشاوي">▶</button>
+  <div><div class="qtitle">القرآن الكريم</div><div class="qsurah" id="qSurahName">الفاتحة — المنشاوي</div></div>
+  <button id="qChevron" type="button" aria-label="فتح مشغّل القرآن الكامل" aria-expanded="false">⌄</button>
+</div>
+<div id="qPanel" role="dialog" aria-label="مشغّل القرآن الكريم بصوت المنشاوي">
+  <h3>القرآن الكريم — بصوت المنشاوي</h3>
+  <div class="qsub">محمد صديق المنشاوي · مرتل</div>
+  <select id="qSelect" aria-label="اختيار السورة"></select>
+  <div class="qchips" id="qChips"></div>
+  <div class="qrow">
+    <button id="qPrev" type="button" aria-label="السورة السابقة">⏮</button>
+    <input id="qProgress" type="range" min="0" max="100" value="0" aria-label="تقدم التلاوة">
+    <button id="qNext" type="button" aria-label="السورة التالية">⏭</button>
+  </div>
+  <div class="qrow" style="margin-top:10px">
+    <span id="qTime">0:00 / 0:00</span>
+    <button id="qMute" type="button" aria-label="كتم الصوت">🔊</button>
+    <input id="qVol" type="range" min="0" max="100" value="90" aria-label="مستوى الصوت">
+  </div>
+  <div id="qStatus"></div>
+</div>
+<script>
+(function(){
+  // numbered editorial eyebrows
+  var map={try:'٠١ — المساعد',professions:'٠٢ — المهن',sample:'٠٣ — القوالب',pricing:'٠٤ — الباقات',account:'٠٥ — حسابي واشتراكي'};
+  Object.keys(map).forEach(function(id){var s=document.getElementById(id);if(!s)return;var h=s.querySelector('h2');if(!h)return;var e=document.createElement('div');e.className='eyebrow';e.textContent=map[id];h.parentNode.insertBefore(e,h);});
+  // dark mode toggle in nav actions
+  var actions=document.querySelector('.nav-actions');
+  if(actions){var t=document.createElement('button');t.id='themeToggle';t.type='button';t.setAttribute('aria-label','الوضع الداكن');t.textContent='🌙';
+    try{if(localStorage.getItem('aibox-theme')==='dark'){document.documentElement.setAttribute('data-theme','dark');t.textContent='☀️';}}catch(e){}
+    t.addEventListener('click',function(){var d=document.documentElement.getAttribute('data-theme')==='dark';if(d){document.documentElement.removeAttribute('data-theme');t.textContent='🌙';}else{document.documentElement.setAttribute('data-theme','dark');t.textContent='☀️';}try{localStorage.setItem('aibox-theme',d?'light':'dark');}catch(e){}});
+    actions.insertBefore(t,actions.firstChild);}
+  // side widgets: mirror account plan/usage when present + prompt of day
+  var prompts=['اكتب لي خطة محتوى أسبوعية لمهنتي في ٥ نقاط عملية.','حوّل الفكرة دي لعرض تقديمي من ٦ شرائح بعناوين قوية.','راجع النص ده واختصره للنصف من غير ما تضيع المعنى.','اقترح ١٠ أفكار تسويقية قليلة التكلفة لنشاطي.','اكتب وصف منتج مقنع في ٤٠ كلمة.','جهّز لي أسئلة مقابلة عمل وإجابات نموذجية مختصرة.','لخّص المستند ده في نقاط تنفيذية.'];
+  var wp=document.getElementById('wPrompt');if(wp)wp.textContent=prompts[new Date().getDate()%prompts.length];
+  function mirror(){var p=document.getElementById('accPlan'),u=document.getElementById('accUsage'),d=document.getElementById('accDays');
+    if(p&&p.textContent.trim()&&p.textContent.trim()!=='—'){document.getElementById('wPlan').textContent=p.textContent.trim();
+      document.getElementById('wPlanNote').textContent=d&&d.textContent.trim()!=='—'?('متبقي '+d.textContent.trim()+' يوم على التجديد.'):'خطتك الحالية.';}
+    if(u&&u.textContent.trim()&&u.textContent.trim()!=='—')document.getElementById('wUsage').textContent=u.textContent.trim();}
+  setInterval(mirror,2000);mirror();
+  // Qur'an player — Minshawy murattal
+  var SURAHS=['الفاتحة','البقرة','آل عمران','النساء','المائدة','الأنعام','الأعراف','الأنفال','التوبة','يونس','هود','يوسف','الرعد','إبراهيم','الحجر','النحل','الإسراء','الكهف','مريم','طه','الأنبياء','الحج','المؤمنون','النور','الفرقان','الشعراء','النمل','القصص','العنكبوت','الروم','لقمان','السجدة','الأحزاب','سبأ','فاطر','يس','الصافات','ص','الزمر','غافر','فصلت','الشورى','الزخرف','الدخان','الجاثية','الأحقاف','محمد','الفتح','الحجرات','ق','الذاريات','الطور','النجم','القمر','الرحمن','الواقعة','الحديد','المجادلة','الحشر','الممتحنة','الصف','الجمعة','المنافقون','التغابن','الطلاق','التحريم','الملك','القلم','الحاقة','المعارج','نوح','الجن','المزمل','المدثر','القيامة','الإنسان','المرسلات','النبأ','النازعات','عبس','التكوير','الانفطار','المطففين','الانشقاق','البروج','الطارق','الأعلى','الغاشية','الفجر','البلد','الشمس','الليل','الضحى','الشرح','التين','العلق','القدر','البينة','الزلزلة','العاديات','القارعة','التكاثر','العصر','الهمزة','الفيل','قريش','الماعون','الكوثر','الكافرون','النصر','المسد','الإخلاص','الفلق','الناس'];
+  var audio=new Audio();audio.preload='none';
+  var cur=1,usingFallback=false;
+  var playBtn=document.getElementById('qPlay'),panel=document.getElementById('qPanel'),chev=document.getElementById('qChevron'),
+      sel=document.getElementById('qSelect'),nameEl=document.getElementById('qSurahName'),status=document.getElementById('qStatus'),
+      prog=document.getElementById('qProgress'),timeEl=document.getElementById('qTime'),vol=document.getElementById('qVol');
+  SURAHS.forEach(function(n,i){var o=document.createElement('option');o.value=i+1;o.textContent=(i+1)+' — '+n;sel.appendChild(o);});
+  [1,18,36,55,56,67,112].forEach(function(n){var b=document.createElement('button');b.type='button';b.textContent=SURAHS[n-1];
+    b.addEventListener('click',function(){load(n,true);});document.getElementById('qChips').appendChild(b);});
+  function pad(n){return String(n).padStart(3,'0');}
+  function src(n,fb){return fb?('https://download.quranicaudio.com/quran/muhammad_siddeeq_al-minshaawee/'+pad(n)+'.mp3')
+                             :('https://cdn.mp3quran.net/audio/muhammad-minshawi/r1/'+pad(n)+'.mp3');}
+  function fmt(s){if(!isFinite(s))return'0:00';s=Math.floor(s);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');}
+  function load(n,play){cur=Math.min(114,Math.max(1,n));usingFallback=false;sel.value=cur;
+    nameEl.textContent=SURAHS[cur-1]+' — المنشاوي';audio.src=src(cur,false);status.textContent='';
+    if(play)audio.play().catch(function(){status.textContent='تعذّر بدء التشغيل، جرّب مرة أخرى.';});}
+  playBtn.addEventListener('click',function(){
+    if(!audio.src){load(cur,true);return;}
+    if(audio.paused)audio.play().catch(function(){status.textContent='تعذّر بدء التشغيل، جرّب مرة أخرى.';});else audio.pause();});
+  audio.addEventListener('play',function(){playBtn.textContent='⏸';playBtn.classList.add('playing');});
+  audio.addEventListener('pause',function(){playBtn.textContent='▶';playBtn.classList.remove('playing');});
+  audio.addEventListener('ended',function(){if(cur<114)load(cur+1,true);});
+  audio.addEventListener('error',function(){if(audio.src&&!usingFallback){usingFallback=true;var t=audio.currentTime;audio.src=src(cur,true);
+      audio.addEventListener('loadedmetadata',function h(){audio.currentTime=t||0;audio.removeEventListener('loadedmetadata',h);});
+      audio.play().catch(function(){});}else if(audio.src){status.textContent='تعذّر تحميل التلاوة حاليًا.';}});
+  audio.addEventListener('timeupdate',function(){if(audio.duration){prog.value=Math.round(audio.currentTime/audio.duration*100);}
+    timeEl.textContent=fmt(audio.currentTime)+' / '+fmt(audio.duration);});
+  prog.addEventListener('input',function(){if(audio.duration)audio.currentTime=prog.value/100*audio.duration;});
+  sel.addEventListener('change',function(){load(parseInt(sel.value,10),true);});
+  document.getElementById('qNext').addEventListener('click',function(){load(cur+1,true);});
+  document.getElementById('qPrev').addEventListener('click',function(){load(cur-1,true);});
+  vol.addEventListener('input',function(){audio.volume=vol.value/100;audio.muted=false;});
+  document.getElementById('qMute').addEventListener('click',function(){audio.muted=!audio.muted;this.textContent=audio.muted?'🔇':'🔊';});
+  audio.volume=0.9;
+  chev.addEventListener('click',function(){var open=panel.classList.toggle('open');chev.setAttribute('aria-expanded',open);});
+  document.addEventListener('click',function(e){if(panel.classList.contains('open')&&!panel.contains(e.target)&&e.target!==chev&&!document.getElementById('quranCorner').contains(e.target))panel.classList.remove('open');});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape')panel.classList.remove('open');});
+})();
+</script>
 </body>
 </html>
