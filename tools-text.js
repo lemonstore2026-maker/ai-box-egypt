@@ -1186,6 +1186,522 @@
     }).join('');
     return { text: out, shift: raw, changed: changed };
   }
+    /* ---- text tools (batch 400) ---- */
+  function tx4Lines(s) { return String(s).replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n'); }
+  function tx4StripPunct(w) {
+    return String(w).replace(/[\u064B-\u0652\u0640]/g, '')
+      .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+  }
+  function tx4NormWord(w) {
+    return tx4StripPunct(w).toLowerCase()
+      .replace(/[إأآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي');
+  }
+
+  /* 1. Punctuation auditor: report only, never rewrites the text. */
+  function punctuationAudit(text) {
+    var s = txCapText(text);
+    var lines = tx4Lines(s);
+    var issues = [], counts = {};
+    function add(type, line, excerpt, message) {
+      counts[type] = (counts[type] || 0) + 1;
+      if (issues.length < 100) {
+        issues.push({ type: type, line: line, excerpt: String(excerpt || '').trim().slice(0, 80), message: message });
+      }
+    }
+    lines.forEach(function (line, idx) {
+      var ln = idx + 1, m;
+      var reSpaceBefore = /[ \t]+([،؛.!؟?…:])/g;
+      while ((m = reSpaceBefore.exec(line))) {
+        add('space-before', ln, line, 'مسافة قبل علامة «' + m[1] + '» — العلامة بتلزق في الكلمة اللي قبلها.');
+      }
+      var reRepeat = /([!؟،؛:])\1+|\.{2,}/g;
+      while ((m = reRepeat.exec(line))) {
+        if (m[0] === '...') continue; /* proper ellipsis */
+        add('repeated', ln, line, 'تكرار علامة الترقيم «' + m[0] + '» — غالبًا علامة واحدة تكفي (أو … للنقط).');
+      }
+      var reNoSpace = /([،؛.!؟?])(?=[\p{L}])/gu;
+      while ((m = reNoSpace.exec(line))) {
+        add('no-space-after', ln, line, 'مفيش مسافة بعد «' + m[1] + '» قبل الكلمة اللي بعدها.');
+      }
+      if (/ {2,}/.test(line.trim())) {
+        add('double-space', ln, line, 'مسافات مزدوجة أو أكتر جوه السطر.');
+      }
+      if (/[\u0621-\u064A]/.test(line)) {
+        var latin = line.match(/[,;?]/g);
+        if (latin) {
+          add('latin-punct', ln, line, 'علامات لاتينية (' + latin.join(' ') + ') في نص عربي — الأصح عربيًا: ، ؛ ؟.');
+        }
+      }
+    });
+    /* Bracket balance over the whole text, with line numbers. */
+    var pairs = { '(': ')', '[': ']', '{': '}', '«': '»', '“': '”' };
+    var closers = { ')': '(', ']': '[', '}': '{', '»': '«', '”': '“' };
+    var stack = [], lineNo = 1;
+    Array.from(s).forEach(function (ch) {
+      if (ch === '\n') lineNo++;
+      else if (pairs[ch]) stack.push({ ch: ch, line: lineNo });
+      else if (closers[ch]) {
+        if (!stack.length) {
+          add('unbalanced', lineNo, lines[lineNo - 1], 'علامة إغلاق «' + ch + '» من غير فتح مقابل ليها.');
+        } else if (stack[stack.length - 1].ch !== closers[ch]) {
+          add('unbalanced', lineNo, lines[lineNo - 1],
+            'إغلاق «' + ch + '» مش مطابق لآخر فتح «' + stack[stack.length - 1].ch + '» في السطر ' + stack[stack.length - 1].line + '.');
+          stack.pop();
+        } else stack.pop();
+      }
+    });
+    stack.forEach(function (open) {
+      add('unbalanced', open.line, lines[open.line - 1],
+        'فتح «' + open.ch + '» من غير إغلاق «' + pairs[open.ch] + '» مقابل.');
+    });
+    var total = Object.keys(counts).reduce(function (a, k) { return a + counts[k]; }, 0);
+    return { issues: issues, counts: counts, total: total, clean: total === 0,
+      lines: lines.filter(function (l) { return l.trim(); }).length,
+      chars: graphemes(s).length, truncated: total > issues.length };
+  }
+
+  /* 2. Headline templates: fixed Arabic formulas, explicitly not AI. */
+  var TX4_HEADLINES = {
+    informative: ['{t}: كل اللي محتاج تعرفه', 'دليلك الكامل إلى {t}', '{t} من الصفر: شرح مبسّط خطوة بخطوة',
+      'ما هو {t}؟ ولماذا يهمّك؟', '{t}: المفاهيم الأساسية قبل ما تبدأ', 'خريطة طريق عملية لفهم {t}'],
+    curiosity: ['السر اللي محدش بيقولهولك عن {t}', 'ليه {t} أهم مما تتصور؟', 'الحقيقة الكاملة وراء {t}',
+      'ما لا تعرفه عن {t} وقد يغيّر نظرتك', 'قبل ما تبدأ في {t}… اقرأ ده الأول', 'أشهر خرافات {t} والحقيقة وراها'],
+    list: ['{n} أخطاء شائعة في {t} وازاي تتجنبها', '{n} نصائح عملية لتتقن {t}', '{n} أدوات هتسهّل عليك {t}',
+      '{n} أسئلة لازم تسألها قبل {t}', '{n} خطوات بسيطة للبدء في {t}', '{n} علامات إنك ماشي صح في {t}'],
+    how: ['ازاي تبدأ في {t} من غير ما تتوه', 'ازاي تتقن {t} في وقت أقل', 'ازاي تختار الأنسب ليك في {t}',
+      'ازاي تتجنب أكبر أخطاء {t}', 'ازاي تقيس تقدمك في {t}', 'ازاي تحوّل {t} لعادة يومية'],
+    question: ['هل {t} مناسب ليك فعلًا؟', 'إمتى يكون الوقت الصح لبدء {t}؟', 'ليه ناس كتير بتفشل في {t}؟',
+      'إيه أول خطوة حقيقية في {t}؟', 'هل تحتاج أدوات غالية عشان {t}؟', 'إيه الفرق بين المبتدئ والمحترف في {t}؟']
+  };
+  function headlineTemplates(topic, style, count) {
+    var t = txCapOptional(topic, 120, 'الموضوع').trim();
+    if (!t) err('اكتب الموضوع اللي عايز عناوين عنه.');
+    var st = style == null || style === '' ? 'all' : String(style);
+    if (st !== 'all' && !TX4_HEADLINES[st]) err('اختر أسلوب العناوين من القائمة.');
+    var c = Math.round(num(count == null || count === '' ? 10 : count, 'عدد العناوين'));
+    if (c < 1 || c > 30) err('عدد العناوين لازم يكون بين 1 و30.');
+    var styles = st === 'all' ? Object.keys(TX4_HEADLINES) : [st];
+    var nums = [5, 7, 10, 3, 9, 12], out = [], seen = {}, round = 0;
+    while (out.length < c && round < 12) {
+      for (var i = 0; i < styles.length && out.length < c; i++) {
+        var bank = TX4_HEADLINES[styles[i]];
+        var tpl = bank[(round + i) % bank.length];
+        var head = tpl.replace('{t}', t).replace('{n}', String(nums[(round + i) % nums.length]));
+        if (!seen[head]) { seen[head] = 1; out.push(head); }
+      }
+      round++;
+    }
+    return { headlines: out, count: out.length, topic: t, style: st };
+  }
+
+  /* 3. Poetry syllable estimate: a disclosed heuristic, not بحر identification. */
+  function tx4WordSyllables(word) {
+    var w = String(word);
+    if (/[a-zA-Z]/.test(w) && !/[\u0621-\u064A]/.test(w)) {
+      var groups = w.toLowerCase().replace(/[^a-z]/g, '').replace(/e$/, '').match(/[aeiouy]+/g);
+      return Math.max(1, groups ? groups.length : 1);
+    }
+    var letters = (w.match(/[\u0621-\u064A]/g) || []).length;
+    if (!letters) return 0;
+    var shortVowels = (w.match(/[\u064B-\u0650\u0670]/g) || []).length;
+    var longVowels = (w.match(/[اويى]/g) || []).length;
+    var est = shortVowels > 0 ? shortVowels + Math.floor(longVowels / 2) : longVowels;
+    /* a syllable rarely spans more than ~3 letters, so letters/3 floors it */
+    est = Math.max(est, Math.ceil(letters / 3));
+    return Math.max(1, Math.min(letters, est));
+  }
+  function poetryMeterEstimate(text) {
+    var s = txCapText(text);
+    var lines = tx4Lines(s).map(function (l) { return l.trim(); }).filter(Boolean);
+    if (!lines.length) err('اكتب بيتًا واحدًا على الأقل (كل بيت أو شطر في سطر).');
+    if (lines.length > 200) err('الحد الأقصى 200 سطر في المرة الواحدة.');
+    var rows = lines.map(function (line, i) {
+      var words = line.split(/\s+/).filter(Boolean);
+      var syllables = words.reduce(function (a, w) { return a + tx4WordSyllables(w); }, 0);
+      return { line: i + 1, text: line, words: words.length,
+        letters: (line.match(/\p{L}/gu) || []).length, syllables: syllables };
+    });
+    var counts = rows.map(function (r) { return r.syllables; });
+    var min = Math.min.apply(null, counts), max = Math.max.apply(null, counts);
+    var avg = counts.reduce(function (a, b) { return a + b; }, 0) / counts.length;
+    return { rows: rows, lines: rows.length, avgSyllables: Math.round(avg * 10) / 10,
+      minSyllables: min, maxSyllables: max, spread: max - min,
+      consistent: rows.length > 1 && (max - min) <= 2 };
+  }
+
+  /* 4. Speech chunking (pure, testable) for the Web Speech reader. */
+  function speechChunks(text, maxLen) {
+    var s = needText(text, 'النص');
+    if (s.length > 50000) err('النص طويل زيادة للقراءة الصوتية — الحد الأقصى 50 ألف حرف. قسّمه على دفعات.');
+    var max = Math.round(num(maxLen == null || maxLen === '' ? 180 : maxLen, 'طول المقطع'));
+    if (max < 50 || max > 500) err('طول المقطع الصوتي لازم يكون بين 50 و500 حرف.');
+    var clean = s.replace(/\s+/g, ' ').trim();
+    var sentences = clean.match(/[^.!؟?…\n]+[.!؟?…]*/g) || [clean];
+    var chunks = [], current = '';
+    function pushChunk(c) { if (c && c.trim()) chunks.push(c.trim()); }
+    sentences.forEach(function (raw) {
+      var sent = raw.trim();
+      if (!sent) return;
+      while (sent.length > max) {
+        var cut = sent.lastIndexOf(' ', max);
+        if (cut < max * 0.4) cut = max;
+        var piece = sent.slice(0, cut).trim();
+        if (current) { pushChunk(current); current = ''; }
+        pushChunk(piece);
+        sent = sent.slice(cut).trim();
+      }
+      if (!current) current = sent;
+      else if ((current + ' ' + sent).length <= max) current += ' ' + sent;
+      else { pushChunk(current); current = sent; }
+    });
+    pushChunk(current);
+    if (!chunks.length) err('مفيش نص قابل للقراءة الصوتية.');
+    var words = clean.split(/\s+/).filter(Boolean).length;
+    return { chunks: chunks, count: chunks.length, chars: clean.length, words: words,
+      estMinutes: Math.round((words / 130) * 10) / 10 };
+  }
+
+  /* 5. Username suggestions from a name (availability is NOT checked). */
+  function usernameGenerate(name, opts) {
+    opts = opts || {};
+    var raw = txCapOptional(name, 80, 'الاسم').trim();
+    if (!raw) err('اكتب الاسم اللي عايز تولّد منه أسماء مستخدمين.');
+    var suffix = opts.suffix == null ? 'none' : String(opts.suffix);
+    if (['none', 'dev', 'design', 'pro', 'official', 'eg'].indexOf(suffix) < 0) {
+      err('اختر اللاحقة من القائمة.');
+    }
+    var count = Math.round(num(opts.count == null || opts.count === '' ? 20 : opts.count, 'العدد'));
+    if (count < 5 || count > 30) err('عدد الاقتراحات لازم يكون بين 5 و30.');
+    var parts = slugify(raw, '_').split('_').filter(Boolean);
+    if (!parts.length) err('مش قادر أطلع أسماء مستخدمين من الاسم ده — جرّب اسمًا فيه حروف.');
+    var first = parts[0], last = parts.length > 1 ? parts[parts.length - 1] : '';
+    var joined = parts.join(''), dot = parts.join('.'), under = parts.join('_');
+    var cands = [joined, dot, under];
+    if (last) {
+      cands.push(first + '.' + last.charAt(0), first.charAt(0) + '.' + last,
+        first + '_' + last.charAt(0), first.charAt(0) + '_' + last,
+        last + '.' + first, last + '_' + first, first + last.charAt(0), first.charAt(0) + last);
+    }
+    if (suffix !== 'none') {
+      cands.push(joined + '.' + suffix, joined + '_' + suffix, first + '.' + suffix,
+        first + '_' + suffix, suffix + '.' + joined);
+    }
+    [1, 7, 10, 99, 123, 2024, 2025].forEach(function (n) {
+      cands.push(joined + n, dot + n, under + '.' + n);
+      if (suffix !== 'none') cands.push(joined + '.' + suffix + n);
+    });
+    var seen = {}, out = [];
+    cands.forEach(function (u) {
+      u = u.replace(/\.{2,}/g, '.').replace(/^\.+|\.+$/g, '');
+      if (u.length < 3 || u.length > 30 || seen[u]) return;
+      if (!/^[a-z0-9._]+$/.test(u)) return;
+      seen[u] = 1; out.push(u);
+    });
+    if (!out.length) err('مش قادر أطلع أسماء مستخدمين صالحة من الاسم ده.');
+    return { usernames: out.slice(0, count), count: Math.min(count, out.length), base: joined };
+  }
+
+  /* 6. List formatter: lines/commas/semicolons/pipes in, many shapes out. */
+  function listFormat(text, opts) {
+    opts = opts || {};
+    var s = txCapText(text, 'القائمة');
+    var inSep = opts.inputSep == null ? 'auto' : String(opts.inputSep);
+    var outFmt = opts.output == null ? 'lines' : String(opts.output);
+    if (['auto', 'lines', 'comma', 'semicolon', 'pipe', 'tab'].indexOf(inSep) < 0) err('اختر فاصل الإدخال من القائمة.');
+    if (['lines', 'comma', 'arabic-comma', 'json', 'bullets', 'numbered', 'quoted'].indexOf(outFmt) < 0) err('اختر شكل الإخراج من القائمة.');
+    if (inSep === 'auto') {
+      var nonEmpty = tx4Lines(s).filter(function (l) { return l.trim(); });
+      if (nonEmpty.length >= 2) inSep = 'lines';
+      else {
+        var counts = { comma: (s.match(/[,،]/g) || []).length, semicolon: (s.match(/[;؛]/g) || []).length,
+          pipe: (s.match(/\|/g) || []).length, tab: (s.match(/\t/g) || []).length };
+        inSep = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; })[0];
+        if (!counts[inSep]) inSep = 'lines';
+      }
+    }
+    var rawItems;
+    if (inSep === 'lines') rawItems = tx4Lines(s);
+    else if (inSep === 'comma') rawItems = s.split(/[,،]/);
+    else if (inSep === 'semicolon') rawItems = s.split(/[;؛]/);
+    else if (inSep === 'pipe') rawItems = s.split('|');
+    else rawItems = s.split('\t');
+    var items = rawItems.map(function (x) { return x.trim(); }).filter(Boolean);
+    if (!items.length) err('القائمة فاضية — اكتب عناصر مفصولة بأسطر أو فواصل.');
+    if (items.length > 5000) err('الحد الأقصى 5,000 عنصر في القائمة الواحدة.');
+    var removed = 0;
+    if (opts.dedupe) {
+      var seen = {};
+      items = items.filter(function (x) {
+        var k = x.toLowerCase();
+        if (seen[k]) { removed++; return false; }
+        seen[k] = 1; return true;
+      });
+    }
+    if (opts.sort) items.sort(function (a, b) { return a.localeCompare(b, 'ar', { numeric: true, sensitivity: 'base' }); });
+    var out;
+    if (outFmt === 'lines') out = items.join('\n');
+    else if (outFmt === 'comma') out = items.join(', ');
+    else if (outFmt === 'arabic-comma') out = items.join('، ');
+    else if (outFmt === 'json') out = JSON.stringify(items, null, 2);
+    else if (outFmt === 'bullets') out = items.map(function (x) { return '- ' + x; }).join('\n');
+    else if (outFmt === 'numbered') out = items.map(function (x, i) { return (i + 1) + '. ' + x; }).join('\n');
+    else out = items.map(function (x) { return '"' + x.replace(/"/g, '""') + '"'; }).join(', ');
+    return { text: out, count: items.length, removedDuplicates: removed, inputSep: inSep };
+  }
+
+  /* 7. Top keywords, each with the first sentence that contains it. */
+  var TX4_STOP = {};
+  ('في من إلى على عن أن إن ما لا لم لن هو هي كان كانت يكون تكون هذا هذه ذلك تلك الذي التي مع بعد قبل عند لدى بين غير كل أي أيضا كما لقد قد ' +
+   'the a an and or of to in is are was were for on with as by at from that this it be not have has').split(' ')
+    .forEach(function (w) { TX4_STOP[tx4NormWord(w)] = 1; });
+  function keywordSentences(text, count) {
+    var s = txCapText(text);
+    var c = Math.round(num(count == null || count === '' ? 10 : count, 'عدد الكلمات المفتاحية'));
+    if (c < 1 || c > 30) err('عدد الكلمات المفتاحية لازم يكون بين 1 و30.');
+    var sentences = (s.replace(/\s+/g, ' ').match(/[^.!؟?…]+[.!؟?…]*/g) || [])
+      .map(function (x) { return x.trim(); }).filter(Boolean);
+    if (!sentences.length) err('مفيش جمل في النص ده.');
+    var freq = {}, display = {}, total = 0;
+    sentences.forEach(function (sent) {
+      sent.split(/\s+/).forEach(function (raw) {
+        var w = tx4NormWord(raw);
+        if (w.length < 3 || TX4_STOP[w] || /^\d+$/.test(w)) return;
+        total++;
+        freq[w] = (freq[w] || 0) + 1;
+        if (!display[w]) display[w] = tx4StripPunct(raw);
+      });
+    });
+    var keys = Object.keys(freq);
+    if (!keys.length) err('مفيش كلمات مفتاحية كفاية في النص — جرّب نصًا أطول.');
+    keys.sort(function (a, b) { return freq[b] - freq[a] || a.localeCompare(b, 'ar'); });
+    var rows = keys.slice(0, c).map(function (w) {
+      var sent = '';
+      for (var i = 0; i < sentences.length; i++) {
+        var words = sentences[i].split(/\s+/).map(tx4NormWord);
+        if (words.indexOf(w) >= 0) { sent = sentences[i]; break; }
+      }
+      return { word: display[w], count: freq[w],
+        pct: total ? Math.round((freq[w] / total) * 1000) / 10 : 0, sentence: sent };
+    });
+    return { rows: rows, totalWords: total, uniqueWords: keys.length, sentences: sentences.length };
+  }
+
+  /* 8. Delimited lines -> Markdown table. */
+  function textToMarkdownTable(text, opts) {
+    opts = opts || {};
+    var s = txCapText(text, 'البيانات');
+    var delim = opts.delimiter == null ? 'pipe' : String(opts.delimiter);
+    if (['pipe', 'comma', 'tab', 'semicolon'].indexOf(delim) < 0) err('اختر الفاصل بين الأعمدة من القائمة.');
+    var rows;
+    if (delim === 'comma') rows = parseCsv(s);
+    else {
+      var ch = delim === 'pipe' ? '|' : delim === 'tab' ? '\t' : ';';
+      rows = tx4Lines(s).filter(function (l) { return l.trim(); })
+        .map(function (l) { return l.split(ch).map(function (c) { return c.trim(); }); });
+    }
+    rows = rows.filter(function (r) { return r.some(function (c) { return String(c).trim(); }); });
+    if (!rows.length) err('مفيش صفوف بيانات — اكتب كل صف في سطر والأعمدة مفصولة بالفاصل اللي اخترته.');
+    if (rows.length > 1000) err('الحد الأقصى 1,000 صف في الجدول الواحد.');
+    var cols = Math.max.apply(null, rows.map(function (r) { return r.length; }));
+    if (cols > 50) err('الحد الأقصى 50 عمودًا في الجدول الواحد.');
+    var padded = 0;
+    rows = rows.map(function (r) {
+      if (r.length < cols) padded++;
+      var copy = r.slice();
+      while (copy.length < cols) copy.push('');
+      return copy.map(function (c) { return String(c).trim().replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' '); });
+    });
+    var header, body;
+    if (opts.header === false) {
+      header = [];
+      for (var i = 0; i < cols; i++) header.push('عمود ' + (i + 1));
+      body = rows;
+    } else {
+      header = rows[0].map(function (h, i) { return h || 'عمود ' + (i + 1); });
+      body = rows.slice(1);
+    }
+    var lines = ['| ' + header.join(' | ') + ' |',
+      '| ' + header.map(function () { return '---'; }).join(' | ') + ' |'];
+    body.forEach(function (r) { lines.push('| ' + r.join(' | ') + ' |'); });
+    return { text: lines.join('\n'), rows: body.length, cols: cols, paddedRows: padded };
+  }
+
+  /* 9. Repeated sentence openers (first N words). */
+  function sentenceOpenerRepetition(text, wordsPerOpener) {
+    var s = txCapText(text);
+    var n = Math.round(num(wordsPerOpener == null || wordsPerOpener === '' ? 2 : wordsPerOpener, 'عدد كلمات البداية'));
+    if (n < 1 || n > 4) err('عدد كلمات بداية الجملة لازم يكون بين 1 و4.');
+    var sentences = (s.replace(/\s+/g, ' ').match(/[^.!؟?…]+[.!؟?…]*/g) || [])
+      .map(function (x) { return x.trim(); }).filter(function (x) { return /[\p{L}\p{N}]/u.test(x); });
+    if (sentences.length < 2) err('محتاج جملتين على الأقل عشان أفحص تكرار البدايات.');
+    var groups = {};
+    sentences.forEach(function (sent) {
+      var words = sent.split(/\s+/).filter(Boolean);
+      var openerWords = words.slice(0, n);
+      var key = openerWords.map(tx4NormWord).join(' ');
+      if (!key) return;
+      if (!groups[key]) {
+        groups[key] = { opener: openerWords.map(tx4StripPunct).join(' '), count: 0, examples: [] };
+      }
+      groups[key].count++;
+      if (groups[key].examples.length < 2) groups[key].examples.push(sent.slice(0, 120));
+    });
+    var rows = Object.keys(groups).map(function (k) { return groups[k]; })
+      .filter(function (g) { return g.count >= 2; })
+      .sort(function (a, b) { return b.count - a.count; })
+      .map(function (g) {
+        return { opener: g.opener, count: g.count,
+          pct: Math.round((g.count / sentences.length) * 1000) / 10, examples: g.examples };
+      });
+    return { rows: rows, totalSentences: sentences.length,
+      uniqueOpeners: Object.keys(groups).length, repeatedGroups: rows.length };
+  }
+
+  /* 10. Formal letter from a fixed template (declared as such). */
+  var TX4_LETTERS = {
+    request: { label: 'طلب', opening: 'أتقدم إلى سيادتكم بهذا الطلب راجيًا التفضل بالنظر فيه، وذلك على النحو التالي:',
+      closing: 'وتفضلوا بقبول فائق الاحترام والتقدير.' },
+    complaint: { label: 'شكوى', opening: 'أتقدم إلى سيادتكم بهذه الشكوى، آملًا اتخاذ ما يلزم حيال ما يلي:',
+      closing: 'وأرجو التفضل بدراسة الموضوع واتخاذ الإجراء المناسب، وتفضلوا بقبول فائق الاحترام.' },
+    apology: { label: 'اعتذار', opening: 'أتقدم إلى سيادتكم بخالص الاعتذار عمّا يلي:',
+      closing: 'وأكرر اعتذاري، مؤكدًا حرصي على عدم تكرار ذلك، وتفضلوا بقبول فائق الاحترام.' },
+    thanks: { label: 'شكر وتقدير', opening: 'يسرّني أن أتقدم إلى سيادتكم بخالص الشكر والتقدير على ما يلي:',
+      closing: 'سائلًا الله لكم دوام التوفيق، وتفضلوا بقبول فائق الاحترام والتقدير.' },
+    resignation: { label: 'استقالة', opening: 'أتقدم إلى سيادتكم بطلب قبول استقالتي، وذلك للأسباب التالية:',
+      closing: 'وأشكركم على فترة العمل وما اكتسبته فيها من خبرة، وتفضلوا بقبول فائق الاحترام.' }
+  };
+  function formalLetterGenerate(opts) {
+    opts = opts || {};
+    var type = opts.type == null ? 'request' : String(opts.type);
+    var tpl = TX4_LETTERS[type];
+    if (!tpl) err('اختر نوع الخطاب من القائمة.');
+    var recipient = txCapOptional(opts.recipient, 120, 'الجهة المرسل إليها').trim();
+    var sender = txCapOptional(opts.sender, 120, 'اسم المرسل').trim();
+    var subject = txCapOptional(opts.subject, 200, 'الموضوع').trim();
+    var date = txCapOptional(opts.date, 60, 'التاريخ').trim();
+    var bodyRaw = txCapOptional(opts.body, 10000, 'نقاط الخطاب');
+    if (!recipient) err('اكتب الجهة أو الشخص المرسل إليه الخطاب.');
+    if (!sender) err('اكتب اسمك (المرسل) عشان يظهر في آخر الخطاب.');
+    if (!subject) err('اكتب موضوع الخطاب في سطر واحد.');
+    var points = tx4Lines(bodyRaw).map(function (l) { return l.trim().replace(/^[-•*]\s*/, ''); }).filter(Boolean);
+    if (!points.length) err('اكتب نقاط الخطاب — كل نقطة أو فقرة في سطر.');
+    if (points.length > 50) err('الحد الأقصى 50 نقطة في الخطاب الواحد.');
+    var parts = [];
+    if (date) parts.push('التاريخ: ' + date, '');
+    parts.push('إلى: ' + recipient, 'تحية طيبة وبعد،', '',
+      'الموضوع: ' + subject, '', tpl.opening, '');
+    if (points.length === 1) parts.push(points[0]);
+    else points.forEach(function (p, i) { parts.push((i + 1) + '. ' + p); });
+    parts.push('', tpl.closing, '', 'مقدمه لسيادتكم،', sender);
+    return { text: parts.join('\n'), type: type, label: tpl.label, points: points.length };
+  }
+
+  /* 11. Speaking / presentation timing estimate. */
+  function presentationTiming(text, opts) {
+    opts = opts || {};
+    var s = txCapText(text);
+    var wpm = Math.round(num(opts.wpm == null || opts.wpm === '' ? 130 : opts.wpm, 'سرعة الإلقاء'));
+    if (wpm < 60 || wpm > 220) err('سرعة الإلقاء لازم تكون بين 60 و220 كلمة في الدقيقة (المعتاد 120–150).');
+    var slides = Math.round(num(opts.slides == null || opts.slides === '' ? 0 : opts.slides, 'عدد الشرائح'));
+    if (slides < 0 || slides > 200) err('عدد الشرائح لازم يكون بين 0 و200 (0 = من غير شرائح).');
+    var words = (s.match(/[\p{L}\p{N}]+(?:['’\-][\p{L}\p{N}]+)*/gu) || []).length;
+    if (!words) err('مفيش كلمات في النص ده.');
+    var minutes = words / wpm;
+    function r1(x) { return Math.round(x * 10) / 10; }
+    return { words: words, wpm: wpm, minutes: r1(minutes),
+      totalSeconds: Math.round(minutes * 60),
+      slowMinutes: r1(words / (wpm * 0.85)), fastMinutes: r1(words / (wpm * 1.15)),
+      slides: slides,
+      perSlideMinutes: slides ? r1(minutes / slides) : null,
+      recommendedSlidesMin: Math.max(1, Math.floor(minutes / 2)),
+      recommendedSlidesMax: Math.max(1, Math.ceil(minutes / 1.5)) };
+  }
+
+  /* 12. OCR text cleanup: disclosed approximations, review before use. */
+  function ocrTextClean(text, opts) {
+    opts = opts || {};
+    var s = txCapText(text);
+    var changes = { joinedLetters: 0, punctuation: 0, straySymbols: 0, tatweel: 0 };
+    var out = s.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    if (opts.straySymbols !== false) {
+      out = out.replace(/�/g, function () { changes.straySymbols++; return ''; });
+      out = out.replace(/([\u0621-\u064A])\|([\u0621-\u064A])/g, function (m, a, b) {
+        changes.straySymbols++; return a + 'ا' + b;
+      });
+      out = out.replace(/[□■▪▫]/g, function () { changes.straySymbols++; return ''; });
+    }
+    out = out.replace(/\u0640/g, function () { changes.tatweel++; return ''; });
+    if (opts.joinSpaced !== false) {
+      out = tx4Lines(out).map(function (line) {
+        var tokens = line.split(/(\s+)/), result = '', run = [];
+        function flush() {
+          if (!run.length) return;
+          var piece;
+          if (run.length >= 3) { changes.joinedLetters += run.length; piece = run.join(''); }
+          else piece = run.join(' ');
+          result += (result && !/\s$/.test(result) ? ' ' : '') + piece;
+          run = [];
+        }
+        tokens.forEach(function (tok) {
+          if (/^[\u0621-\u064A]$/.test(tok)) run.push(tok);
+          else if (/^\s+$/.test(tok)) { /* separator inside a possible run */ }
+          else { flush(); result += (result && !/\s$/.test(result) ? ' ' : '') + tok; }
+        });
+        flush();
+        return result;
+      }).join('\n');
+    }
+    if (opts.fixPunctuation !== false) {
+      out = out.replace(/[ \t]+([،؛.!؟?…:])/g, function (m, p) { changes.punctuation++; return p; });
+      out = out.replace(/([،؛])(?=[\p{L}])/gu, function (m, p) { changes.punctuation++; return p + ' '; });
+      out = out.replace(/([.!؟?])(?=[\p{L}])/gu, function (m, p) { changes.punctuation++; return p + ' '; });
+      out = out.replace(/([،؛])\1+/g, function (m, p) { changes.punctuation++; return p; });
+      out = out.replace(/[ \t]{2,}/g, ' ');
+      out = tx4Lines(out).map(function (l) { return l.trim(); }).join('\n').replace(/\n{3,}/g, '\n\n');
+    }
+    out = out.trim();
+    if (!out) err('النص بقى فاضي بعد التنقيح — راجع النص الأصلي.');
+    var total = changes.joinedLetters + changes.punctuation + changes.straySymbols + changes.tatweel;
+    return { text: out, changes: changes, totalChanges: total };
+  }
+
+  /* 13. Table of contents from numbered / Markdown headings. */
+  function tocGenerate(text, opts) {
+    opts = opts || {};
+    var s = txCapText(text, 'العناوين');
+    var format = opts.format == null ? 'markdown' : String(opts.format);
+    if (['markdown', 'plain'].indexOf(format) < 0) err('اختر شكل الفهرس من القائمة.');
+    var rawLines = tx4Lines(s).map(function (l) { return l.trim(); }).filter(Boolean);
+    if (!rawLines.length) err('اكتب العناوين — كل عنوان في سطر، مرقم (1. / 1.1) أو Markdown (#).');
+    if (rawLines.length > 500) err('الحد الأقصى 500 عنوان في الفهرس الواحد.');
+    var items = rawLines.map(function (line) {
+      var md = /^(#{1,6})\s+(.+)$/.exec(line);
+      if (md) return { level: md[1].length, title: md[2].trim(), number: '' };
+      var numMatch = /^(\d+(?:\.\d+)*)[.)\-]?\s+(.+)$/.exec(line);
+      if (numMatch) {
+        return { level: Math.min(6, numMatch[1].split('.').length), title: numMatch[2].trim(), number: numMatch[1] };
+      }
+      return { level: 1, title: line, number: '' };
+    });
+    var counters = [0, 0, 0, 0, 0, 0, 0], anchors = {};
+    var lines = items.map(function (item) {
+      counters[item.level]++;
+      for (var i = item.level + 1; i <= 6; i++) counters[i] = 0;
+      var autoNumber = counters.slice(1, item.level + 1).join('.');
+      var shownNumber = item.number || autoNumber;
+      var label = (opts.includeNumbers === false ? '' : shownNumber + ' ') + item.title;
+      var indent = '';
+      for (var j = 1; j < item.level; j++) indent += '  ';
+      if (format === 'plain') return indent + label;
+      var anchor;
+      try { anchor = slugify(item.title, '-'); } catch (e) { anchor = 'section-' + autoNumber.replace(/\./g, '-'); }
+      if (anchors[anchor]) { anchors[anchor]++; anchor = anchor + '-' + anchors[anchor]; }
+      else anchors[anchor] = 1;
+      return indent + '- [' + label + '](#' + anchor + ')';
+    });
+    return { text: lines.join('\n'), count: items.length,
+      maxLevel: Math.max.apply(null, items.map(function (i) { return i.level; })) };
+  }
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -1614,6 +2130,254 @@
           note: 'اتحوّل ' + fmt(r.changed, 0) + ' حرف بإزاحة ' + r.shift +
             '. الهمزات والتاء المربوطة والألف المقصورة والأرقام والترقيم بتفضل زي ما هي. شفرة قيصر للعب والتعليم — مش حماية حقيقية.' };
       } },
+        { id: 'punctuation-auditor', cat: 'text', name: 'مدقق علامات الترقيم (تقرير)', desc: 'يكشف أخطاء الترقيم من غير ما يعدّل نصك: مسافة قبل العلامة، تكرار العلامات، أقواس غير متوازنة، وعلامات لاتينية في نص عربي — تقرير بأرقام الأسطر تراجعه بنفسك.',
+      keywords: 'punctuation audit checker report brackets مدقق ترقيم علامات اقواس اخطاء تقرير',
+      fields: [F('text', 'النص', 'textarea', { wide: true, placeholder: 'الصق النص هنا…' })],
+      run: function (v) {
+        var r = punctuationAudit(v.text);
+        if (r.clean) {
+          return { text: 'مفيش ملاحظات ترقيم في النص ده (' + fmt(r.lines, 0) + ' سطر، ' + fmt(r.chars, 0) + ' حرف).',
+            note: 'فحص آلي بقواعد ثابتة — ممكن يفوّت أخطاء أسلوبية أو ينبّه على حاجة مقصودة.' };
+        }
+        var lines = ['الملاحظات: ' + fmt(r.total, 0) + ' في ' + fmt(r.lines, 0) + ' سطر', ''];
+        r.issues.forEach(function (issue, i) {
+          lines.push((i + 1) + '. سطر ' + issue.line + ': ' + issue.message);
+          if (issue.excerpt) lines.push('   «' + issue.excerpt + '»');
+        });
+        if (r.truncated) lines.push('', '… وملاحظات تانية (العرض واقف عند أول 100).');
+        return { text: lines.join('\n'),
+          note: 'ده تقرير بس — النص الأصلي ما اتعدّلش. لو عايز إصلاح تلقائي جرّب أداة «إصلاح علامات الترقيم».' };
+      } },
+    { id: 'headline-template-generator', cat: 'text', name: 'مولّد عناوين قالبية', desc: 'عناوين جاهزة من قوالب عربية ثابتة حوالين موضوعك (معلوماتي، فضول، قوائم، ازاي، أسئلة) — قوالب معلنة مش ذكاء اصطناعي، عدّلها على ذوقك.',
+      keywords: 'headline title generator templates blog عناوين قالبية مولد مقال مدونة قوالب',
+      fields: [F('topic', 'الموضوع', 'text', { wide: true, placeholder: 'مثال: تعلّم التصميم الجرافيكي' }),
+        SEL('style', 'أسلوب العناوين', [OPT('all', 'كل الأساليب'), OPT('informative', 'معلوماتي / دليل'),
+          OPT('curiosity', 'فضول وتشويق'), OPT('list', 'قوائم مرقمة'), OPT('how', 'ازاي…'),
+          OPT('question', 'أسئلة')], 'all'),
+        F('count', 'عدد العناوين', 'number', { value: 10, min: 1, max: 30 })],
+      run: function (v) {
+        var r = headlineTemplates(v.topic, v.style, v.count);
+        return { text: r.headlines.map(function (h, i) { return (i + 1) + '. ' + h; }).join('\n'),
+          note: 'دي قوالب ثابتة اتركّب عليها موضوعك — مش عناوين مولّدة بذكاء اصطناعي.' +
+            (r.count < Number(v.count) ? ' طلع ' + r.count + ' عنوان بس لأن قوالب الأسلوب ده خلصت — جرّب «كل الأساليب».' : '') };
+      } },
+    { id: 'poetry-meter-estimator', cat: 'text', name: 'عدّاد مقاطع الشعر (تقريبي)', desc: 'يقدّر عدد المقاطع الصوتية في كل بيت أو شطر ويقارن الأسطر ببعضها عشان تشوف انتظام الوزن — تقدير تقريبي بقاعدة بسيطة، مش تحديد بحر شعري.',
+      keywords: 'poetry meter syllables verse arabic شعر مقاطع وزن بحر ابيات تفعيلات تقريبي',
+      fields: [F('text', 'الأبيات (كل بيت أو شطر في سطر)', 'textarea', { wide: true,
+        placeholder: 'قفا نبك من ذكرى حبيب ومنزل\nبسقط اللوى بين الدخول فحومل' })],
+      run: function (v) {
+        var r = poetryMeterEstimate(v.text);
+        var lines = r.rows.map(function (row) {
+          return 'سطر ' + row.line + ': ~' + row.syllables + ' مقطع، ' + row.words + ' كلمة، ' +
+            row.letters + ' حرف — ' + row.text;
+        });
+        lines.push('', 'المتوسط: ~' + r.avgSyllables + ' مقطع للسطر (من ' + r.minSyllables +
+          ' لـ' + r.maxSyllables + ').');
+        return { text: lines.join('\n'),
+          note: 'تقدير تقريبي من حروف المد والتشكيل لو موجود — مش عروض حقيقي ومش بيحدد البحر. ' +
+            (r.lines > 1 ? (r.consistent ? 'الأسطر متقاربة في عدد المقاطع (فرق ' + r.spread + ')، وده مؤشر انتظام مبدئي.'
+              : 'فيه فرق ' + r.spread + ' مقطع بين أطول وأقصر سطر — راجع الوزن.') : '') };
+      } },
+    { id: 'text-to-speech-reader', cat: 'text', name: 'قارئ نصوص بصوت الجهاز', desc: 'يقرأ أي نص بصوت جهازك نفسه (Web Speech) بالعربي أو الإنجليزي مع تحكم في السرعة وزر تشغيل وإيقاف — جودة الصوت ووجود صوت عربي بيعتمدوا على جهازك ومتصفحك.',
+      keywords: 'text to speech tts read aloud voice قارئ نصوص صوت نطق قراءة صوتية',
+      fields: [F('text', 'النص', 'textarea', { wide: true, placeholder: 'الصق النص اللي عايز تسمعه…' }),
+        SEL('lang', 'لغة القراءة', [OPT('ar-EG', 'عربي (مصر)'), OPT('ar-SA', 'عربي (السعودية)'),
+          OPT('ar', 'عربي (عام)'), OPT('en-US', 'English (US)'), OPT('en-GB', 'English (UK)')], 'ar-EG'),
+        F('ratePct', 'سرعة القراءة %', 'range', { min: 50, max: 200, step: 10, value: 100 })],
+      customRun: function (ctx, v) {
+        var synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
+        function stop() { if (synth) synth.cancel(); }
+        ctx.onCleanup(stop);
+        if (!String(v.text || '').trim()) {
+          stop();
+          ctx.renderPreview(null);
+          ctx.setResult({ text: '', blob: null, filename: 'speech-text.txt', mime: 'text/plain' });
+          return;
+        }
+        var r = speechChunks(v.text, 180);
+        var box = ctx.el('div', 'tools-interactive');
+        var status = ctx.el('p', null, 'جاهز: ' + r.count + ' مقطع صوتي، حوالي ' + r.estMinutes +
+          ' دقيقة قراءة. الصوت من جهازك — لو مفيش صوت عربي مثبّت، المتصفح هيستخدم أقرب صوت متاح.');
+        var row = ctx.el('div', 'row');
+        var playBtn = ctx.el('button', 'btn', '▶ تشغيل'); playBtn.type = 'button';
+        var stopBtn = ctx.el('button', 'btn btn-ghost', '■ إيقاف'); stopBtn.type = 'button';
+        playBtn.addEventListener('click', function () {
+          try {
+            ctx.clearError();
+            if (!synth || typeof SpeechSynthesisUtterance === 'undefined') {
+              ctx.showError('متصفحك مش بيدعم قراءة النصوص صوتيًا (Web Speech). جرّب Chrome أو Edge أو Safari حديث.');
+              return;
+            }
+            var val = ctx.values();
+            var fresh = speechChunks(val.text, 180);
+            synth.cancel();
+            var voices = synth.getVoices() || [];
+            var voice = null;
+            for (var i = 0; i < voices.length; i++) {
+              if (voices[i].lang && voices[i].lang.toLowerCase().indexOf(String(val.lang).toLowerCase()) === 0) { voice = voices[i]; break; }
+            }
+            if (!voice) {
+              for (var j = 0; j < voices.length; j++) {
+                if (voices[j].lang && voices[j].lang.toLowerCase().indexOf(String(val.lang).slice(0, 2)) === 0) { voice = voices[j]; break; }
+              }
+            }
+            fresh.chunks.forEach(function (chunk, idx) {
+              var u = new SpeechSynthesisUtterance(chunk);
+              u.lang = val.lang;
+              u.rate = Math.min(2, Math.max(0.5, Number(val.ratePct) / 100 || 1));
+              if (voice) u.voice = voice;
+              if (idx === fresh.chunks.length - 1) {
+                u.onend = function () { status.textContent = 'خلصت القراءة.'; };
+              }
+              synth.speak(u);
+            });
+            status.textContent = 'بيقرأ دلوقتي (' + fresh.count + ' مقطع)… اضغط «إيقاف» في أي وقت.';
+          } catch (e) { ctx.showError(e.message); }
+        });
+        stopBtn.addEventListener('click', function () {
+          stop();
+          status.textContent = 'وقفت القراءة.';
+        });
+        row.appendChild(playBtn); row.appendChild(stopBtn);
+        box.appendChild(status); box.appendChild(row);
+        ctx.previewEl.replaceChildren(box);
+        ctx.setResult({ text: r.chunks.join('\n\n'), blob: null,
+          filename: 'speech-text.txt', mime: 'text/plain',
+          note: 'النص اتقسم ' + r.count + ' مقطع للقراءة. مفيش ملف صوتي بيتحمّل — القراءة حية بصوت جهازك بس.' });
+      } },
+    { id: 'username-generator', cat: 'text', name: 'مولّد أسماء مستخدمين', desc: 'اقتراحات أسماء مستخدمين من اسمك العربي أو الإنجليزي بصيغ مختلفة (نقط، شرطات سفلية، أرقام، لاحقات) — التوفر على المنصات مش بيتفحص هنا.',
+      keywords: 'username generator handle suggestions instagram اسم مستخدم يوزر نيم اقتراحات حساب',
+      fields: [F('name', 'الاسم', 'text', { wide: true, placeholder: 'مثال: محمود زكريا أو Mahmoud Zakria' }),
+        SEL('suffix', 'لاحقة اختيارية', [OPT('none', 'من غير لاحقة'), OPT('dev', 'dev — مطوّر'),
+          OPT('design', 'design — مصمم'), OPT('pro', 'pro'), OPT('official', 'official — رسمي'),
+          OPT('eg', 'eg — مصر')], 'none'),
+        F('count', 'عدد الاقتراحات', 'number', { value: 20, min: 5, max: 30 })],
+      run: function (v) {
+        var r = usernameGenerate(v.name, { suffix: v.suffix, count: v.count });
+        return { text: r.usernames.join('\n'),
+          note: r.count + ' اقتراح من «' + r.base + '». دي اقتراحات بس — مش بنفحص إن الاسم متاح على أي منصة (مفيش اتصال بالشبكة).' };
+      } },
+    { id: 'list-formatter', cat: 'text', name: 'منسّق القوائم', desc: 'حوّل أي قائمة بين الأسطر والفواصل والفاصلة العربية وJSON والنقط والترقيم، مع حذف تكرار وترتيب اختياريين — وكشف تلقائي لفاصل الإدخال.',
+      keywords: 'list formatter convert comma lines json bullets منسق قائمة فواصل اسطر تحويل ترقيم',
+      fields: [F('text', 'القائمة', 'textarea', { wide: true, placeholder: 'تفاح، موز، برتقال\nأو كل عنصر في سطر' }),
+        SEL('inputSep', 'فاصل الإدخال', [OPT('auto', 'كشف تلقائي'), OPT('lines', 'أسطر'),
+          OPT('comma', 'فاصلة ,'), OPT('semicolon', 'فاصلة منقوطة ; أو ؛'),
+          OPT('pipe', 'شرطة عمودية |'), OPT('tab', 'تاب')], 'auto'),
+        SEL('output', 'شكل الإخراج', [OPT('lines', 'أسطر'), OPT('comma', 'فواصل ,'),
+          OPT('arabic-comma', 'فاصلة عربية ،'), OPT('json', 'JSON Array'),
+          OPT('bullets', 'نقط Markdown'), OPT('numbered', 'مرقمة'),
+          OPT('quoted', 'مقتبسة "…" بفواصل')], 'lines'),
+        F('dedupe', 'حذف العناصر المكررة', 'checkbox'),
+        F('sort', 'ترتيب أبجدي/رقمي', 'checkbox')],
+      run: function (v) {
+        var r = listFormat(v.text, v);
+        return { text: r.text,
+          note: r.count + ' عنصر' + (r.removedDuplicates ? '، واتشال ' + r.removedDuplicates + ' مكرر' : '') +
+            '. فاصل الإدخال: ' + r.inputSep + '.' };
+      } },
+    { id: 'keyword-sentences-extractor', cat: 'text', name: 'كلمات مفتاحية بجملها', desc: 'يطلّع أكثر الكلمات تكرارًا في نصك (من غير كلمات الربط) وكل كلمة مع أول جملة ظهرت فيها — مفيد لمراجعة محاور مقال أو ملخص سريع.',
+      keywords: 'keywords extractor sentences frequency كلمات مفتاحية جمل تكرار محاور مقال',
+      fields: [F('text', 'النص', 'textarea', { wide: true, placeholder: 'الصق المقال أو النص هنا…' }),
+        F('count', 'عدد الكلمات المفتاحية', 'number', { value: 10, min: 1, max: 30 })],
+      run: function (v) {
+        var r = keywordSentences(v.text, v.count);
+        var lines = r.rows.map(function (row, i) {
+          return (i + 1) + '. ' + row.word + ' — اتكررت ' + fmt(row.count, 0) + ' مرة (' + row.pct + '%)' +
+            (row.sentence ? '\n   «' + row.sentence + '»' : '');
+        });
+        return { text: lines.join('\n'),
+          note: 'من ' + fmt(r.totalWords, 0) + ' كلمة معتبرة و' + fmt(r.uniqueWords, 0) +
+            ' كلمة مختلفة في ' + fmt(r.sentences, 0) + ' جملة. الترتيب بالتكرار بس — مش تحليل دلالي.' };
+      } },
+    { id: 'text-to-markdown-table', cat: 'text', name: 'نص إلى جدول Markdown', desc: 'حوّل أسطر مفصولة بشرطة عمودية أو فاصلة أو تاب أو فاصلة منقوطة لجدول Markdown جاهز للصق في GitHub أو Notion، مع تكميل الصفوف الناقصة.',
+      keywords: 'markdown table generator convert text جدول ماركداون تحويل اسطر اعمدة',
+      fields: [F('text', 'البيانات (كل صف في سطر)', 'textarea', { wide: true, dir: 'auto',
+          placeholder: 'الاسم | العمر | المدينة\nأحمد | 30 | القاهرة\nسارة | 25 | الجيزة' }),
+        SEL('delimiter', 'الفاصل بين الأعمدة', [OPT('pipe', 'شرطة عمودية |'), OPT('comma', 'فاصلة , (CSV)'),
+          OPT('tab', 'تاب'), OPT('semicolon', 'فاصلة منقوطة ;')], 'pipe'),
+        F('header', 'أول سطر هو عناوين الأعمدة', 'checkbox', { value: true })],
+      run: function (v) {
+        var r = textToMarkdownTable(v.text, v);
+        return { text: r.text, filename: 'table.md', mime: 'text/markdown',
+          note: 'جدول ' + fmt(r.rows, 0) + ' صف × ' + r.cols + ' عمود.' +
+            (r.paddedRows ? ' اتكمّل ' + r.paddedRows + ' صف ناقص بخانات فاضية.' : '') +
+            ' علامة | جوه الخانات اتهرّبت تلقائيًا.' };
+      } },
+    { id: 'sentence-opener-repetition', cat: 'text', name: 'فاحص تكرار بداية الجمل', desc: 'يكشف لو جمل كتير بتبدأ بنفس الكلمة أو الكلمتين (زي «وبعدين…» المتكررة) ويريك نسبتها وأمثلة عليها — عشان تنوّع أسلوبك.',
+      keywords: 'sentence opener repetition style writing تكرار بداية الجمل اسلوب كتابة تنويع',
+      fields: [F('text', 'النص', 'textarea', { wide: true, placeholder: 'الصق النص هنا…' }),
+        F('words', 'عدد كلمات البداية', 'number', { value: 2, min: 1, max: 4 })],
+      run: function (v) {
+        var r = sentenceOpenerRepetition(v.text, v.words);
+        if (!r.rows.length) {
+          return { text: 'مفيش بداية جملة مكررة في ' + fmt(r.totalSentences, 0) + ' جملة — البدايات متنوعة.',
+            note: 'المقارنة بتتجاهل الهمزات وحالة الحروف وعلامات الترقيم في أول الجملة.' };
+        }
+        var lines = r.rows.map(function (row, i) {
+          return (i + 1) + '. «' + row.opener + '…» — ' + fmt(row.count, 0) + ' جملة (' + row.pct + '%)' +
+            row.examples.map(function (ex) { return '\n   • ' + ex; }).join('');
+        });
+        return { text: lines.join('\n'),
+          note: fmt(r.totalSentences, 0) + ' جملة، ' + fmt(r.uniqueOpeners, 0) + ' بداية مختلفة، و' +
+            r.repeatedGroups + ' بداية مكررة. التكرار ممكن يكون مقصود أسلوبيًا — الحكم ليك.' };
+      } },
+    { id: 'formal-letter-generator', cat: 'text', name: 'مولّد خطاب رسمي (قالب)', desc: 'خطاب رسمي جاهز من قالب ثابت (طلب، شكوى، اعتذار، شكر، استقالة): اكتب الجهة والموضوع ونقاطك، وخد صياغة رسمية مرتبة تعدّلها قبل الإرسال.',
+      keywords: 'formal letter generator template request complaint خطاب رسمي قالب طلب شكوى اعتذار استقالة شكر',
+      fields: [SEL('type', 'نوع الخطاب', [OPT('request', 'طلب'), OPT('complaint', 'شكوى'),
+          OPT('apology', 'اعتذار'), OPT('thanks', 'شكر وتقدير'), OPT('resignation', 'استقالة')], 'request'),
+        F('recipient', 'الجهة / الشخص المرسل إليه', 'text', { placeholder: 'مثال: السيد مدير إدارة الموارد البشرية' }),
+        F('subject', 'الموضوع', 'text', { placeholder: 'مثال: طلب إجازة سنوية' }),
+        F('body', 'نقاط الخطاب (كل نقطة في سطر)', 'textarea', { wide: true,
+          placeholder: 'أطلب إجازة من يوم… إلى يوم…\nسأسلّم مهامي لزميلي قبل الإجازة' }),
+        F('sender', 'اسمك (المرسل)', 'text', { placeholder: 'مثال: محمود زكريا' }),
+        F('date', 'التاريخ (اختياري)', 'text', { placeholder: 'مثال: 19 ديسمبر 2026' })],
+      run: function (v) {
+        var r = formalLetterGenerate(v);
+        return { text: r.text, filename: 'formal-letter.txt', mime: 'text/plain',
+          note: 'خطاب «' + r.label + '» من قالب ثابت بـ' + r.points + ' نقطة — راجعه وعدّل الصياغة على حالتك قبل ما تبعته.' };
+      } },
+    { id: 'presentation-timing', cat: 'text', name: 'عدّاد زمن الإلقاء والعرض', desc: 'احسب زمن إلقاء نصك أو عرضك التقديمي من عدد كلماته وسرعة كلامك، مع نطاق بطيء/سريع ونصيب كل شريحة وعدد شرائح مقترح.',
+      keywords: 'presentation timing speaking time speech duration زمن القاء عرض تقديمي مدة كلام شرائح',
+      fields: [F('text', 'نص الإلقاء / ملاحظات العرض', 'textarea', { wide: true, placeholder: 'الصق النص اللي هتقوله…' }),
+        F('wpm', 'سرعة الإلقاء (كلمة/دقيقة)', 'number', { value: 130, min: 60, max: 220,
+          hint: 'المعتاد: عرض تقديمي 120–150، قراءة هادية 100–120.' }),
+        F('slides', 'عدد الشرائح (0 = من غير شرائح)', 'number', { value: 0, min: 0, max: 200 })],
+      run: function (v) {
+        var r = presentationTiming(v.text, v);
+        var lines = ['الكلمات: ' + fmt(r.words, 0),
+          'الزمن المتوقع: ' + r.minutes + ' دقيقة (' + fmt(r.totalSeconds, 0) + ' ثانية) بسرعة ' + r.wpm + ' كلمة/دقيقة',
+          'نطاق واقعي: من ' + r.fastMinutes + ' دقيقة (سريع) لـ' + r.slowMinutes + ' دقيقة (هادي)'];
+        if (r.slides) lines.push('نصيب الشريحة: ' + r.perSlideMinutes + ' دقيقة من ' + r.slides + ' شريحة');
+        lines.push('عدد شرائح مقترح للزمن ده: ' + r.recommendedSlidesMin + '–' + r.recommendedSlidesMax +
+          ' شريحة (شريحة كل دقيقة ونص لدقيقتين)');
+        return { text: lines.join('\n'),
+          note: 'تقدير من عدد الكلمات بس — الوقفات والتفاعل والأسئلة هتزود الزمن الفعلي.' };
+      } },
+    { id: 'ocr-text-cleaner', cat: 'text', name: 'منقّح نصوص OCR (تقريبي)', desc: 'ينضّف النصوص المستخرجة من صور ومستندات ممسوحة: يجمع الحروف العربية المتفرقة، يظبط مسافات الترقيم، ويشيل رموز غريبة — إصلاحات تقريبية لازم تراجعها.',
+      keywords: 'ocr text cleaner fix scanned منقح نصوص ممسوحة اصلاح حروف متفرقة ترقيم',
+      fields: [F('text', 'نص OCR', 'textarea', { wide: true, placeholder: 'الصق النص المستخرج من الصورة أو المستند…' }),
+        F('joinSpaced', 'جمع الحروف العربية المتفرقة (ا ل س ل ا م ← السلام)', 'checkbox', { value: true }),
+        F('fixPunctuation', 'تظبيط مسافات علامات الترقيم', 'checkbox', { value: true }),
+        F('straySymbols', 'إزالة الرموز الغريبة (� □ | بين الحروف)', 'checkbox', { value: true })],
+      run: function (v) {
+        var r = ocrTextClean(v.text, v);
+        return { text: r.text,
+          note: 'اتعمل حوالي ' + fmt(r.totalChanges, 0) + ' إصلاح (حروف متجمعة: ' + r.changes.joinedLetters +
+            '، ترقيم: ' + r.changes.punctuation + '، رموز: ' + r.changes.straySymbols +
+            '، تطويل: ' + r.changes.tatweel + '). دي قواعد تقريبية — راجع النص كلمة كلمة قبل الاستخدام، خصوصًا الأسماء والأرقام.' };
+      } },
+    { id: 'table-of-contents-generator', cat: 'text', name: 'مولّد فهرس محتويات', desc: 'حوّل عناوين مرقمة (1. / 1.1) أو Markdown (#) لفهرس محتويات متدرج بروابط Markdown أو نص عادي، مع ترقيم تلقائي للعناوين غير المرقمة.',
+      keywords: 'table of contents toc generator headings index فهرس محتويات عناوين ترقيم روابط',
+      fields: [F('text', 'العناوين (كل عنوان في سطر)', 'textarea', { wide: true,
+          placeholder: '1. المقدمة\n1.1 الهدف\n1.2 النطاق\n2. الأساسيات\n# أو عناوين Markdown' }),
+        SEL('format', 'شكل الفهرس', [OPT('markdown', 'Markdown بروابط'), OPT('plain', 'نص عادي متدرج')], 'markdown'),
+        F('includeNumbers', 'إظهار الترقيم قبل العنوان', 'checkbox', { value: true })],
+      run: function (v) {
+        var r = tocGenerate(v.text, v);
+        return { text: r.text, filename: 'table-of-contents.md', mime: 'text/markdown',
+          note: 'فهرس من ' + fmt(r.count, 0) + ' عنوان حتى المستوى ' + r.maxLevel +
+            '. روابط Markdown مبنية من العنوان نفسه — لو منصتك بتولّد روابط مختلفة، عدّلها.' };
+      } },
     /*__MORE_TOOLS__*/
   ];
 
@@ -1621,6 +2385,7 @@
     wordCounter, caseConvert, reverseText, dedupeLines, sortLines, cleanWhitespace, slugify, loremGenerate, findReplaceText, extractContacts, removeDiacriticsText, convertArabicDigits, numberToWordsAr, textDiffLines, keywordDensity, linePrefixSuffix, wrapTextLines, morseConvert, splitSentencesText
 , extractiveSummarize, francoToArabic, arabicTransliterate, removeEmojiLinks, paragraphFormat, markdownStrip, duplicateWordRemove, punctuationFix, extractNumbersStats, charFrequency, palindromeCheck, textRepeat
 , platformCharCount, duplicateParagraphs, headingsOutline, quoteFormat, sentenceLengthAnalyze, extractHashtagsMentions, shuffleLines, repeatedPhrases, arabicHamzaFix, unicodeInspect, invisibleCharsRemove, tabsSpacesConvert, caesarCipher
+    , punctuationAudit, headlineTemplates, poetryMeterEstimate, speechChunks, usernameGenerate, listFormat, keywordSentences, textToMarkdownTable, sentenceOpenerRepetition, formalLetterGenerate, presentationTiming, ocrTextClean, tocGenerate
     /*__MORE_LOGIC_EXPORT__*/
   } };
 });

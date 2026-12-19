@@ -1698,6 +1698,442 @@ function statisticsCalc(text) {
     sorted: sorted
   };
 }
+  /* ---- tools400 util: tiers / travel / housing / vehicle / pet / car ---- */
+  function u4Num(v, what, min, max) {
+    if (v == null || String(v).trim() === '') err('اكتب رقم في خانة «' + what + '».');
+    var n = num(v, what);
+    if (!isFinite(n) || n < min || n > max) {
+      err('خانة «' + what + '» لازم تكون بين ' + fmt(min, 4) + ' و' + fmt(max, 4) + '.');
+    }
+    return n;
+  }
+  function u4OptNum(v, what, fallback, min, max) {
+    if (v == null || String(v).trim() === '') return fallback;
+    return u4Num(v, what, min, max);
+  }
+  function u4Lines(text, what, maxLines) {
+    var s = capText(text, what, 20000);
+    var lines = s.split(/\r?\n/).map(function (x) { return x.trim(); })
+      .filter(function (x) { return x !== ''; });
+    if (!lines.length) err('اكتب ' + what + ' الأول — كل بند في سطر.');
+    if (lines.length > maxLines) err('عدد البنود كبير زيادة — الحد الأقصى ' + maxLines + ' بند.');
+    return lines;
+  }
+  function u4SplitLine(line) {
+    return line.split(/[,،;\t]/).map(function (x) { return x.trim(); })
+      .filter(function (x) { return x !== ''; });
+  }
+
+  /* Manual tiers only: the user types the tiers from their own bill.
+     Each line: cumulative upper limit in kWh, price per kWh.
+     Last line may use * (or «مفتوح») for an open-ended tier. */
+  function electricityTierBillCalc(input) {
+    input = input || {};
+    var kwh = u4Num(input.kwh, 'الاستهلاك بالكيلووات ساعة', 0, 1000000);
+    var fixedFee = u4OptNum(input.fixedFee, 'رسوم ثابتة / خدمة عملاء', 0, 0, 1000000);
+    var taxPercent = u4OptNum(input.taxPercent, 'ضريبة أو رسوم %', 0, 0, 100);
+    var lines = u4Lines(input.tiers, 'الشرائح اليدوية', 20);
+    var tiers = [], prevLimit = 0;
+    lines.forEach(function (line, idx) {
+      var parts = u4SplitLine(line);
+      if (parts.length !== 2) {
+        err('سطر الشريحة رقم ' + (idx + 1) + ' مش مفهوم — اكتبه كده: حد الشريحة، السعر (مثال: 50، 0.68) وآخر شريحة مفتوحة اكتب: *، السعر.');
+      }
+      var open = parts[0] === '*' || parts[0] === 'مفتوح' || /^inf(inity)?$/i.test(parts[0]);
+      var limit = open ? Infinity : u4Num(parts[0], 'حد الشريحة رقم ' + (idx + 1), 0.01, 1000000);
+      var price = u4Num(parts[1], 'سعر الشريحة رقم ' + (idx + 1), 0, 1000);
+      if (open && idx !== lines.length - 1) err('الشريحة المفتوحة (*) لازم تكون آخر سطر بس.');
+      if (!open && limit <= prevLimit) {
+        err('حدود الشرائح لازم تزيد كل سطر — حد السطر رقم ' + (idx + 1) + ' مش أكبر من اللي قبله.');
+      }
+      tiers.push({ limit: limit, price: price, open: open });
+      if (!open) prevLimit = limit;
+    });
+    if (kwh > prevLimit && !tiers[tiers.length - 1].open) {
+      err('استهلاكك أكبر من حد آخر شريحة كتبتها — زوّد شريحة أخيرة مفتوحة بصيغة: *، السعر.');
+    }
+    var remaining = kwh, lower = 0, energyCost = 0, breakdown = [];
+    tiers.forEach(function (tier, idx) {
+      var width = tier.open ? remaining : Math.min(remaining, tier.limit - lower);
+      if (width > 0) {
+        var cost = width * tier.price;
+        energyCost += cost;
+        breakdown.push({
+          tier: idx + 1, fromKwh: lower, toKwh: tier.open ? null : tier.limit,
+          kwh: width, price: tier.price, cost: cost
+        });
+        remaining -= width;
+      }
+      if (!tier.open) lower = tier.limit;
+    });
+    var subtotal = energyCost + fixedFee;
+    var tax = subtotal * taxPercent / 100;
+    return {
+      kwh: kwh, tiers: tiers, breakdown: breakdown,
+      energyCost: energyCost, fixedFee: fixedFee,
+      subtotal: subtotal, taxPercent: taxPercent, tax: tax,
+      total: subtotal + tax,
+      averagePricePerKwh: kwh > 0 ? (subtotal + tax) / kwh : 0
+    };
+  }
+
+  function travelBudgetCalc(input) {
+    input = input || {};
+    var days = Math.round(u4Num(input.days, 'عدد أيام الرحلة', 1, 365));
+    var nights = Math.round(u4OptNum(input.nights, 'عدد الليالي', Math.max(0, days - 1), 0, 365));
+    var travelers = Math.round(u4Num(input.travelers, 'عدد المسافرين', 1, 100));
+    var transport = u4OptNum(input.transport, 'المواصلات / الطيران (إجمالي)', 0, 0, 100000000);
+    var lodgingPerNight = u4OptNum(input.lodgingPerNight, 'الإقامة في الليلة (إجمالي)', 0, 0, 10000000);
+    var foodPerDay = u4OptNum(input.foodPerDayPerPerson, 'أكل وشرب للفرد في اليوم', 0, 0, 1000000);
+    var activitiesPerDay = u4OptNum(input.activitiesPerDayPerPerson, 'أنشطة وخروجات للفرد في اليوم', 0, 0, 1000000);
+    var miscPercent = u4OptNum(input.miscPercent, 'احتياطي / مصاريف إضافية %', 10, 0, 100);
+    var budgetCap = u4OptNum(input.budgetCap, 'ميزانيتك القصوى (اختياري)', 0, 0, 1000000000);
+    var lodging = lodgingPerNight * nights;
+    var food = foodPerDay * days * travelers;
+    var activities = activitiesPerDay * days * travelers;
+    var subtotal = transport + lodging + food + activities;
+    if (subtotal <= 0) err('اكتب تكلفة واحدة على الأقل — مواصلات أو إقامة أو أكل أو أنشطة.');
+    var misc = subtotal * miscPercent / 100;
+    var total = subtotal + misc;
+    return {
+      days: days, nights: nights, travelers: travelers,
+      transport: transport, lodgingPerNight: lodgingPerNight, lodging: lodging,
+      foodPerDayPerPerson: foodPerDay, food: food,
+      activitiesPerDayPerPerson: activitiesPerDay, activities: activities,
+      subtotal: subtotal, miscPercent: miscPercent, misc: misc, total: total,
+      perPerson: total / travelers, perDay: total / days,
+      perPersonPerDay: total / travelers / days,
+      budgetCap: budgetCap,
+      remainingVsCap: budgetCap > 0 ? budgetCap - total : null,
+      withinCap: budgetCap > 0 ? total <= budgetCap : null
+    };
+  }
+
+  /* Rent split by room-area weight (or equal), utilities split equally.
+     Lines: name [, weight] */
+  function sharedHousingSplitCalc(input) {
+    input = input || {};
+    var rent = u4Num(input.rent, 'الإيجار الشهري', 0, 100000000);
+    var utilities = u4OptNum(input.utilities, 'مرافق وخدمات شهرية', 0, 0, 100000000);
+    if (rent + utilities <= 0) err('اكتب إيجارًا أو مرافق أكبر من صفر.');
+    var lines = u4Lines(input.people, 'السكان', 50);
+    var people = lines.map(function (line, idx) {
+      var parts = u4SplitLine(line);
+      if (!parts.length || parts.length > 2) {
+        err('سطر الساكن رقم ' + (idx + 1) + ' مش مفهوم — اكتبه كده: الاسم، مساحة الأوضة أو الوزن (مثال: أحمد، 14).');
+      }
+      var weight = parts.length === 2
+        ? u4Num(parts[1], 'وزن / مساحة «' + parts[0] + '»', 0.01, 10000) : 1;
+      return { name: parts[0].slice(0, 60), weight: weight };
+    });
+    var totalWeight = people.reduce(function (s, p) { return s + p.weight; }, 0);
+    people.forEach(function (p) {
+      p.rentShare = rent * p.weight / totalWeight;
+      p.utilitiesShare = utilities / people.length;
+      p.total = p.rentShare + p.utilitiesShare;
+      p.percentOfRent = rent > 0 ? p.rentShare / rent * 100 : 0;
+    });
+    return {
+      rent: rent, utilities: utilities, total: rent + utilities,
+      peopleCount: people.length, totalWeight: totalWeight, people: people
+    };
+  }
+
+  function vehicleSpeedConsumptionCalc(input) {
+    input = input || {};
+    var speed = u4Num(input.speed, 'السرعة', 0.01, 1000);
+    var speedFactors = { kmh: 1, mph: 1.609344, ms: 3.6, knots: 1.852 };
+    if (speedFactors[input.speedUnit] == null) err('اختر وحدة السرعة: كم/ساعة أو ميل/ساعة أو متر/ثانية أو عقدة.');
+    var kmh = speed * speedFactors[input.speedUnit];
+    if (kmh > 500) err('السرعة دي عالية زيادة عن المعقول لمركبة — راجع الرقم والوحدة.');
+    var consumption = u4Num(input.consumption, 'الاستهلاك', 0.01, 10000);
+    var litersPer100;
+    if (input.consumptionUnit === 'l100') litersPer100 = consumption;
+    else if (input.consumptionUnit === 'kml') litersPer100 = 100 / consumption;
+    else if (input.consumptionUnit === 'mpg-us') litersPer100 = 235.214583 / consumption;
+    else if (input.consumptionUnit === 'mpg-uk') litersPer100 = 282.480936 / consumption;
+    else err('اختر وحدة الاستهلاك: لتر/100كم أو كم/لتر أو ميل/جالون.');
+    if (litersPer100 < 0.5 || litersPer100 > 100) {
+      err('الاستهلاك المحوّل (' + fmt(litersPer100, 1) + ' لتر/100كم) خارج النطاق المعقول — راجع الرقم والوحدة.');
+    }
+    var distanceKm = u4OptNum(input.distanceKm, 'مسافة الرحلة بالكيلومتر (اختياري)', 0, 0, 100000);
+    var fuelPrice = u4OptNum(input.fuelPrice, 'سعر لتر الوقود (اختياري)', 0, 0, 10000);
+    var tripLiters = distanceKm > 0 ? distanceKm * litersPer100 / 100 : null;
+    return {
+      kmh: kmh, mph: kmh / 1.609344, ms: kmh / 3.6, knots: kmh / 1.852,
+      litersPer100Km: litersPer100, kmPerLiter: 100 / litersPer100,
+      mpgUs: 235.214583 / litersPer100, mpgUk: 282.480936 / litersPer100,
+      distanceKm: distanceKm, fuelPrice: fuelPrice,
+      tripLiters: tripLiters,
+      tripCost: tripLiters != null && fuelPrice > 0 ? tripLiters * fuelPrice : null,
+      tripHours: distanceKm > 0 ? distanceKm / kmh : null
+    };
+  }
+
+  /* Rough, commonly published approximations — declared as such.
+     Dog: year 1 ≈ 15, year 2 ≈ +9, then +5/+6/+7 by size.
+     Cat: year 1 ≈ 15, year 2 ≈ +9, then +4. Fractional years prorated. */
+  function petAgeCalc(species, ageYears, dogSize) {
+    if (species !== 'dog' && species !== 'cat') err('اختر نوع الحيوان: كلب أو قطة.');
+    var age = u4Num(ageYears, 'عمر الحيوان بالسنين', 0.05, species === 'dog' ? 30 : 40);
+    var perYearAfterTwo;
+    if (species === 'cat') perYearAfterTwo = 4;
+    else if (dogSize === 'small') perYearAfterTwo = 5;
+    else if (dogSize === 'medium') perYearAfterTwo = 6;
+    else if (dogSize === 'large') perYearAfterTwo = 7;
+    else err('اختر حجم الكلب: صغير أو متوسط أو كبير — الكلاب الكبيرة بتعجّز أسرع.');
+    var humanYears;
+    if (age <= 1) humanYears = 15 * age;
+    else if (age <= 2) humanYears = 15 + 9 * (age - 1);
+    else humanYears = 24 + perYearAfterTwo * (age - 2);
+    var stage = age < 1 ? 'لسه صغير (جرو / قطة صغيرة)'
+      : age < 3 ? 'شاب في عز نشاطه'
+      : humanYears < 50 ? 'بالغ ناضج'
+      : humanYears < 70 ? 'بيقرب من مرحلة الكبر — زيارات بيطرية منتظمة أهم'
+      : 'كبير في السن — رعاية ومتابعة بيطرية أقرب';
+    return {
+      species: species, ageYears: age, dogSize: species === 'dog' ? dogSize : null,
+      humanYears: humanYears, perYearAfterTwo: perYearAfterTwo, stage: stage
+    };
+  }
+
+  function carMaintenanceCalc(input, todayIso) {
+    input = input || {};
+    var currentKm = u4Num(input.currentKm, 'عداد العربية الحالي بالكيلومتر', 0, 5000000);
+    var dailyKm = u4OptNum(input.dailyKm, 'مشيك اليومي التقريبي بالكيلومتر', 0, 0, 5000);
+    var specs = [
+      { key: 'oil', label: 'زيت المحرك والفلتر', last: input.oilLastKm, interval: input.oilIntervalKm, defInterval: 10000 },
+      { key: 'major', label: 'صيانة دورية شاملة (فلاتر وبوجيهات وفحص)', last: input.majorLastKm, interval: input.majorIntervalKm, defInterval: 40000 },
+      { key: 'tires', label: 'تدوير / فحص الكاوتش والزوايا', last: input.tireLastKm, interval: input.tireIntervalKm, defInterval: 10000 }
+    ];
+    var today = null;
+    if (todayIso != null && String(todayIso).trim() !== '') today = utilParseDate(todayIso, 'تاريخ اليوم').date;
+    else { var now = new Date(); today = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), 12)); }
+    var items = specs.map(function (spec) {
+      var last = u4OptNum(spec.last, 'آخر ' + spec.label + ' عند كم', 0, 0, 5000000);
+      var interval = u4OptNum(spec.interval, 'فاصل ' + spec.label + ' بالكيلومتر', spec.defInterval, 500, 500000);
+      if (last > currentKm) {
+        err('آخر ' + spec.label + ' مكتوب عند ' + fmt(last, 0) + ' كم وده أكبر من عداد العربية الحالي — راجع الأرقام.');
+      }
+      var nextKm = last + interval;
+      var remainingKm = nextKm - currentKm;
+      var estDays = dailyKm > 0 && remainingKm > 0 ? Math.ceil(remainingKm / dailyKm) : null;
+      var estDateIso = null;
+      if (estDays != null) {
+        var d = new Date(today.getTime() + estDays * 86400000);
+        estDateIso = d.getUTCFullYear() + '-' + utilPad2(d.getUTCMonth() + 1) + '-' + utilPad2(d.getUTCDate());
+      }
+      return {
+        key: spec.key, label: spec.label, lastKm: last, intervalKm: interval,
+        nextKm: nextKm, remainingKm: remainingKm,
+        overdue: remainingKm < 0, dueSoon: remainingKm >= 0 && remainingKm <= 1000,
+        usedDefaultInterval: spec.interval == null || String(spec.interval).trim() === '',
+        estimatedDays: estDays, estimatedDateIso: estDateIso
+      };
+    });
+    items.sort(function (a, b) { return a.remainingKm - b.remainingKm; });
+    return { currentKm: currentKm, dailyKm: dailyKm, items: items, nextDue: items[0] };
+  }
+
+  function screenSizeCalc(input) {
+    input = input || {};
+    var diagonal = u4Num(input.diagonal, 'قطر الشاشة', 0.1, 10000);
+    if (input.unit !== 'inch' && input.unit !== 'cm') err('اختر وحدة القطر: بوصة أو سم.');
+    var ratioW = u4Num(input.ratioW, 'نسبة العرض', 0.1, 100);
+    var ratioH = u4Num(input.ratioH, 'نسبة الارتفاع', 0.1, 100);
+    var diagonalInch = input.unit === 'inch' ? diagonal : diagonal / 2.54;
+    if (diagonalInch > 500) err('القطر ده أكبر من أي شاشة معروفة — راجع الرقم والوحدة.');
+    var unit = diagonalInch / Math.sqrt(ratioW * ratioW + ratioH * ratioH);
+    var widthInch = ratioW * unit, heightInch = ratioH * unit;
+    return {
+      diagonalInch: diagonalInch, diagonalCm: diagonalInch * 2.54,
+      ratioW: ratioW, ratioH: ratioH,
+      widthInch: widthInch, heightInch: heightInch,
+      widthCm: widthInch * 2.54, heightCm: heightInch * 2.54,
+      areaSqInch: widthInch * heightInch,
+      areaSqCm: widthInch * heightInch * 2.54 * 2.54,
+      perimeterCm: 2 * (widthInch + heightInch) * 2.54
+    };
+  }
+
+  function mapLinksCalc(input) {
+    input = input || {};
+    var lat = u4Num(input.lat, 'خط العرض Latitude', -90, 90);
+    var lon = u4Num(input.lon, 'خط الطول Longitude', -180, 180);
+    var zoom = Math.round(u4OptNum(input.zoom, 'مستوى التقريب Zoom', 16, 1, 21));
+    var label = String(input.label == null ? '' : input.label).trim().slice(0, 80);
+    var coords = lat.toFixed(6) + ',' + lon.toFixed(6);
+    var query = label ? encodeURIComponent(label) + '+' + coords : coords;
+    return {
+      lat: lat, lon: lon, zoom: zoom, label: label, coordsText: coords,
+      googleMaps: 'https://www.google.com/maps/search/?api=1&query=' + query,
+      googleDirections: 'https://www.google.com/maps/dir/?api=1&destination=' + coords,
+      openStreetMap: 'https://www.openstreetmap.org/?mlat=' + lat.toFixed(6) +
+        '&mlon=' + lon.toFixed(6) + '#map=' + zoom + '/' + lat.toFixed(6) + '/' + lon.toFixed(6),
+      appleMaps: 'https://maps.apple.com/?ll=' + coords + '&z=' + zoom +
+        (label ? '&q=' + encodeURIComponent(label) : ''),
+      geoUri: 'geo:' + coords + '?z=' + zoom +
+        (label ? '&q=' + coords + '(' + encodeURIComponent(label) + ')' : '')
+    };
+  }
+
+  /* Gas Mark table (common published equivalents, approximate). */
+  var U4_GAS_MARKS = [
+    { gas: 0.25, celsius: 110 }, { gas: 0.5, celsius: 120 },
+    { gas: 1, celsius: 140 }, { gas: 2, celsius: 150 },
+    { gas: 3, celsius: 165 }, { gas: 4, celsius: 180 },
+    { gas: 5, celsius: 190 }, { gas: 6, celsius: 200 },
+    { gas: 7, celsius: 220 }, { gas: 8, celsius: 230 },
+    { gas: 9, celsius: 245 }
+  ];
+  function ovenTempTimeCalc(input) {
+    input = input || {};
+    var temp = u4Num(input.temp, 'درجة الحرارة', 0.1, 1000);
+    var minutes = u4OptNum(input.minutes, 'وقت التسوية بالدقايق (اختياري)', 0, 0, 10000);
+    var celsius, gasMark = null, gasExact = false;
+    if (input.unit === 'celsius') celsius = temp;
+    else if (input.unit === 'fahrenheit') celsius = (temp - 32) * 5 / 9;
+    else if (input.unit === 'gas') {
+      if (temp < 0.25 || temp > 9) err('درجة الغاز Gas Mark لازم تكون بين 0.25 و9.');
+      var lower = U4_GAS_MARKS[0], upper = U4_GAS_MARKS[U4_GAS_MARKS.length - 1];
+      U4_GAS_MARKS.forEach(function (row) {
+        if (row.gas <= temp) lower = row;
+        if (row.gas >= temp && upper.gas > row.gas) upper = row;
+        if (row.gas === temp) { lower = row; upper = row; }
+      });
+      celsius = lower === upper ? lower.celsius
+        : lower.celsius + (upper.celsius - lower.celsius) * (temp - lower.gas) / (upper.gas - lower.gas);
+      gasMark = temp; gasExact = true;
+    } else err('اختر وحدة الحرارة: مئوية أو فهرنهايت أو Gas Mark.');
+    if (celsius < 40 || celsius > 350) {
+      err('الحرارة المحوّلة (' + fmt(celsius, 0) + '°م) خارج نطاق أفران البيت المعتاد (40–350°م) — راجع الرقم والوحدة.');
+    }
+    if (gasMark == null) {
+      var nearest = U4_GAS_MARKS[0];
+      U4_GAS_MARKS.forEach(function (row) {
+        if (Math.abs(row.celsius - celsius) < Math.abs(nearest.celsius - celsius)) nearest = row;
+      });
+      gasMark = nearest.gas;
+      gasExact = Math.abs(nearest.celsius - celsius) <= 2;
+    }
+    var description = celsius < 140 ? 'هادية جدًا (تسوية بطيئة)'
+      : celsius < 165 ? 'هادية'
+      : celsius < 190 ? 'متوسطة'
+      : celsius < 220 ? 'سخنة'
+      : 'سخنة جدًا (تحمير سريع)';
+    return {
+      celsius: celsius, fahrenheit: celsius * 9 / 5 + 32,
+      gasMark: gasMark, gasExact: gasExact, description: description,
+      fanCelsius: celsius - 20, fanFahrenheit: (celsius - 20) * 9 / 5 + 32,
+      minutes: minutes,
+      checkFromMinutes: minutes > 0 ? Math.round(minutes * 0.85) : null
+    };
+  }
+
+  function workShiftScheduleCalc(input) {
+    input = input || {};
+    var start = utilParseDate(input.startDate, 'تاريخ بداية الجدول');
+    var days = Math.round(u4Num(input.days, 'عدد أيام الجدول', 1, 92));
+    var patternText = capText(input.pattern, 'نمط الورديات', 2000);
+    var pattern = patternText.split(/[,،;\n]/).map(function (x) { return x.trim(); })
+      .filter(function (x) { return x !== ''; });
+    if (!pattern.length) err('اكتب نمط الورديات — مثال: صباحي، صباحي، ليلي، إجازة.');
+    if (pattern.length > 31) err('نمط الورديات أطول من 31 وردية — قصّره.');
+    pattern = pattern.map(function (x) { return x.slice(0, 40); });
+    var people = [];
+    if (input.people != null && String(input.people).trim() !== '') {
+      people = capText(input.people, 'أسماء الفريق', 5000)
+        .split(/[,،;\n]/).map(function (x) { return x.trim().slice(0, 60); })
+        .filter(function (x) { return x !== ''; });
+      if (people.length > 100) err('عدد أسماء الفريق أكبر من 100 اسم.');
+    }
+    var weekdayNames = ['الأحد', 'الاتنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+    var entries = [], counts = {};
+    for (var i = 0; i < days; i++) {
+      var d = new Date(start.date.getTime() + i * 86400000);
+      var iso = d.getUTCFullYear() + '-' + utilPad2(d.getUTCMonth() + 1) + '-' + utilPad2(d.getUTCDate());
+      var shift = pattern[i % pattern.length];
+      counts[shift] = (counts[shift] || 0) + 1;
+      entries.push({
+        iso: iso, weekday: weekdayNames[d.getUTCDay()], shift: shift,
+        person: people.length ? people[i % people.length] : null
+      });
+    }
+    return {
+      startIso: start.iso, days: days, pattern: pattern, people: people,
+      entries: entries, counts: counts
+    };
+  }
+
+  /* Cooling capacity -> electrical draw via EER (BTU per watt-hour),
+     with a compressor duty-cycle factor. All factors user-editable. */
+  function airConditionerCostCalc(input) {
+    input = input || {};
+    var capacity = u4Num(input.capacity, 'قدرة التكييف', 0.1, 1000000);
+    var btu;
+    if (input.capacityUnit === 'btu') btu = capacity;
+    else if (input.capacityUnit === 'hp') btu = capacity * 9000;
+    else err('اختر وحدة القدرة: BTU أو حصان.');
+    if (btu < 3000 || btu > 300000) {
+      err('القدرة المحوّلة (' + fmt(btu, 0) + ' BTU) خارج النطاق المعتاد — راجع الرقم والوحدة (الحصان الواحد حوالي 9,000 BTU تقريبًا).');
+    }
+    var eer = u4OptNum(input.eer, 'كفاءة الطاقة EER', 11, 5, 25);
+    var hoursPerDay = u4Num(input.hoursPerDay, 'ساعات التشغيل في اليوم', 0.1, 24);
+    var days = Math.round(u4OptNum(input.days, 'عدد الأيام', 30, 1, 366));
+    var pricePerKwh = u4Num(input.pricePerKwh, 'سعر الكيلووات ساعة', 0, 1000);
+    var dutyPercent = u4OptNum(input.dutyPercent, 'نسبة شغل الكمبروسر %', 70, 10, 100);
+    var wattsFull = btu / eer;
+    var wattsAverage = wattsFull * dutyPercent / 100;
+    var kwhPerDay = wattsAverage * hoursPerDay / 1000;
+    var kwhTotal = kwhPerDay * days;
+    return {
+      btu: btu, hpApprox: btu / 9000, eer: eer,
+      wattsFull: wattsFull, wattsAverage: wattsAverage,
+      dutyPercent: dutyPercent, hoursPerDay: hoursPerDay, days: days,
+      pricePerKwh: pricePerKwh,
+      kwhPerDay: kwhPerDay, kwhTotal: kwhTotal,
+      costPerDay: kwhPerDay * pricePerKwh, costTotal: kwhTotal * pricePerKwh
+    };
+  }
+
+  /* Baker's percentage: every ingredient as % of flour weight.
+     Mode grams: lines name, grams. Mode percent: lines name, percent
+     (flour itself is always 100% and need not be listed). */
+  function bakersPercentageCalc(input) {
+    input = input || {};
+    if (input.mode !== 'grams' && input.mode !== 'percent') {
+      err('اختر وضع الحساب: من الجرامات للنسب، أو من النسب للجرامات.');
+    }
+    var flourGrams = u4Num(input.flourGrams, 'وزن الدقيق بالجرام', 1, 1000000);
+    var targetDough = u4OptNum(input.targetDoughGrams, 'وزن عجين مستهدف بالجرام (اختياري)', 0, 0, 10000000);
+    var lines = u4Lines(input.ingredients, 'المكونات', 50);
+    var items = lines.map(function (line, idx) {
+      var parts = u4SplitLine(line);
+      if (parts.length !== 2) {
+        err('سطر المكوّن رقم ' + (idx + 1) + ' مش مفهوم — اكتبه كده: الاسم، ' +
+          (input.mode === 'grams' ? 'الجرامات (مثال: ماء، 350)' : 'النسبة % (مثال: ماء، 70)') + '.');
+      }
+      var name = parts[0].slice(0, 60);
+      var value = u4Num(parts[1], 'قيمة «' + name + '»', 0, input.mode === 'grams' ? 1000000 : 1000);
+      var grams = input.mode === 'grams' ? value : flourGrams * value / 100;
+      var percent = input.mode === 'grams' ? grams / flourGrams * 100 : value;
+      return { name: name, grams: grams, percent: percent };
+    });
+    var totalGrams = flourGrams + items.reduce(function (s, x) { return s + x.grams; }, 0);
+    var totalPercent = 100 + items.reduce(function (s, x) { return s + x.percent; }, 0);
+    var water = items.filter(function (x) { return /ماء|مياه|مية|water/i.test(x.name); })[0];
+    var scale = targetDough > 0 ? targetDough / totalGrams : null;
+    return {
+      mode: input.mode, flourGrams: flourGrams, items: items,
+      totalGrams: totalGrams, totalPercent: totalPercent,
+      hydrationPercent: water ? water.percent : null,
+      targetDoughGrams: targetDough, scaleFactor: scale,
+      scaledFlourGrams: scale ? flourGrams * scale : null,
+      scaledItems: scale ? items.map(function (x) {
+        return { name: x.name, grams: x.grams * scale, percent: x.percent };
+      }) : null
+    };
+  }
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -2418,6 +2854,290 @@ function statisticsCalc(text) {
         ' — التباين: ' + fmt(r.varianceSample, 4).replace(/\.?0+$/, '') : ''),
       note: '«مجتمع» لو الأرقام دي هي كل البيانات، و«عيّنة» لو هي جزء من بيانات أكبر وعايز تقدّر تشتتها.' };
   } },
+{ id: 'electricity-tier-bill', cat: 'util', name: 'فاتورة كهرباء بشرائح يدوية',
+  desc: 'احسب فاتورتك بشرائح أسعار تكتبها بنفسك من فاتورتك أو تعريفة شركتك، مع الرسوم الثابتة والضريبة — مفيش أسعار رسمية مدمجة هنا.',
+  keywords: 'electricity tier bill kwh slab tariff فاتورة كهرباء شرائح استهلاك كيلووات تعريفة',
+  fields: [F('kwh', 'الاستهلاك بالكيلووات ساعة', 'number', { value: 350, step: 'any' }),
+    F('tiers', 'الشرائح (كل سطر: حد الشريحة التراكمي، السعر — وآخر شريحة مفتوحة: *، السعر)', 'textarea',
+      { wide: true, rows: 5, dir: 'ltr', value: '50, 0.68\n100, 0.78\n200, 0.95\n350, 1.55\n*, 1.95',
+        hint: 'دي أرقام مثال للتوضيح بس، مش تعريفة رسمية — بدّلها بأرقام فاتورتك' }),
+    F('fixedFee', 'رسوم ثابتة / خدمة عملاء (اختياري)', 'number', { value: 0, step: 'any' }),
+    F('taxPercent', 'ضريبة أو رسوم إضافية % (اختياري)', 'number', { value: 0, step: 'any' })],
+  run: function (v) {
+    var r = electricityTierBillCalc(v);
+    var lines = ['استهلاكك: ' + fmt(r.kwh) + ' كيلووات ساعة'];
+    r.breakdown.forEach(function (b) {
+      lines.push('الشريحة ' + b.tier + ' (' + fmt(b.fromKwh, 0) + '–' +
+        (b.toKwh == null ? 'مفتوح' : fmt(b.toKwh, 0)) + '): ' + fmt(b.kwh) +
+        ' ك.و.س × ' + fmt(b.price, 4) + ' = ' + fmt(b.cost));
+    });
+    lines.push('------------------------');
+    lines.push('تكلفة الطاقة: ' + fmt(r.energyCost));
+    if (r.fixedFee > 0) lines.push('رسوم ثابتة: ' + fmt(r.fixedFee));
+    if (r.tax > 0) lines.push('ضريبة/رسوم ' + fmt(r.taxPercent) + '%: ' + fmt(r.tax));
+    lines.push('الإجمالي التقريبي: ' + fmt(r.total) +
+      (r.kwh > 0 ? ' (متوسط ' + fmt(r.averagePricePerKwh, 4) + ' لكل كيلووات ساعة)' : ''));
+    return { text: lines.join('\n'),
+      note: 'الحساب على الشرائح اللي كتبتها بنفسك بس — راجع تعريفة شركتك الحالية وفاتورتك الفعلية، لأن الأسعار والرسوم بتتغير ومش مدمجة هنا.' };
+  } },
+{ id: 'travel-budget-planner', cat: 'util', name: 'مخطط ميزانية سفر',
+  desc: 'ميزانية رحلة كاملة: مواصلات وإقامة وأكل وأنشطة واحتياطي، بالإجمالي وللفرد ولليوم، ومقارنتها بميزانيتك القصوى.',
+  keywords: 'travel budget planner trip cost per person سفر ميزانية رحلة تكلفة فرد إقامة طيران',
+  fields: [F('days', 'عدد أيام الرحلة', 'number', { value: 5, min: 1, max: 365 }),
+    F('nights', 'عدد الليالي', 'number', { value: 4, min: 0, max: 365 }),
+    F('travelers', 'عدد المسافرين', 'number', { value: 2, min: 1, max: 100 }),
+    F('transport', 'مواصلات / طيران (إجمالي الكل)', 'number', { value: 8000, step: 'any' }),
+    F('lodgingPerNight', 'الإقامة في الليلة (إجمالي)', 'number', { value: 1500, step: 'any' }),
+    F('foodPerDayPerPerson', 'أكل وشرب للفرد في اليوم', 'number', { value: 500, step: 'any' }),
+    F('activitiesPerDayPerPerson', 'أنشطة وخروجات للفرد في اليوم', 'number', { value: 300, step: 'any' }),
+    F('miscPercent', 'احتياطي / مصاريف إضافية %', 'number', { value: 10, step: 'any' }),
+    F('budgetCap', 'ميزانيتك القصوى (اختياري — 0 لو مفيش)', 'number', { value: 0, step: 'any' })],
+  run: function (v) {
+    var r = travelBudgetCalc(v);
+    var lines = [
+      'رحلة ' + fmt(r.days, 0) + ' أيام / ' + fmt(r.nights, 0) + ' ليالي لـ' + fmt(r.travelers, 0) + ' مسافرين',
+      'مواصلات: ' + fmt(r.transport),
+      'إقامة (' + fmt(r.lodgingPerNight) + ' × ' + fmt(r.nights, 0) + ' ليالي): ' + fmt(r.lodging),
+      'أكل وشرب: ' + fmt(r.food),
+      'أنشطة وخروجات: ' + fmt(r.activities),
+      'احتياطي ' + fmt(r.miscPercent) + '%: ' + fmt(r.misc),
+      '------------------------',
+      'الإجمالي: ' + fmt(r.total),
+      'للفرد: ' + fmt(r.perPerson) + ' — لليوم (للكل): ' + fmt(r.perDay) +
+        ' — للفرد في اليوم: ' + fmt(r.perPersonPerDay)
+    ];
+    if (r.budgetCap > 0) {
+      lines.push(r.withinCap
+        ? 'جوه ميزانيتك (' + fmt(r.budgetCap) + ') — فاضل ' + fmt(r.remainingVsCap)
+        : 'عدّيت ميزانيتك (' + fmt(r.budgetCap) + ') بزيادة ' + fmt(-r.remainingVsCap));
+    }
+    return { text: lines.join('\n'),
+      note: 'كل الأرقام منك — الأسعار بتتغير بالموسم والحجز المبكر، فخلي الاحتياطي موجود ومتشيلوش.' };
+  } },
+{ id: 'shared-housing-split', cat: 'util', name: 'تقسيم مصاريف سكن مشترك',
+  desc: 'قسّم الإيجار على السكان بمساحة الأوضة أو بالتساوي، والمرافق بالتساوي، واعرف نصيب كل واحد بالظبط.',
+  keywords: 'shared housing rent split roommates utilities سكن مشترك تقسيم ايجار مرافق زملاء سكن',
+  fields: [F('rent', 'الإيجار الشهري', 'number', { value: 9000, step: 'any' }),
+    F('utilities', 'مرافق وخدمات شهرية (كهرباء ومية ونت…)', 'number', { value: 1200, step: 'any' }),
+    F('people', 'السكان (كل سطر: الاسم، مساحة الأوضة بالمتر — أو الاسم بس للتقسيم بالتساوي)', 'textarea',
+      { wide: true, rows: 4, value: 'أحمد، 16\nمحمد، 12\nكريم، 12' })],
+  run: function (v) {
+    var r = sharedHousingSplitCalc(v);
+    var lines = ['إيجار ' + fmt(r.rent) + ' + مرافق ' + fmt(r.utilities) +
+      ' = ' + fmt(r.total) + ' على ' + fmt(r.peopleCount, 0) + ' سكان', '------------------------'];
+    r.people.forEach(function (p) {
+      lines.push(p.name + ': إيجار ' + fmt(p.rentShare) + ' (' + fmt(p.percentOfRent, 1) +
+        '% من الإيجار) + مرافق ' + fmt(p.utilitiesShare) + ' = ' + fmt(p.total));
+    });
+    return { text: lines.join('\n'),
+      note: 'الإيجار اتقسم بنسبة مساحة/وزن كل واحد، والمرافق بالتساوي. لو حد بيستهلك أكتر (تكييف مثلًا) اتفقوا على وزن مختلف وحطوه مكان المساحة.' };
+  } },
+{ id: 'vehicle-speed-consumption-converter', cat: 'util', name: 'محوّل سرعة واستهلاك مركبات',
+  desc: 'حوّل السرعة بين كم/ساعة وميل/ساعة ومتر/ثانية وعقدة، والاستهلاك بين لتر/100كم وكم/لتر وميل/جالون، مع تكلفة ووقت رحلة.',
+  keywords: 'vehicle speed consumption converter mpg l/100km kmh mph knots سرعة استهلاك وقود تحويل ميل جالون عقدة',
+  fields: [F('speed', 'السرعة', 'number', { value: 90, step: 'any' }),
+    SEL('speedUnit', 'وحدة السرعة', [
+      OPT('kmh', 'كم/ساعة'), OPT('mph', 'ميل/ساعة'),
+      OPT('ms', 'متر/ثانية'), OPT('knots', 'عقدة')], 'kmh'),
+    F('consumption', 'استهلاك الوقود', 'number', { value: 8, step: 'any' }),
+    SEL('consumptionUnit', 'وحدة الاستهلاك', [
+      OPT('l100', 'لتر / 100 كم'), OPT('kml', 'كم / لتر'),
+      OPT('mpg-us', 'ميل / جالون أمريكي'), OPT('mpg-uk', 'ميل / جالون إنجليزي')], 'l100'),
+    F('distanceKm', 'مسافة رحلة بالكيلومتر (اختياري)', 'number', { value: 300, step: 'any' }),
+    F('fuelPrice', 'سعر لتر الوقود (اختياري)', 'number', { value: 15, step: 'any' })],
+  run: function (v) {
+    var r = vehicleSpeedConsumptionCalc(v);
+    var lines = [
+      'السرعة: ' + fmt(r.kmh, 1) + ' كم/ساعة = ' + fmt(r.mph, 1) + ' ميل/ساعة = ' +
+        fmt(r.ms, 1) + ' متر/ثانية = ' + fmt(r.knots, 1) + ' عقدة',
+      'الاستهلاك: ' + fmt(r.litersPer100Km) + ' لتر/100كم = ' + fmt(r.kmPerLiter, 1) +
+        ' كم/لتر = ' + fmt(r.mpgUs, 1) + ' ميل/جالون أمريكي (' + fmt(r.mpgUk, 1) + ' إنجليزي)'
+    ];
+    if (r.tripLiters != null) {
+      lines.push('------------------------');
+      lines.push('رحلة ' + fmt(r.distanceKm) + ' كم: حوالي ' + fmt(r.tripLiters, 1) + ' لتر' +
+        (r.tripCost != null ? ' بتكلفة ' + fmt(r.tripCost) : '') +
+        '، ووقتها بسرعة ثابتة حوالي ' + fmt(r.tripHours, 1) + ' ساعة');
+    }
+    return { text: lines.join('\n'),
+      note: 'الاستهلاك الحقيقي بيختلف بالزحمة والتكييف والحمولة وأسلوب السواقة — والوقت من غير وقفات.' };
+  } },
+{ id: 'pet-age-human-years', cat: 'util', name: 'عمر الحيوان الأليف بسنوات بشرية',
+  desc: 'عمر كلبك أو قطتك بما يعادله تقريبًا من سنين البشر، بمعادلات شائعة تراعي حجم الكلب — مش «اضرب في 7».',
+  keywords: 'pet age human years dog cat calculator عمر كلب قطة سنوات بشرية حيوان اليف',
+  fields: [SEL('species', 'نوع الحيوان', [OPT('dog', 'كلب'), OPT('cat', 'قطة')], 'dog'),
+    F('ageYears', 'عمره بالسنين (ممكن كسور، مثال 0.5)', 'number', { value: 5, step: 'any' }),
+    SEL('dogSize', 'حجم الكلب (للكلاب بس)', [
+      OPT('small', 'صغير'), OPT('medium', 'متوسط'), OPT('large', 'كبير')], 'medium')],
+  run: function (v) {
+    var r = petAgeCalc(v.species, v.ageYears, v.dogSize);
+    return { text: (r.species === 'dog' ? 'كلبك' : 'قطتك') + ' عمره ' + fmt(r.ageYears, 1) +
+      ' سنة ≈ ' + fmt(r.humanYears, 0) + ' سنة بشرية تقريبًا\n' +
+      'المرحلة: ' + r.stage,
+      note: 'معادلة تقريبية شائعة (أول سنة ≈ 15، التانية +9، وبعدها +' +
+        fmt(r.perYearAfterTwo, 0) + ' كل سنة) — العمر الصحي الحقيقي بيختلف بالسلالة والوزن والرعاية، والبيطري هو المرجع.' };
+  } },
+{ id: 'car-maintenance-schedule', cat: 'util', name: 'مخطط صيانة سيارة بالكيلومترات',
+  desc: 'إمتى الصيانة الجاية: زيت وصيانة شاملة وكاوتش، من عدادك الحالي وفواصل تكتبها بنفسك، مع تاريخ تقريبي من مشيك اليومي.',
+  keywords: 'car maintenance schedule oil change km due صيانة سيارة زيت عداد كيلومتر موعد تغيير',
+  fields: [F('currentKm', 'عداد العربية الحالي (كم)', 'number', { value: 85000, step: 'any' }),
+    F('dailyKm', 'مشيك اليومي التقريبي (كم/يوم، اختياري)', 'number', { value: 40, step: 'any' }),
+    F('oilLastKm', 'آخر تغيير زيت عند (كم)', 'number', { value: 80000, step: 'any' }),
+    F('oilIntervalKm', 'فاصل تغيير الزيت (كم)', 'number', { value: 10000, step: 'any', hint: 'حسب كتالوج عربيتك ونوع الزيت' }),
+    F('majorLastKm', 'آخر صيانة شاملة عند (كم)', 'number', { value: 60000, step: 'any' }),
+    F('majorIntervalKm', 'فاصل الصيانة الشاملة (كم)', 'number', { value: 40000, step: 'any' }),
+    F('tireLastKm', 'آخر تدوير/فحص كاوتش عند (كم)', 'number', { value: 80000, step: 'any' }),
+    F('tireIntervalKm', 'فاصل تدوير الكاوتش (كم)', 'number', { value: 10000, step: 'any' })],
+  run: function (v) {
+    var r = carMaintenanceCalc(v);
+    var lines = ['عدادك الحالي: ' + fmt(r.currentKm, 0) + ' كم', '------------------------'];
+    r.items.forEach(function (item) {
+      lines.push(item.label + ': الجاية عند ' + fmt(item.nextKm, 0) + ' كم — ' +
+        (item.overdue ? 'متأخرة بـ' + fmt(-item.remainingKm, 0) + ' كم!'
+          : item.dueSoon ? 'قربت — فاضل ' + fmt(item.remainingKm, 0) + ' كم بس'
+          : 'فاضل ' + fmt(item.remainingKm, 0) + ' كم') +
+        (item.estimatedDateIso ? ' (حوالي ' + item.estimatedDateIso + ' بمشيك اليومي)' : ''));
+    });
+    return { text: lines.join('\n'),
+      note: 'الفواصل اللي كتبتها هي المرجع — كتالوج العربية والوكيل بيحددوا الفواصل الرسمية، وبعض الصيانات مرتبطة بالزمن كمان مش بالكيلومترات بس.' };
+  } },
+{ id: 'screen-size-from-diagonal', cat: 'util', name: 'أبعاد شاشة من القطر والنسبة',
+  desc: 'عرض وارتفاع ومساحة أي شاشة أو تلفزيون من قطرها ونسبة أبعادها، بالبوصة والسم — عشان تعرف هتليق في مكانها ولا لأ.',
+  keywords: 'screen size diagonal aspect ratio width height tv dimensions ابعاد شاشة قطر عرض ارتفاع تلفزيون',
+  fields: [F('diagonal', 'قطر الشاشة', 'number', { value: 55, step: 'any' }),
+    SEL('unit', 'وحدة القطر', [OPT('inch', 'بوصة'), OPT('cm', 'سم')], 'inch'),
+    F('ratioW', 'نسبة العرض', 'number', { value: 16, step: 'any' }),
+    F('ratioH', 'نسبة الارتفاع', 'number', { value: 9, step: 'any' })],
+  run: function (v) {
+    var r = screenSizeCalc(v);
+    return { text: 'شاشة ' + fmt(r.diagonalInch, 1) + ' بوصة (' + fmt(r.diagonalCm, 1) +
+      ' سم) بنسبة ' + fmt(r.ratioW) + ':' + fmt(r.ratioH) + '\n' +
+      '------------------------\n' +
+      'العرض: ' + fmt(r.widthCm, 1) + ' سم (' + fmt(r.widthInch, 1) + ' بوصة)\n' +
+      'الارتفاع: ' + fmt(r.heightCm, 1) + ' سم (' + fmt(r.heightInch, 1) + ' بوصة)\n' +
+      'مساحة الشاشة: ' + fmt(r.areaSqCm, 0) + ' سم² (' + fmt(r.areaSqInch, 0) + ' بوصة²)\n' +
+      'المحيط: ' + fmt(r.perimeterCm, 1) + ' سم',
+      note: 'دي أبعاد منطقة العرض نفسها من غير إطار أو قاعدة — زوّد كام سم للإطار وانت بتقيس المكان.' };
+  } },
+{ id: 'map-coordinates-links', cat: 'util', name: 'روابط خرائط من الإحداثيات',
+  desc: 'حوّل خط العرض والطول لروابط جاهزة: خرائط جوجل واتجاهاتها وOpenStreetMap وApple Maps ورابط geo للموبايل.',
+  keywords: 'map coordinates links google maps osm apple geo latitude longitude روابط خرائط احداثيات موقع اتجاهات',
+  fields: [F('lat', 'خط العرض Latitude', 'number', { value: 30.0444, step: 'any', dir: 'ltr' }),
+    F('lon', 'خط الطول Longitude', 'number', { value: 31.2357, step: 'any', dir: 'ltr' }),
+    F('label', 'اسم المكان (اختياري)', 'text', { placeholder: 'مثال: ميدان التحرير' }),
+    F('zoom', 'مستوى التقريب Zoom (1–21)', 'number', { value: 16, min: 1, max: 21 })],
+  run: function (v) {
+    var r = mapLinksCalc(v);
+    return { text: 'الإحداثيات: ' + r.coordsText + (r.label ? ' — ' + r.label : '') + '\n' +
+      '------------------------\n' +
+      'خرائط جوجل:\n' + r.googleMaps + '\n' +
+      'اتجاهات جوجل للمكان:\n' + r.googleDirections + '\n' +
+      'OpenStreetMap:\n' + r.openStreetMap + '\n' +
+      'Apple Maps:\n' + r.appleMaps + '\n' +
+      'رابط geo (بيفتح تطبيق الخرائط في الموبايل):\n' + r.geoUri,
+      note: 'الروابط بتتولد هنا بس ومفيش حاجة بتتبعت لأي مكان — الموقع بيظهر للي تبعتله الرابط، فمتشاركش إحداثيات مكان خاص مع حد مش واثق فيه.' };
+  } },
+{ id: 'oven-temperature-time-converter', cat: 'util', name: 'محوّل درجات ووقت الفرن',
+  desc: 'حوّل حرارة الفرن بين مئوية وفهرنهايت وGas Mark، مع حرارة الفرن المروحة ووقت بدء فحص التسوية.',
+  keywords: 'oven temperature converter gas mark fahrenheit celsius fan فرن درجة حرارة غاز مارك فهرنهايت مروحة تسوية',
+  fields: [F('temp', 'درجة الحرارة', 'number', { value: 180, step: 'any' }),
+    SEL('unit', 'الوحدة', [
+      OPT('celsius', 'مئوية °C'), OPT('fahrenheit', 'فهرنهايت °F'),
+      OPT('gas', 'Gas Mark')], 'celsius'),
+    F('minutes', 'وقت التسوية بالدقايق (اختياري)', 'number', { value: 45, step: 'any' })],
+  run: function (v) {
+    var r = ovenTempTimeCalc(v);
+    var lines = [
+      'الحرارة: ' + fmt(r.celsius, 0) + '°م = ' + fmt(r.fahrenheit, 0) + '°ف = Gas Mark ' +
+        fmt(r.gasMark) + (r.gasExact ? '' : ' (أقرب درجة)') + ' — فرن ' + r.description,
+      'فرن بمروحة (Fan): حوالي ' + fmt(r.fanCelsius, 0) + '°م (' + fmt(r.fanFahrenheit, 0) + '°ف)'
+    ];
+    if (r.minutes > 0) {
+      lines.push('وقت التسوية: ' + fmt(r.minutes, 0) + ' دقيقة — ابدأ افحص من الدقيقة ' +
+        fmt(r.checkFromMinutes, 0) + ' تقريبًا');
+    }
+    return { text: lines.join('\n'),
+      note: 'تحويلات Gas Mark والمروحة تقريبية وبتختلف من فرن لفرن — ترمومتر فرن وعلامات النضج (لون، خلة، حرارة داخلية) أصدق من أي جدول.' };
+  } },
+{ id: 'work-shift-schedule-generator', cat: 'util', name: 'مولّد جدول ورديات عمل',
+  desc: 'جدول ورديات متكرر من تاريخ بداية ونمط ورديات، مع توزيع الفريق بالتناوب وعدّ كل وردية.',
+  keywords: 'work shift schedule generator roster rotation ورديات جدول عمل تناوب فريق مواعيد',
+  fields: [F('startDate', 'تاريخ بداية الجدول', 'date', { value: '2026-12-21' }),
+    F('days', 'عدد أيام الجدول', 'number', { value: 14, min: 1, max: 92 }),
+    F('pattern', 'نمط الورديات بالترتيب (افصل بفاصلة)', 'text',
+      { wide: true, value: 'صباحي، صباحي، ليلي، ليلي، إجازة، إجازة' }),
+    F('people', 'أسماء الفريق بالتناوب (اختياري — افصل بفاصلة أو سطر)', 'textarea',
+      { wide: true, rows: 3, value: 'أحمد\nمحمد\nكريم' })],
+  run: function (v) {
+    var r = workShiftScheduleCalc(v);
+    var lines = ['جدول ' + fmt(r.days, 0) + ' يوم من ' + r.startIso +
+      ' — النمط: ' + r.pattern.join(' ← '), '------------------------'];
+    r.entries.forEach(function (e) {
+      lines.push(e.iso + ' (' + e.weekday + '): ' + e.shift +
+        (e.person ? ' — ' + e.person : ''));
+    });
+    lines.push('------------------------');
+    lines.push('عدّ الورديات: ' + Object.keys(r.counts).map(function (k) {
+      return k + ' × ' + r.counts[k];
+    }).join('، '));
+    return { text: lines.join('\n'),
+      note: 'التناوب هنا واحد كل يوم بالترتيب — راجع قوانين الشغل عندك في ساعات الراحة والورديات الليلية قبل ما تعتمد أي جدول.' };
+  } },
+{ id: 'air-conditioner-cost-estimate', cat: 'util', name: 'تكلفة تشغيل التكييف التقريبية',
+  desc: 'استهلاك وتكلفة تكييفك من قدرته وكفاءته EER وساعات التشغيل وسعر الكيلووات، مع نسبة شغل الكمبروسر.',
+  keywords: 'air conditioner cost estimate btu eer kwh تكييف تكلفة تشغيل استهلاك كهرباء قدرة حصان',
+  fields: [F('capacity', 'قدرة التكييف', 'number', { value: 1.5, step: 'any' }),
+    SEL('capacityUnit', 'وحدة القدرة', [OPT('hp', 'حصان'), OPT('btu', 'BTU')], 'hp'),
+    F('eer', 'كفاءة الطاقة EER (من ملصق الجهاز)', 'number', { value: 11, step: 'any', hint: 'لو مش عارفها سيب 11 كتقدير متوسط' }),
+    F('hoursPerDay', 'ساعات التشغيل في اليوم', 'number', { value: 8, step: 'any' }),
+    F('days', 'عدد الأيام', 'number', { value: 30, min: 1, max: 366 }),
+    F('pricePerKwh', 'سعر الكيلووات ساعة', 'number', { value: 1.5, step: 'any', hint: 'من فاتورتك — السعر الفعلي بيختلف بالشريحة' }),
+    F('dutyPercent', 'نسبة شغل الكمبروسر %', 'number', { value: 70, step: 'any', hint: 'الإنفرتر والعزل الكويس بيقللوها' })],
+  run: function (v) {
+    var r = airConditionerCostCalc(v);
+    return { text: 'تكييف حوالي ' + fmt(r.btu, 0) + ' BTU (' + fmt(r.hpApprox, 1) +
+      ' حصان) بكفاءة EER ' + fmt(r.eer, 1) + '\n' +
+      'سحب الكهرباء وقت شغل الكمبروسر: حوالي ' + fmt(r.wattsFull, 0) + ' وات' +
+      ' — والمتوسط بنسبة شغل ' + fmt(r.dutyPercent, 0) + '%: ' + fmt(r.wattsAverage, 0) + ' وات\n' +
+      '------------------------\n' +
+      'استهلاك اليوم (' + fmt(r.hoursPerDay, 1) + ' ساعة): ' + fmt(r.kwhPerDay, 1) +
+      ' كيلووات ساعة بتكلفة ' + fmt(r.costPerDay) + '\n' +
+      'إجمالي ' + fmt(r.days, 0) + ' يوم: ' + fmt(r.kwhTotal, 0) +
+      ' كيلووات ساعة بتكلفة تقريبية ' + fmt(r.costTotal),
+      note: 'تقدير تقريبي: الحرارة بره والعزل ودرجة التبريد وحالة الفلاتر بيفرقوا جامد، وسعر الكيلووات بيزيد مع الشرائح الأعلى.' };
+  } },
+{ id: 'bakers-percentage-calculator', cat: 'util', name: 'حاسبة نسب العجين Baker\'s Percentage',
+  desc: 'نسب مكونات العجين كنسبة من وزن الدقيق (الدقيق دايمًا 100%)، ونسبة الترطيب، وتكبير الوصفة لوزن عجين مستهدف.',
+  keywords: 'bakers percentage dough hydration flour bread عجين خبز نسبة دقيق ترطيب مكونات مخبوزات',
+  fields: [SEL('mode', 'وضع الحساب', [
+      OPT('grams', 'من الجرامات ← النسب %'),
+      OPT('percent', 'من النسب % ← الجرامات')], 'grams'),
+    F('flourGrams', 'وزن الدقيق بالجرام', 'number', { value: 500, step: 'any' }),
+    F('ingredients', 'المكونات من غير الدقيق (كل سطر: الاسم، الجرامات أو النسبة حسب الوضع)', 'textarea',
+      { wide: true, rows: 5, value: 'ماء، 350\nملح، 10\nخميرة، 5\nزيت، 15' }),
+    F('targetDoughGrams', 'وزن عجين مستهدف بالجرام (اختياري — 0 لو مش عايز تكبير)', 'number', { value: 0, step: 'any' })],
+  run: function (v) {
+    var r = bakersPercentageCalc(v);
+    var lines = ['دقيق: ' + fmt(r.flourGrams) + ' جم (100%)'];
+    r.items.forEach(function (item) {
+      lines.push(item.name + ': ' + fmt(item.grams, 1) + ' جم (' + fmt(item.percent, 1) + '%)');
+    });
+    lines.push('------------------------');
+    lines.push('إجمالي العجين: ' + fmt(r.totalGrams, 1) + ' جم — مجموع النسب ' + fmt(r.totalPercent, 1) + '%');
+    if (r.hydrationPercent != null) {
+      lines.push('نسبة الترطيب (الماء/الدقيق): ' + fmt(r.hydrationPercent, 1) + '%');
+    }
+    if (r.scaledItems) {
+      lines.push('------------------------');
+      lines.push('لوزن عجين ' + fmt(r.targetDoughGrams) + ' جم (معامل ×' + fmt(r.scaleFactor, 3) + '):');
+      lines.push('دقيق: ' + fmt(r.scaledFlourGrams, 1) + ' جم');
+      r.scaledItems.forEach(function (item) {
+        lines.push(item.name + ': ' + fmt(item.grams, 1) + ' جم (' + fmt(item.percent, 1) + '%)');
+      });
+    }
+    return { text: lines.join('\n'),
+      note: 'نسب المخبوزات مرجعها الدقيق دايمًا — امتصاص الدقيق للمية بيختلف بنوعه، فزوّد المية بالتدريج وراقب قوام العجين.' };
+  } },
     /*__MORE_TOOLS__*/
   ];
 
@@ -2425,6 +3145,7 @@ function statisticsCalc(text) {
     passwordGenerate, uuidGenerate, timestampToDate, dateToTimestamp, unitConvert, percentageCalc, ageCalc, dateDiff, utilPad2, utilIsInt, utilFmtNum, utilGcd, utilCheckRange, bmiCalc, aspectRatioCalc, randomPickWinner, randomNumbers, tzLabel, tzParts, tzOffsetMs, tzFormat, timezoneConvert, utilParseDate, hijriParts, hijriTupleCompare, hijriFromGregorian, gregorianFromHijri, tipCalc, fuelCostCalc, electricityCostCalc, cookingConvert, paperSizeCalc, baseConvert, toRoman, fromRoman, romanConvert, primeCheck, primesUpTo, quadraticSolve, quadraticRootText
 , loanAmortization, savingsGoalCalc, shapeGeometryCalc, triangleSolve, manualCurrencyConvert, zakatCalc, parseDuration, timeDurationCalc, diceCoinRoll, screenPpiCalc, clothingShoeConvert, dateAddSubtract, rentVsBuyCalc, barcodeCode39
 , hijriAgeCalc, countdownToDate, seededRandomGenerate, restaurantBillSplit, multiStopFuelTrip, coordinatesDistance, coordinatesConvert, meetingTimePlanner, dateInfoExplorer, recipeScale, paintTileCalc, statisticsCalc
+, electricityTierBillCalc, travelBudgetCalc, sharedHousingSplitCalc, vehicleSpeedConsumptionCalc, petAgeCalc, carMaintenanceCalc, screenSizeCalc, mapLinksCalc, ovenTempTimeCalc, workShiftScheduleCalc, airConditionerCostCalc, bakersPercentageCalc
     /*__MORE_LOGIC_EXPORT__*/
   } };
 });

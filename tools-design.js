@@ -933,6 +933,552 @@
     ctx.previewEl.replaceChildren(box);
   }
 
+  /* ---- design batch 400: pure logic ---- */
+  function videoFramePlan(duration, timeSec, width, height, maxDim) {
+    var dur = num(duration, 'مدة الفيديو');
+    if (!isFinite(dur) || dur <= 0) err('مش قادر أحدد مدة الفيديو — جرّب ملف MP4 أو WebM تاني.');
+    var t = num(timeSec == null ? 0 : timeSec, 'وقت الإطار بالثواني');
+    if (t < 0) err('وقت الإطار لازم يكون صفر أو أكتر.');
+    if (t > dur) err('وقت الإطار أكبر من مدة الفيديو (' + fmt(dur, 1) + ' ثانية) — اختر وقتًا جوّه المدة.');
+    var w = positiveDim(width, 'عرض الفيديو'), h = positiveDim(height, 'ارتفاع الفيديو');
+    var cap = Math.round(num(maxDim == null ? 1920 : maxDim, 'أقصى عرض للإطار'));
+    if (cap < 160 || cap > 3840) err('أقصى عرض للإطار لازم يكون بين 160 و3840 بكسل.');
+    var scale = Math.min(1, cap / Math.max(w, h));
+    return { time: Math.min(t, Math.max(0, dur - 0.05)), duration: dur,
+      width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale)),
+      scaled: scale < 1 };
+  }
+  function gifPlan(duration, startSec, lengthSec, fps, width, srcW, srcH) {
+    var dur = num(duration, 'مدة الفيديو');
+    if (!isFinite(dur) || dur <= 0) err('مش قادر أحدد مدة الفيديو — جرّب ملف MP4 أو WebM تاني.');
+    var start = num(startSec == null ? 0 : startSec, 'بداية المقطع بالثواني');
+    var len = num(lengthSec == null ? 2 : lengthSec, 'مدة الـGIF بالثواني');
+    var f = Math.round(num(fps == null ? 8 : fps, 'عدد الإطارات في الثانية'));
+    var w = Math.round(num(width == null ? 320 : width, 'عرض الـGIF'));
+    if (start < 0) err('بداية المقطع لازم تكون صفر أو أكتر.');
+    if (len < 0.5 || len > 4) err('مدة الـGIF لازم تكون بين 0.5 و4 ثواني — ده حد صريح عشان الحجم والجودة يفضلوا مقبولين.');
+    if (start + len > dur + 0.001) {
+      err('المقطع بيعدّي نهاية الفيديو (' + fmt(dur, 1) + ' ثانية) — قلّل البداية أو المدة.');
+    }
+    if (f < 4 || f > 10) err('عدد الإطارات لازم يكون بين 4 و10 في الثانية.');
+    if (w < 120 || w > 320) err('عرض الـGIF لازم يكون بين 120 و320 بكسل — أكبر من كده الحجم بيبقى ضخم بجودة ألوان محدودة.');
+    var sw = positiveDim(srcW, 'عرض الفيديو'), sh = positiveDim(srcH, 'ارتفاع الفيديو');
+    var frames = Math.max(2, Math.round(len * f));
+    if (frames > 40) err('عدد الإطارات ' + frames + ' أكبر من الحد الأقصى 40 إطار — قلّل المدة أو عدد الإطارات.');
+    var h = Math.max(2, Math.round(w * sh / sw / 2) * 2);
+    if (h > 480) err('الفيديو طويل زيادة على عرض ' + w + ' — قلّل العرض عشان الارتفاع ميعدّيش 480 بكسل.');
+    return { start: start, length: len, fps: f, frames: frames, width: w, height: h,
+      delayCs: Math.max(2, Math.round(100 / f)) };
+  }
+  /* fixed 3-3-2 palette: honest 256-color limit, no dithering */
+  function gifPalette332() {
+    var pal = [];
+    for (var i = 0; i < 256; i++) {
+      pal.push([Math.round(((i >> 5) & 7) * 255 / 7),
+        Math.round(((i >> 2) & 7) * 255 / 7),
+        Math.round((i & 3) * 255 / 3)]);
+    }
+    return pal;
+  }
+  function pixelsToGifIndices(data, width, height) {
+    var d = checkPixels(data, width, height);
+    var out = new Uint8Array(d.width * d.height);
+    for (var i = 0, p = 0; i < data.length; i += 4, p++) {
+      var a = data[i + 3] / 255;
+      var r = Math.round(data[i] * a + 255 * (1 - a));
+      var g = Math.round(data[i + 1] * a + 255 * (1 - a));
+      var b = Math.round(data[i + 2] * a + 255 * (1 - a));
+      out[p] = ((r >> 5) << 5) | ((g >> 5) << 2) | (b >> 6);
+    }
+    return out;
+  }
+  function gifLzwEncode(indices) {
+    var clear = 256, eoi = 257;
+    var bytes = [], cur = 0, curBits = 0;
+    var codeSize = 9, nextCode = 258, dict = new Map();
+    function emit(code) {
+      cur |= code << curBits;
+      curBits += codeSize;
+      while (curBits >= 8) { bytes.push(cur & 255); cur >>= 8; curBits -= 8; }
+    }
+    function reset() { dict = new Map(); nextCode = 258; codeSize = 9; }
+    emit(clear);
+    var prefix = indices[0];
+    for (var i = 1; i < indices.length; i++) {
+      var k = indices[i];
+      var key = (prefix << 8) | k;
+      if (dict.has(key)) { prefix = dict.get(key); continue; }
+      emit(prefix);
+      if (nextCode < 4096) {
+        dict.set(key, nextCode++);
+        if (nextCode - 1 >= (1 << codeSize) && codeSize < 12) codeSize++;
+      } else {
+        emit(clear);
+        reset();
+      }
+      prefix = k;
+    }
+    emit(prefix);
+    emit(eoi);
+    if (curBits > 0) bytes.push(cur & 255);
+    return bytes;
+  }
+  function encodeGif(frames, width, height, delayCs) {
+    var w = positiveDim(width, 'عرض الـGIF'), h = positiveDim(height, 'ارتفاع الـGIF');
+    if (w > 320 || h > 480) err('مقاس الـGIF أكبر من الحد المعلن 320×480.');
+    if (!Array.isArray(frames) || !frames.length) err('مفيش إطارات للـGIF.');
+    if (frames.length > 40) err('الحد الأقصى 40 إطار في الـGIF الواحد.');
+    var delay = Math.round(num(delayCs == null ? 13 : delayCs, 'تأخير الإطار'));
+    if (delay < 2 || delay > 200) err('تأخير الإطار لازم يكون بين 2 و200 جزء من الثانية.');
+    var bytes = [];
+    function pushStr(s) { for (var i = 0; i < s.length; i++) bytes.push(s.charCodeAt(i)); }
+    function push16(v) { bytes.push(v & 255, (v >> 8) & 255); }
+    pushStr('GIF89a');
+    push16(w); push16(h);
+    bytes.push(0xF7, 0, 0); /* 256-color global table */
+    gifPalette332().forEach(function (c) { bytes.push(c[0], c[1], c[2]); });
+    bytes.push(0x21, 0xFF, 11); pushStr('NETSCAPE2.0');
+    bytes.push(3, 1, 0, 0, 0); /* loop forever */
+    frames.forEach(function (frame) {
+      if (!frame || frame.length !== w * h) err('إطار GIF ناقص — عدد بكسلاته مش مطابق للمقاس.');
+      for (var p = 0; p < frame.length; p++) {
+        if (!(frame[p] >= 0 && frame[p] <= 255)) err('قيمة لون خارج لوحة الـ256 لون.');
+      }
+      bytes.push(0x21, 0xF9, 4, 0); push16(delay); bytes.push(0, 0);
+      bytes.push(0x2C); push16(0); push16(0); push16(w); push16(h); bytes.push(0);
+      bytes.push(8); /* LZW minimum code size */
+      var coded = gifLzwEncode(frame);
+      for (var off = 0; off < coded.length; off += 255) {
+        var chunk = coded.slice(off, off + 255);
+        bytes.push(chunk.length);
+        for (var j = 0; j < chunk.length; j++) bytes.push(chunk[j]);
+      }
+      bytes.push(0);
+    });
+    bytes.push(0x3B);
+    return new Uint8Array(bytes);
+  }
+  function stickerData(text, subText, shape, borderWidth) {
+    var shapes = ['circle', 'rounded', 'none'];
+    if (shapes.indexOf(shape) < 0) err('اختر شكل الملصق: دائرة أو مربع بحواف دائرية أو نص بس.');
+    var bw = Math.round(num(borderWidth == null ? 28 : borderWidth, 'سمك الحدود البيضاء'));
+    if (bw < 0 || bw > 80) err('سمك الحدود لازم يكون بين 0 و80 بكسل.');
+    return { size: 1024, shape: shape, borderWidth: bw,
+      text: cleanLine(text, 'نص الملصق', 60, true),
+      subText: cleanLine(subText, 'النص الفرعي', 60) };
+  }
+  function wallpaperData(preset, pattern, angle) {
+    var sizes = { phone: { width: 1080, height: 1920 }, tall: { width: 1080, height: 2400 },
+      square: { width: 1080, height: 1080 } };
+    if (!sizes[preset]) err('اختر مقاس الخلفية: هاتف أو هاتف طويل أو مربع.');
+    var patterns = ['dots', 'lines', 'grid', 'diagonal', 'rings', 'none'];
+    if (patterns.indexOf(pattern) < 0) err('اختر نمط الخلفية من القائمة.');
+    var a = Math.round(num(angle == null ? 135 : angle, 'زاوية التدرج'));
+    if (a < -360 || a > 360) err('زاوية التدرج لازم تكون بين -360 و360 درجة.');
+    return { width: sizes[preset].width, height: sizes[preset].height,
+      preset: preset, pattern: pattern, angle: a };
+  }
+  function beforeAfterLayout(w1, h1, w2, h2, layout, gap) {
+    var aW = positiveDim(w1, 'عرض الصورة الأولى'), aH = positiveDim(h1, 'ارتفاع الصورة الأولى');
+    positiveDim(w2, 'عرض الصورة الثانية'); positiveDim(h2, 'ارتفاع الصورة الثانية');
+    if (layout !== 'side' && layout !== 'stack') err('اختر التخطيط: جنبًا لجنب أو فوق بعض.');
+    var g = Math.max(0, Math.min(80, Math.round(num(gap == null ? 16 : gap, 'الفجوة بين الصورتين'))));
+    var labelH = 96;
+    if (layout === 'side') {
+      var cellW = 960;
+      var cellH = Math.max(540, Math.min(1350, Math.round(cellW * aH / aW)));
+      return { width: cellW * 2 + g, height: cellH + labelH, layout: layout, gap: g,
+        labelHeight: labelH,
+        cells: [{ x: 0, y: 0, width: cellW, height: cellH },
+          { x: cellW + g, y: 0, width: cellW, height: cellH }] };
+    }
+    var sW = 1080;
+    var sH = Math.max(540, Math.min(1080, Math.round(sW * aH / aW)));
+    return { width: sW, height: sH * 2 + g + labelH * 2, layout: layout, gap: g,
+      labelHeight: labelH,
+      cells: [{ x: 0, y: 0, width: sW, height: sH },
+        { x: 0, y: sH + labelH + g, width: sW, height: sH }] };
+  }
+  function profileFrameData(size, ringPct, style) {
+    var s = Math.round(num(size == null ? 1024 : size, 'مقاس صورة البروفايل'));
+    if ([512, 1024].indexOf(s) < 0) err('مقاس البروفايل لازم يكون 512 أو 1024 بكسل.');
+    var ring = num(ringPct == null ? 6 : ringPct, 'سمك الإطار');
+    if (ring < 1 || ring > 20) err('سمك الإطار لازم يكون بين 1% و20% من المقاس.');
+    if (['solid', 'gradient', 'double'].indexOf(style) < 0) {
+      err('اختر ستايل الإطار: لون ثابت أو تدرج أو إطار مزدوج.');
+    }
+    var ringPx = Math.max(4, Math.round(s * ring / 100));
+    return { size: s, ringPx: ringPx, style: style,
+      photoRadius: Math.max(10, s / 2 - ringPx) };
+  }
+  function duotonePixels(data, width, height, darkColor, lightColor, strength) {
+    var d = checkPixels(data, width, height);
+    var dark = parseColor(darkColor), light = parseColor(lightColor);
+    var s = num(strength == null ? 100 : strength, 'قوة إعادة التلوين');
+    if (s < 0 || s > 100) err('قوة إعادة التلوين لازم تكون بين 0 و100%.');
+    var blend = s / 100;
+    var out = new Uint8ClampedArray(data.length);
+    for (var i = 0; i < data.length; i += 4) {
+      var lum = (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255;
+      var tr = dark.r + (light.r - dark.r) * lum;
+      var tg = dark.g + (light.g - dark.g) * lum;
+      var tb = dark.b + (light.b - dark.b) * lum;
+      out[i] = data[i] * (1 - blend) + tr * blend;
+      out[i + 1] = data[i + 1] * (1 - blend) + tg * blend;
+      out[i + 2] = data[i + 2] * (1 - blend) + tb * blend;
+      out[i + 3] = data[i + 3];
+    }
+    return { data: out, darkHex: rgbToHex(dark), lightHex: rgbToHex(light) };
+  }
+  function mirrorLayout(width, height, mode) {
+    var w = positiveDim(width, 'عرض الصورة'), h = positiveDim(height, 'ارتفاع الصورة');
+    var modes = ['mirror-left', 'mirror-right', 'mirror-top', 'mirror-bottom', 'reflection'];
+    if (modes.indexOf(mode) < 0) err('اختر نوع المرآة من القائمة.');
+    if (mode === 'reflection') {
+      var reflectH = Math.max(1, Math.round(h * 0.45));
+      return { width: w, height: h + reflectH, mode: mode, reflectHeight: reflectH };
+    }
+    return { width: w, height: h, mode: mode, reflectHeight: 0 };
+  }
+  function gridSplitRects(width, height, cols, rows) {
+    var w = positiveDim(width, 'عرض الصورة'), h = positiveDim(height, 'ارتفاع الصورة');
+    var c = Math.round(num(cols == null ? 3 : cols, 'عدد الأعمدة'));
+    var r = Math.round(num(rows == null ? 3 : rows, 'عدد الصفوف'));
+    if (c < 2 || c > 4 || r < 2 || r > 4) err('شبكة التقسيم لازم تكون بين 2×2 و4×4.');
+    var side = Math.min(w, h);
+    var tile = Math.floor(side / Math.max(c, r));
+    if (tile < 40) err('الصورة صغيرة زيادة على التقسيم — محتاجين مربع مركزي 120 بكسل على الأقل لشبكة 3×3.');
+    var gridW = tile * c, gridH = tile * r;
+    var ox = Math.round((w - gridW) / 2), oy = Math.round((h - gridH) / 2);
+    var rects = [];
+    for (var row = 0; row < r; row++) {
+      for (var col = 0; col < c; col++) {
+        rects.push({ index: row * c + col + 1, row: row, col: col,
+          x: ox + col * tile, y: oy + row * tile, width: tile, height: tile });
+      }
+    }
+    return { tile: tile, cols: c, rows: r, offsetX: ox, offsetY: oy, rects: rects };
+  }
+  function captionBarLayout(width, height, barPct, position) {
+    var w = positiveDim(width, 'عرض الصورة'), h = positiveDim(height, 'ارتفاع الصورة');
+    var pct = num(barPct == null ? 14 : barPct, 'ارتفاع شريط النص');
+    if (pct < 6 || pct > 40) err('ارتفاع الشريط لازم يكون بين 6% و40% من ارتفاع الصورة.');
+    if (position !== 'below' && position !== 'overlay') {
+      err('اختر موضع الشريط: تحت الصورة أو فوقها من تحت.');
+    }
+    var barH = Math.max(48, Math.round(h * pct / 100));
+    return { width: w, barHeight: barH, position: position,
+      height: position === 'below' ? h + barH : h,
+      barY: position === 'below' ? h : h - barH };
+  }
+  var SIGNATURE_FONTS = {
+    script: '"Segoe Script", "Brush Script MT", "Apple Chancery", cursive',
+    cursive: '"Comic Sans MS", "Segoe Print", cursive',
+    serif: 'Georgia, "Times New Roman", serif',
+    hand: '"Bradley Hand", "Segoe Print", "Comic Sans MS", cursive'
+  };
+  function signatureData(text, fontStyle, size) {
+    if (!SIGNATURE_FONTS[fontStyle]) err('اختر ستايل خط التوقيع من القائمة.');
+    var s = Math.round(num(size == null ? 120 : size, 'حجم خط التوقيع'));
+    if (s < 40 || s > 240) err('حجم خط التوقيع لازم يكون بين 40 و240 بكسل.');
+    return { text: cleanLine(text, 'نص التوقيع', 40, true), fontStyle: fontStyle,
+      fontSize: s, fontFamily: SIGNATURE_FONTS[fontStyle],
+      italic: fontStyle === 'serif' };
+  }
+  function appIconData(symbol, shape, style) {
+    var sym = cleanLine(symbol, 'الحرف أو الرمز', 8, true);
+    if (graphemes(sym).length > 3) err('أيقونة التطبيق تاخد حرف أو رمز واحد لحد 3 حروف كحد أقصى.');
+    var radii = { squircle: 230, rounded: 180, circle: 512, square: 0 };
+    if (radii[shape] == null) err('اختر شكل الأيقونة: Squircle أو حواف دائرية أو دائرة أو مربع.');
+    if (style !== 'gradient' && style !== 'solid') err('اختر خلفية الأيقونة: تدرج أو لون ثابت.');
+    return { size: 1024, symbol: sym, shape: shape, style: style, radius: radii[shape] };
+  }
+  function svgPatternSvg(type, fg, bg, size, strokeWidth, transparentBg) {
+    var types = ['dots', 'lines', 'grid', 'diagonal', 'cross', 'rings'];
+    if (types.indexOf(type) < 0) err('اختر نمط SVG: نقط أو خطوط أو شبكة أو قطري أو صلبان أو حلقات.');
+    var f = rgbToHex(parseColor(fg));
+    var b = transparentBg ? null : rgbToHex(parseColor(bg));
+    var s = Math.round(num(size == null ? 48 : size, 'حجم بلاطة النمط'));
+    if (s < 8 || s > 240) err('حجم بلاطة النمط لازم يكون بين 8 و240 بكسل.');
+    var sw = num(strokeWidth == null ? 3 : strokeWidth, 'سمك خط النمط');
+    if (sw < 0.5 || sw > 24) err('سمك خط النمط لازم يكون بين 0.5 و24.');
+    sw = Math.round(sw * 10) / 10;
+    function n2(x) { return Math.round(x * 100) / 100; }
+    var half = n2(s / 2), q = n2(s / 4);
+    var inner = '';
+    if (type === 'dots') {
+      inner = '<circle cx="' + q + '" cy="' + q + '" r="' + n2(sw * 1.4) + '" fill="' + f + '"/>' +
+        '<circle cx="' + n2(s * 0.75) + '" cy="' + n2(s * 0.75) + '" r="' + n2(sw * 1.4) + '" fill="' + f + '"/>';
+    } else if (type === 'lines') {
+      inner = '<path d="M0 ' + half + 'H' + s + '" stroke="' + f + '" stroke-width="' + sw + '"/>';
+    } else if (type === 'grid') {
+      inner = '<path d="M0 ' + half + 'H' + s + 'M' + half + ' 0V' + s + '" stroke="' + f +
+        '" stroke-width="' + sw + '"/>';
+    } else if (type === 'diagonal') {
+      inner = '<path d="M-' + q + ' ' + q + 'L' + q + ' -' + q + 'M0 ' + s + 'L' + s + ' 0M' +
+        n2(s * 0.75) + ' ' + n2(s * 1.25) + 'L' + n2(s * 1.25) + ' ' + n2(s * 0.75) +
+        '" stroke="' + f + '" stroke-width="' + sw + '"/>';
+    } else if (type === 'cross') {
+      var arm = n2(s * 0.18);
+      inner = '<path d="M' + half + ' ' + n2(s / 2 - arm) + 'V' + n2(s / 2 + arm) + 'M' +
+        n2(s / 2 - arm) + ' ' + half + 'H' + n2(s / 2 + arm) + '" stroke="' + f +
+        '" stroke-width="' + sw + '" stroke-linecap="round"/>';
+    } else {
+      inner = '<circle cx="' + half + '" cy="' + half + '" r="' + n2(s * 0.32) +
+        '" fill="none" stroke="' + f + '" stroke-width="' + sw + '"/>' +
+        '<circle cx="0" cy="0" r="' + n2(s * 0.32) + '" fill="none" stroke="' + f +
+        '" stroke-width="' + sw + '"/><circle cx="' + s + '" cy="0" r="' + n2(s * 0.32) +
+        '" fill="none" stroke="' + f + '" stroke-width="' + sw + '"/>' +
+        '<circle cx="0" cy="' + s + '" r="' + n2(s * 0.32) + '" fill="none" stroke="' + f +
+        '" stroke-width="' + sw + '"/><circle cx="' + s + '" cy="' + s + '" r="' + n2(s * 0.32) +
+        '" fill="none" stroke="' + f + '" stroke-width="' + sw + '"/>';
+    }
+    var tile = '<svg xmlns="http://www.w3.org/2000/svg" width="' + s + '" height="' + s +
+      '" viewBox="0 0 ' + s + ' ' + s + '">' +
+      (b ? '<rect width="' + s + '" height="' + s + '" fill="' + b + '"/>' : '') + inner + '</svg>';
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="480" viewBox="0 0 480 480">' +
+      '<defs><pattern id="tile" width="' + s + '" height="' + s + '" patternUnits="userSpaceOnUse">' +
+      (b ? '<rect width="' + s + '" height="' + s + '" fill="' + b + '"/>' : '') + inner +
+      '</pattern></defs><rect width="480" height="480" fill="url(#tile)"/></svg>';
+    var css = '.pattern {\n' +
+      (b ? '  background-color: ' + b + ';\n' : '') +
+      '  background-image: url("data:image/svg+xml,' + encodeURIComponent(tile) + '");\n' +
+      '  background-size: ' + s + 'px ' + s + 'px;\n}';
+    return { svg: svg, tileSvg: tile, css: css, size: s, type: type };
+  }
+  function brandColorCheck(text) {
+    var raw = capText(text, 'قائمة ألوان الهوية', 4000);
+    var lines = raw.split(/\n|;/).map(function (x) { return x.trim(); }).filter(Boolean);
+    if (lines.length < 2) err('اكتب لونين على الأقل، كل لون في سطر: الاسم وبعده كود HEX.');
+    if (lines.length > 12) err('الحد الأقصى 12 لون هوية في الفحص الواحد.');
+    var colors = lines.map(function (line, idx) {
+      var m = /#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?\b|rgba?\([^)]*\)|hsla?\([^)]*\)/.exec(line);
+      if (!m) err('السطر «' + line.slice(0, 40) + '» مفيهوش لون مفهوم — اكتبه بصيغة #12283A.');
+      var hex = rgbToHex(parseColor(m[0]));
+      var name = cleanLine(line.replace(m[0], '').replace(/[:\-–—=]+/g, ' '), 'اسم اللون', 40) ||
+        ('لون ' + (idx + 1));
+      var cw = contrastRatio(hex, '#FFFFFF').ratio;
+      var cb = contrastRatio(hex, '#000000').ratio;
+      var hsl = rgbToHsl(parseColor(hex));
+      var slug;
+      try { slug = slugify(name); } catch (e) { slug = 'color-' + (idx + 1); }
+      return { name: name, hex: hex, slug: slug, hsl: hsl,
+        contrastWhite: cw, contrastBlack: cb,
+        bestText: cw >= cb ? '#FFFFFF' : '#000000',
+        bestContrast: Math.max(cw, cb) };
+    });
+    var warnings = [];
+    for (var i = 0; i < colors.length; i++) {
+      for (var j = i + 1; j < colors.length; j++) {
+        var a = parseColor(colors[i].hex), b = parseColor(colors[j].hex);
+        var dist = Math.sqrt(Math.pow(a.r - b.r, 2) + Math.pow(a.g - b.g, 2) + Math.pow(a.b - b.b, 2));
+        if (dist === 0) warnings.push('«' + colors[i].name + '» و«' + colors[j].name + '» نفس اللون بالظبط (' + colors[i].hex + ') — تكرار ملوش لازمة.');
+        else if (dist < 28) warnings.push('«' + colors[i].name + '» و«' + colors[j].name + '» قريبين جدًا من بعض — على الشاشة هيبانوا لون واحد تقريبًا.');
+      }
+    }
+    if (colors.every(function (c) { return c.hsl.l < 35; })) {
+      warnings.push('كل الألوان غامقة — الهوية محتاجة لون فاتح للخلفيات والنصوص العكسية.');
+    }
+    if (colors.every(function (c) { return c.hsl.l > 70; })) {
+      warnings.push('كل الألوان فاتحة — الهوية محتاجة لون غامق للنصوص والعناوين.');
+    }
+    if (!colors.some(function (c) { return c.hsl.s <= 18; })) {
+      warnings.push('مفيش لون محايد (رمادي/بيج هادي) — النصوص والخلفيات اليومية هتبقى صعبة.');
+    }
+    if (colors.length > 6) {
+      warnings.push('عندك ' + colors.length + ' ألوان — الهويات القوية غالبًا 3 لـ6 ألوان أساسية، والباقي درجات منها.');
+    }
+    var seenSlugs = {};
+    colors.forEach(function (c) {
+      if (seenSlugs[c.slug]) c.slug = c.slug + '-' + (Object.keys(seenSlugs).length + 1);
+      seenSlugs[c.slug] = true;
+    });
+    var css = ':root {\n' + colors.map(function (c) {
+      return '  --brand-' + c.slug + ': ' + c.hex + ';';
+    }).join('\n') + '\n}';
+    var report = colors.map(function (c) {
+      return c.name + ' ' + c.hex + ' — أحسن نص فوقه ' +
+        (c.bestText === '#FFFFFF' ? 'أبيض' : 'أسود') + ' بتباين ' + fmt(c.bestContrast) + ':1' +
+        (c.bestContrast >= 4.5 ? ' (كافي للنص العادي AA)' : ' (ضعيف للنص العادي — للنص الكبير أو الزخرفة بس)');
+    }).join('\n') + '\n\n' +
+      (warnings.length ? 'ملاحظات الاتساق:\n- ' + warnings.join('\n- ') :
+        'مفيش ملاحظات اتساق واضحة: مفيش تكرار ولا ألوان شبه بعض، وفيه توازن غامق/فاتح ومحايد.') +
+      '\n\nمتغيرات CSS:\n' + css;
+    return { colors: colors, warnings: warnings, css: css, report: report };
+  }
+  function priceCardData(product, oldPrice, newPrice, currency, shopName) {
+    var name = cleanLine(product, 'اسم المنتج', 60, true);
+    var now = num(newPrice, 'السعر بعد الخصم');
+    if (!(now > 0)) err('السعر بعد الخصم لازم يكون أكبر من صفر.');
+    var old = oldPrice === '' || oldPrice == null ? 0 : num(oldPrice, 'السعر قبل الخصم');
+    if (old < 0) err('السعر قبل الخصم مينفعش يكون بالسالب.');
+    if (old > 0 && old <= now) err('السعر قبل الخصم لازم يكون أكبر من السعر بعده — أو سيبه صفر لو مفيش خصم.');
+    var cur = cleanLine(currency, 'العملة', 12) || 'ج.م';
+    return { width: 1080, height: 1080, product: name,
+      shopName: cleanLine(shopName, 'اسم المتجر', 50),
+      oldPrice: old, newPrice: now, currency: cur,
+      discountPercent: old > 0 ? Math.round((old - now) / old * 100) : 0,
+      savings: old > 0 ? Math.round((old - now) * 100) / 100 : 0,
+      newPriceText: fmt(now, Number.isInteger(now) ? 0 : 2),
+      oldPriceText: old > 0 ? fmt(old, Number.isInteger(old) ? 0 : 2) : '' };
+  }
+  function edgeSketchPixels(data, width, height, threshold, invert) {
+    var d = checkPixels(data, width, height), w = d.width, h = d.height;
+    var t = num(threshold == null ? 90 : threshold, 'حساسية الحواف');
+    if (t < 10 || t > 400) err('حساسية الحواف لازم تكون بين 10 و400 — أقل يعني خطوط أكتر.');
+    var lum = new Float32Array(w * h);
+    for (var i = 0, p = 0; i < data.length; i += 4, p++) {
+      lum[p] = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    }
+    function at(x, y) {
+      x = Math.max(0, Math.min(w - 1, x)); y = Math.max(0, Math.min(h - 1, y));
+      return lum[y * w + x];
+    }
+    var out = new Uint8ClampedArray(data.length);
+    var edges = 0;
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        var gx = -at(x - 1, y - 1) - 2 * at(x - 1, y) - at(x - 1, y + 1) +
+          at(x + 1, y - 1) + 2 * at(x + 1, y) + at(x + 1, y + 1);
+        var gy = -at(x - 1, y - 1) - 2 * at(x, y - 1) - at(x + 1, y - 1) +
+          at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1);
+        var mag = Math.sqrt(gx * gx + gy * gy);
+        var strength = Math.max(0, Math.min(1, (mag - t) / 260));
+        if (strength > 0.25) edges++;
+        var v = invert ? Math.round(255 * strength) : Math.round(255 * (1 - strength));
+        var idx = (y * w + x) * 4;
+        out[idx] = v; out[idx + 1] = v; out[idx + 2] = v; out[idx + 3] = 255;
+      }
+    }
+    return { data: out, edgePercent: Math.round(edges / (w * h) * 1000) / 10 };
+  }
+
+  /* ---- design batch 400: browser-only video helpers ---- */
+  function checkVideoFile(file) {
+    if (!file) err('اختر ملف فيديو الأول.');
+    if (file.size > 100 * 1024 * 1024) err('الفيديو أكبر من 100MB — قصّه أو صغّره الأول، المعالجة كلها على جهازك.');
+    var okType = /^video\//.test(file.type || '');
+    var okExt = /\.(mp4|webm|mov|m4v)$/i.test(file.name || '');
+    if (!okType && !okExt) err('الملف ده مش فيديو معروف — جرّب MP4 أو WebM أو MOV.');
+  }
+  function loadVideoCached(ctx, file) {
+    checkVideoFile(file);
+    var cached = ctx.imageState._videoCache;
+    if (cached && cached.file === file) return cached.promise;
+    if (cached && cached.url) URL.revokeObjectURL(cached.url);
+    var url = URL.createObjectURL(file);
+    var promise = new Promise(function (resolve, reject) {
+      var video = document.createElement('video');
+      video.muted = true; video.playsInline = true; video.preload = 'auto';
+      var timer = setTimeout(function () {
+        reject(new Error('الفيديو أخد وقت طويل في التحميل — جرّب ملف أصغر أو صيغة MP4.'));
+      }, 20000);
+      video.onloadedmetadata = function () {
+        clearTimeout(timer);
+        if (!video.videoWidth || !video.videoHeight) {
+          reject(new Error('مش قادر أقرأ أبعاد الفيديو — الصيغة دي ممكن تكون غير مدعومة في متصفحك.'));
+          return;
+        }
+        resolve(video);
+      };
+      video.onerror = function () {
+        clearTimeout(timer);
+        reject(new Error('متصفحك مش قادر يشغّل الفيديو ده (صيغة أو ترميز غير مدعوم زي HEVC أحيانًا) — جرّب MP4 بـH.264 أو WebM.'));
+      };
+      video.src = url;
+    });
+    ctx.imageState._videoCache = { file: file, url: url, promise: promise };
+    promise.catch(function () {
+      if (ctx.imageState._videoCache && ctx.imageState._videoCache.promise === promise) {
+        ctx.imageState._videoCache = null;
+      }
+      URL.revokeObjectURL(url);
+    });
+    return promise;
+  }
+  function seekVideo(video, time) {
+    return new Promise(function (resolve, reject) {
+      var target = Math.max(0, Math.min(time, Math.max(0, video.duration - 0.05)));
+      if (Math.abs(video.currentTime - target) < 0.01 && video.readyState >= 2) {
+        resolve(); return;
+      }
+      var timer = setTimeout(function () {
+        cleanup();
+        reject(new Error('التنقل لوقت الإطار علّق — جرّب وقتًا تاني أو ملفًا تاني.'));
+      }, 10000);
+      function cleanup() {
+        clearTimeout(timer);
+        video.removeEventListener('seeked', onSeeked);
+        video.removeEventListener('error', onError);
+      }
+      function onSeeked() { cleanup(); resolve(); }
+      function onError() { cleanup(); reject(new Error('حصلت مشكلة أثناء قراءة إطار الفيديو.')); }
+      video.addEventListener('seeked', onSeeked);
+      video.addEventListener('error', onError);
+      video.currentTime = target;
+    });
+  }
+
+  function gradientFor(c, width, height, angleDeg, c1, c2) {
+    var a = (angleDeg - 90) * Math.PI / 180;
+    var dx = Math.cos(a) * width / 2, dy = Math.sin(a) * height / 2;
+    var grad = c.createLinearGradient(width / 2 - dx, height / 2 - dy,
+      width / 2 + dx, height / 2 + dy);
+    grad.addColorStop(0, c1); grad.addColorStop(1, c2);
+    return grad;
+  }
+  function drawPatternOverlay(c, width, height, pattern, color, alpha, spacing) {
+    if (pattern === 'none') return;
+    c.save();
+    c.globalAlpha = alpha;
+    c.strokeStyle = color; c.fillStyle = color;
+    var s = spacing || 90;
+    if (pattern === 'dots') {
+      for (var y = s / 2; y < height + s; y += s) {
+        for (var x = s / 2; x < width + s; x += s) {
+          c.beginPath(); c.arc(x, y, Math.max(3, s * 0.07), 0, Math.PI * 2); c.fill();
+        }
+      }
+    } else if (pattern === 'lines' || pattern === 'grid') {
+      c.lineWidth = 2;
+      for (var ly = s; ly < height; ly += s) {
+        c.beginPath(); c.moveTo(0, ly); c.lineTo(width, ly); c.stroke();
+      }
+      if (pattern === 'grid') {
+        for (var lx = s; lx < width; lx += s) {
+          c.beginPath(); c.moveTo(lx, 0); c.lineTo(lx, height); c.stroke();
+        }
+      }
+    } else if (pattern === 'diagonal') {
+      c.lineWidth = 3;
+      for (var d = -height; d < width + height; d += s) {
+        c.beginPath(); c.moveTo(d, 0); c.lineTo(d + height, height); c.stroke();
+      }
+    } else if (pattern === 'rings') {
+      c.lineWidth = 3;
+      for (var ry = 0; ry < height + s * 2; ry += s * 2) {
+        for (var rx = 0; rx < width + s * 2; rx += s * 2) {
+          c.beginPath(); c.arc(rx, ry, s * 0.62, 0, Math.PI * 2); c.stroke();
+        }
+      }
+    }
+    c.restore();
+  }
+  function drawLabelPill(c, text, cx, cy, fontSize, bg, fg) {
+    c.save();
+    c.font = '800 ' + fontSize + 'px Cairo, Tahoma, sans-serif';
+    var tw = c.measureText(text).width;
+    var pw = tw + fontSize * 1.5, ph = fontSize * 1.7;
+    roundedPath(c, cx - pw / 2, cy - ph / 2, pw, ph, ph / 2);
+    c.fillStyle = bg; c.fill();
+    c.fillStyle = fg;
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.direction = hasArabic(text) ? 'rtl' : 'ltr';
+    c.fillText(text, cx, cy + 1);
+    c.restore();
+    return { width: pw, height: ph };
+  }
+
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -2068,6 +2614,663 @@
         ctx.setResult({ text: r.css, filename: 'typography-scale.css', mime: 'text/css',
           note: 'قيم rem محسوبة على أساس 16px للجذر. الدرجات الكبيرة في المعاينة متصغرة لحد 64px عشان متزحمش الشاشة.' });
       } },
+    { id: 'video-frame-extractor', cat: 'design', name: 'استخراج إطار من فيديو', desc: 'طلّع صورة ثابتة من أي لحظة في فيديو عندك (حتى 100MB) واحفظها PNG أو JPEG. الدعم حسب متصفحك: MP4 وWebM غالبًا شغالين، وHEVC/MKV ممكن يرفضوا.',
+      keywords: 'video frame extractor capture still thumbnail استخراج اطار صورة من فيديو لقطة مصغرة',
+      fields: [F('file', 'الفيديو (حتى 100MB)', 'file', { wide: true, accept: 'video/*,.mp4,.webm,.mov,.m4v' }),
+        F('time', 'وقت الإطار (ثواني من البداية)', 'number', { value: 1, min: 0, step: 'any' }),
+        SEL('maxDim', 'أقصى عرض للناتج', [OPT('1280', '1280 بكسل'), OPT('1920', '1920 بكسل'),
+          OPT('3840', 'الأصلي حتى 3840')], '1920'),
+        SEL('format', 'صيغة التحميل', [OPT('image/png', 'PNG'), OPT('image/jpeg', 'JPEG')], 'image/png')],
+      customRun: async function (ctx, v) {
+        if (!v.file) { emptyCustom(ctx); return; }
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var video = await loadVideoCached(ctx, v.file);
+        if (token !== ctx.imageState._token) return;
+        var val = ctx.values();
+        var plan = videoFramePlan(video.duration, val.time, video.videoWidth, video.videoHeight, val.maxDim);
+        await seekVideo(video, plan.time);
+        if (token !== ctx.imageState._token) return;
+        var canvas = makeCanvas(plan.width, plan.height);
+        var c = canvas.getContext('2d');
+        if (val.format === 'image/jpeg') { c.fillStyle = '#ffffff'; c.fillRect(0, 0, plan.width, plan.height); }
+        c.drawImage(video, 0, 0, plan.width, plan.height);
+        ctx.imageState.name = (v.file.name.replace(/\.[^.]*$/, '') || 'video') + '-frame';
+        ctx.imageState.fileSize = null;
+        ctx.canvasToResult(canvas, val.format, '-' + fmt(plan.time, 1) + 's', 0.92,
+          'إطار عند ' + fmt(plan.time, 1) + ' ثانية من فيديو مدته ' + fmt(plan.duration, 1) + ' ثانية.' +
+          (plan.scaled ? ' اتصغّر لعرض ' + plan.width + ' حسب اختيارك.' : ' بالمقاس الأصلي.'));
+      } },
+    { id: 'video-to-gif', cat: 'design', name: 'فيديو قصير إلى GIF', desc: 'حوّل مقطعًا قصيرًا لـGIF متحرك على جهازك. حدود صريحة: حتى 4 ثواني و40 إطار، عرض حتى 320 بكسل، و256 لون بس من غير تنعيم — يعني تدرجات ممكن تبان مقطعة والحجم ممكن يبقى كبير نسبيًا. من غير صوت طبعًا.',
+      keywords: 'video to gif maker animated convert فيديو جيف متحرك تحويل مقطع قصير',
+      fields: [F('file', 'الفيديو (حتى 100MB)', 'file', { wide: true, accept: 'video/*,.mp4,.webm,.mov,.m4v' }),
+        F('start', 'بداية المقطع (ثواني)', 'number', { value: 0, min: 0, step: 'any' }),
+        F('length', 'مدة الـGIF (ثواني، حتى 4)', 'range', { min: 0.5, max: 4, step: 0.5, value: 2 }),
+        F('fps', 'إطارات في الثانية (4–10)', 'range', { min: 4, max: 10, value: 8 }),
+        SEL('width', 'عرض الـGIF', [OPT('200', '200 بكسل — أصغر حجمًا'), OPT('260', '260 بكسل'),
+          OPT('320', '320 بكسل — أوضح وأكبر')], '260')],
+      customRun: async function (ctx, v) {
+        if (!v.file) { emptyCustom(ctx); return; }
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var video = await loadVideoCached(ctx, v.file);
+        if (token !== ctx.imageState._token) return;
+        var val = ctx.values();
+        var plan = gifPlan(video.duration, val.start, val.length, val.fps, val.width,
+          video.videoWidth, video.videoHeight);
+        var wrap = ctx.el('div');
+        wrap.style.width = '100%'; wrap.style.textAlign = 'center';
+        var info = ctx.el('p', null, 'الخطة: ' + plan.frames + ' إطار بمقاس ' + plan.width + '×' +
+          plan.height + ' و' + plan.fps + ' إطار/ثانية. اضغط إنشاء عشان نبدأ — ممكن تاخد ثواني.');
+        var btn = ctx.el('button', 'btn', 'إنشاء الـGIF');
+        btn.type = 'button';
+        var status = ctx.el('p', null, '');
+        wrap.appendChild(info); wrap.appendChild(btn); wrap.appendChild(status);
+        previewBox(ctx, wrap);
+        ctx.setResult({ text: 'جاهز: ' + plan.frames + ' إطار، ' + plan.width + '×' + plan.height +
+          '. اضغط «إنشاء الـGIF» فوق المعاينة.', blob: null,
+          filename: 'clip.gif', mime: 'image/gif' });
+        btn.addEventListener('click', async function () {
+          btn.disabled = true;
+          try {
+            var canvas = makeCanvas(plan.width, plan.height);
+            var c = canvas.getContext('2d');
+            var frames = [];
+            for (var i = 0; i < plan.frames; i++) {
+              status.textContent = 'بنقرأ الإطار ' + (i + 1) + ' من ' + plan.frames + '…';
+              await seekVideo(video, plan.start + i / plan.fps);
+              c.fillStyle = '#ffffff'; c.fillRect(0, 0, plan.width, plan.height);
+              c.drawImage(video, 0, 0, plan.width, plan.height);
+              var imgData = c.getImageData(0, 0, plan.width, plan.height);
+              frames.push(pixelsToGifIndices(imgData.data, plan.width, plan.height));
+            }
+            status.textContent = 'بنركّب ملف الـGIF…';
+            var bytes = encodeGif(frames, plan.width, plan.height, plan.delayCs);
+            var blob = new Blob([bytes], { type: 'image/gif' });
+            if (ctx.imageState._gifUrl) URL.revokeObjectURL(ctx.imageState._gifUrl);
+            var url = URL.createObjectURL(blob);
+            ctx.imageState._gifUrl = url;
+            var img = document.createElement('img');
+            img.alt = 'معاينة الـGIF المتحرك';
+            img.src = url;
+            img.style.maxWidth = '100%';
+            wrap.replaceChildren(img, status);
+            status.textContent = 'خلص — الحجم ' + ctx.fmtBytes(blob.size) + '.';
+            ctx.setResult({
+              text: 'الـGIF جاهز: ' + plan.frames + ' إطار بمقاس ' + plan.width + '×' + plan.height +
+                '، والحجم ' + ctx.fmtBytes(blob.size) +
+                '. ملحوظة: 256 لون بس، فالتدرجات الناعمة ممكن تبان مقطعة — ده حد صيغة GIF نفسها مع التحويل الخفيف ده.',
+              blob: blob, filename: 'clip-' + plan.width + 'x' + plan.height + '.gif', mime: 'image/gif' });
+          } catch (e) {
+            status.textContent = '';
+            ctx.showError(e.message);
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      } },
+    { id: 'sticker-maker', cat: 'design', name: 'صانع ملصق وستيكر', desc: 'ملصق 1024×1024 بخلفية شفافة ونص وحدود بيضاء سميكة زي الستيكرات الجاهزة — مناسب لواتساب وتيليجرام بعد ما تحفظه PNG.',
+      keywords: 'sticker maker text whatsapp telegram ملصق ستيكر نص حدود شفاف واتساب',
+      fields: [F('text', 'نص الملصق', 'textarea', { wide: true, value: 'تمام يا برنس' }),
+        F('subText', 'نص فرعي (اختياري)', 'text', { wide: true, value: '' }),
+        SEL('shape', 'الشكل', [OPT('circle', 'دائرة'), OPT('rounded', 'مربع بحواف دائرية'),
+          OPT('none', 'نص بس من غير خلفية')], 'circle'),
+        F('bg', 'لون الخلفية', 'color', { value: '#12283A' }),
+        F('fg', 'لون النص', 'color', { value: '#F4EAD5' }),
+        F('borderColor', 'لون الحدود', 'color', { value: '#ffffff' }),
+        F('borderWidth', 'سمك الحدود (px)', 'range', { min: 0, max: 80, value: 28 })],
+      customRun: function (ctx, v) {
+        var d = stickerData(v.text, v.subText, v.shape, v.borderWidth);
+        var S = d.size, canvas = makeCanvas(S, S), c = canvas.getContext('2d');
+        var inset = d.borderWidth + 12;
+        function shapePath(pad) {
+          if (d.shape === 'circle') {
+            c.beginPath(); c.arc(S / 2, S / 2, S / 2 - pad, 0, Math.PI * 2); c.closePath();
+          } else {
+            roundedPath(c, pad, pad, S - pad * 2, S - pad * 2, 190);
+          }
+        }
+        if (d.shape !== 'none') {
+          if (d.borderWidth > 0) { shapePath(12); c.fillStyle = v.borderColor; c.fill(); }
+          shapePath(inset); c.fillStyle = v.bg; c.fill();
+        }
+        var maxW = S * (d.shape === 'circle' ? 0.68 : 0.8);
+        var fontSize = 190, lines = [];
+        while (fontSize > 44) {
+          c.font = '900 ' + fontSize + 'px Cairo, Tahoma, sans-serif';
+          lines = wrapCanvasLines(c, d.text, maxW);
+          if (lines.length <= 4 && lines.length * fontSize * 1.3 <= S * 0.55) break;
+          fontSize -= 10;
+        }
+        c.textAlign = 'center'; c.textBaseline = 'middle';
+        c.direction = hasArabic(d.text) ? 'rtl' : 'ltr';
+        var centerY = d.subText ? S * 0.44 : S / 2;
+        var startY = centerY - (lines.length - 1) * fontSize * 0.65;
+        if (d.shape === 'none' && d.borderWidth > 0) {
+          c.strokeStyle = v.borderColor;
+          c.lineWidth = d.borderWidth;
+          c.lineJoin = 'round';
+          lines.forEach(function (line, i) {
+            c.strokeText(line, S / 2, startY + i * fontSize * 1.3, maxW);
+          });
+        }
+        c.fillStyle = v.fg;
+        lines.forEach(function (line, i) {
+          c.fillText(line, S / 2, startY + i * fontSize * 1.3, maxW);
+        });
+        if (d.subText) {
+          c.direction = hasArabic(d.subText) ? 'rtl' : 'ltr';
+          fitCanvasFont(c, d.subText, maxW, 64, '700');
+          c.globalAlpha = 0.9;
+          c.fillText(d.subText, S / 2, S * 0.74, maxW);
+          c.globalAlpha = 1;
+        }
+        ctx.imageState.name = 'sticker'; ctx.imageState.fileSize = null;
+        ctx.canvasToResult(canvas, 'image/png', '-1024', null,
+          'ملصق شفاف 1024×1024. واتساب بيقبل الستيكرات 512×512 WebP — صغّره بأداة تغيير المقاس وحوّله لو احتجت.');
+      } },
+    { id: 'phone-wallpaper-generator', cat: 'design', name: 'مولّد خلفية هاتف', desc: 'خلفية هاتف بتدرج لوني ونمط خفيف ونص اختياري في المنتصف — بمقاسات 1080×1920 و1080×2400.',
+      keywords: 'phone wallpaper generator gradient pattern خلفية هاتف موبايل تدرج نمط شاشة',
+      fields: [SEL('preset', 'المقاس', [OPT('phone', 'هاتف 1080×1920'),
+          OPT('tall', 'هاتف طويل 1080×2400'), OPT('square', 'مربع 1080×1080')], 'phone'),
+        F('c1', 'لون التدرج الأول', 'color', { value: '#0E2A47' }),
+        F('c2', 'لون التدرج الثاني', 'color', { value: '#087F83' }),
+        F('angle', 'زاوية التدرج', 'range', { min: 0, max: 360, value: 150 }),
+        SEL('pattern', 'النمط', [OPT('dots', 'نقط'), OPT('lines', 'خطوط أفقية'),
+          OPT('grid', 'شبكة'), OPT('diagonal', 'خطوط قطرية'), OPT('rings', 'حلقات'),
+          OPT('none', 'من غير نمط')], 'dots'),
+        F('patternColor', 'لون النمط', 'color', { value: '#ffffff' }),
+        F('patternAlpha', 'وضوح النمط %', 'range', { min: 2, max: 60, value: 14 }),
+        F('text', 'نص في المنتصف (اختياري)', 'text', { wide: true, value: '' }),
+        F('fg', 'لون النص', 'color', { value: '#F4EAD5' })],
+      customRun: function (ctx, v) {
+        var d = wallpaperData(v.preset, v.pattern, v.angle);
+        var canvas = makeCanvas(d.width, d.height), c = canvas.getContext('2d');
+        c.fillStyle = gradientFor(c, d.width, d.height, d.angle, v.c1, v.c2);
+        c.fillRect(0, 0, d.width, d.height);
+        drawPatternOverlay(c, d.width, d.height, d.pattern, v.patternColor,
+          Math.max(0.02, Math.min(0.6, Number(v.patternAlpha) / 100)), 96);
+        var text = cleanLine(v.text, 'نص الخلفية', 60);
+        if (text) {
+          c.textAlign = 'center'; c.textBaseline = 'middle';
+          c.direction = hasArabic(text) ? 'rtl' : 'ltr';
+          fitCanvasFont(c, text, d.width * 0.84, 110, '900');
+          c.shadowColor = 'rgba(0,0,0,0.35)'; c.shadowBlur = 18; c.shadowOffsetY = 4;
+          c.fillStyle = v.fg;
+          c.fillText(text, d.width / 2, d.height / 2, d.width * 0.88);
+        }
+        ctx.imageState.name = 'wallpaper'; ctx.imageState.fileSize = null;
+        ctx.canvasToResult(canvas, 'image/png', '-' + d.width + 'x' + d.height, null,
+          'خلفية ' + d.width + '×' + d.height + ' — لو هاتفك مقاسه مختلف، النظام هيقصّ أو يمدّها بسيطًا.');
+      } },
+    { id: 'before-after-image', cat: 'design', name: 'صورة قبل وبعد', desc: 'حط صورتين جنبًا لجنب أو فوق بعض مع تسميات «قبل/بعد» — الصورتين بيتقصّوا من المنتصف لنفس الخلية، فالأحسن يكونوا بنفس زاوية التصوير.',
+      keywords: 'before after comparison side by side قبل بعد مقارنة صورتين جنب بعض',
+      fields: [F('fileBefore', 'صورة «قبل» (حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        F('fileAfter', 'صورة «بعد» (حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        F('labelBefore', 'تسمية الأولى', 'text', { value: 'قبل' }),
+        F('labelAfter', 'تسمية الثانية', 'text', { value: 'بعد' }),
+        SEL('layout', 'التخطيط', [OPT('side', 'جنبًا لجنب'), OPT('stack', 'فوق بعض')], 'side'),
+        F('gap', 'الفجوة (px)', 'range', { min: 0, max: 80, value: 16 }),
+        F('bg', 'لون الخلفية والتسميات', 'color', { value: '#12283A' }),
+        F('fg', 'لون نص التسميات', 'color', { value: '#F4EAD5' }),
+        SEL('format', 'صيغة التحميل', [OPT('image/jpeg', 'JPEG'), OPT('image/png', 'PNG')], 'image/jpeg')],
+      customRun: async function (ctx, v) {
+        if (!v.fileBefore || !v.fileAfter) {
+          emptyCustom(ctx);
+          ctx.setResult({ text: 'اختر صورتين: واحدة «قبل» وواحدة «بعد» عشان نركّب المقارنة.',
+            blob: null, filename: 'before-after.txt', mime: 'text/plain' });
+          return;
+        }
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var items = await cachedManyImages(ctx, [v.fileBefore, v.fileAfter]);
+        if (token !== ctx.imageState._token) return;
+        var val = ctx.values();
+        if (!val.fileBefore || !val.fileAfter) return;
+        var layout = beforeAfterLayout(items[0].img.naturalWidth, items[0].img.naturalHeight,
+          items[1].img.naturalWidth, items[1].img.naturalHeight, val.layout, val.gap);
+        var canvas = makeCanvas(layout.width, layout.height), c = canvas.getContext('2d');
+        c.fillStyle = val.bg; c.fillRect(0, 0, layout.width, layout.height);
+        var labels = [cleanLine(val.labelBefore, 'التسمية الأولى', 30) || 'قبل',
+          cleanLine(val.labelAfter, 'التسمية الثانية', 30) || 'بعد'];
+        items.forEach(function (it, i) {
+          var cell = layout.cells[i];
+          drawCover(c, it.img, cell.x, cell.y, cell.width, cell.height);
+          drawLabelPill(c, labels[i], cell.x + cell.width / 2,
+            cell.y + cell.height + layout.labelHeight / 2, 44, val.bg, val.fg);
+        });
+        ctx.imageState.name = 'before-after'; ctx.imageState.fileSize = null;
+        ctx.canvasToResult(canvas, val.format, '-' + layout.width + 'x' + layout.height, 0.92,
+          'الصورتين اتقصّوا من المنتصف لنفس مقاس الخلية — لو فيه جزء مهم اتقص، جرّب التخطيط التاني أو صورة بنفس النسبة.');
+      } },
+    { id: 'profile-frame-generator', cat: 'design', name: 'إطار بروفايل دائري', desc: 'صورتك في دائرة بإطار ملوّن أو متدرج وشارة نص اختيارية تحت — خلفية شفافة جاهزة لأي منصة.',
+      keywords: 'profile picture frame circle avatar اطار بروفايل دائري صورة شخصية شارة',
+      fields: [F('file', 'الصورة (حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        SEL('size', 'المقاس', [OPT('1024', '1024×1024'), OPT('512', '512×512')], '1024'),
+        SEL('style', 'ستايل الإطار', [OPT('gradient', 'تدرج لوني'), OPT('solid', 'لون ثابت'),
+          OPT('double', 'إطار مزدوج')], 'gradient'),
+        F('c1', 'لون الإطار الأول', 'color', { value: '#D9A441' }),
+        F('c2', 'لون الإطار الثاني (للتدرج والمزدوج)', 'color', { value: '#B5462A' }),
+        F('ring', 'سمك الإطار %', 'range', { min: 1, max: 20, value: 6 }),
+        F('badge', 'نص الشارة تحت (اختياري)', 'text', { wide: true, value: '' }),
+        F('badgeBg', 'لون الشارة', 'color', { value: '#12283A' }),
+        F('badgeFg', 'لون نص الشارة', 'color', { value: '#F4EAD5' })],
+      customRun: function (ctx, v) {
+        singleImage(ctx, v, function (img, val) {
+          var d = profileFrameData(val.size, val.ring, val.style);
+          var S = d.size, canvas = makeCanvas(S, S), c = canvas.getContext('2d');
+          var cx = S / 2, cy = S / 2;
+          c.save();
+          c.beginPath(); c.arc(cx, cy, d.photoRadius, 0, Math.PI * 2); c.clip();
+          drawCover(c, img, cx - d.photoRadius, cy - d.photoRadius,
+            d.photoRadius * 2, d.photoRadius * 2);
+          c.restore();
+          if (d.style === 'double') {
+            c.strokeStyle = val.c1; c.lineWidth = Math.max(3, d.ringPx * 0.55);
+            c.beginPath(); c.arc(cx, cy, S / 2 - c.lineWidth / 2 - 2, 0, Math.PI * 2); c.stroke();
+            c.strokeStyle = val.c2; c.lineWidth = Math.max(2, d.ringPx * 0.3);
+            c.beginPath(); c.arc(cx, cy, d.photoRadius + c.lineWidth / 2 + 2, 0, Math.PI * 2); c.stroke();
+          } else {
+            c.strokeStyle = d.style === 'gradient'
+              ? gradientFor(c, S, S, 135, val.c1, val.c2) : val.c1;
+            c.lineWidth = d.ringPx;
+            c.beginPath();
+            c.arc(cx, cy, d.photoRadius + d.ringPx / 2 - 1, 0, Math.PI * 2);
+            c.stroke();
+          }
+          var badge = cleanLine(val.badge, 'نص الشارة', 30);
+          if (badge) {
+            drawLabelPill(c, badge, cx, S - S * 0.09, Math.round(S * 0.055),
+              val.badgeBg, val.badgeFg);
+          }
+          ctx.canvasToResult(canvas, 'image/png', '-profile-' + S, null,
+            'بروفايل دائري بخلفية شفافة ' + S + '×' + S + '. الصورة اتقصّت من المنتصف — لو وشّك مش في النص قصّها الأول بأداة القص.');
+        });
+      } },
+    { id: 'duotone-image', cat: 'design', name: 'إعادة تلوين Duotone', desc: 'حوّل صورتك لدرجتين لون بس: لون للظلال ولون للإضاءة، بقوة من اختيارك — ستايل بوسترات وهويات بصرية.',
+      keywords: 'duotone image two color recolor إعادة تلوين درجتين ظلال اضاءة بوستر هوية',
+      fields: [F('file', 'الصورة (حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        F('dark', 'لون الظلال (الغامق)', 'color', { value: '#0E2A47' }),
+        F('light', 'لون الإضاءة (الفاتح)', 'color', { value: '#F4EAD5' }),
+        F('strength', 'قوة التأثير %', 'range', { min: 0, max: 100, value: 100 }),
+        SEL('format', 'صيغة التحميل', [OPT('image/png', 'PNG'), OPT('image/jpeg', 'JPEG')], 'image/png')],
+      customRun: function (ctx, v) {
+        singleImage(ctx, v, function (img, val) {
+          pixelToolResult(ctx, img, val, 2400, '-duotone',
+            'اتلوّنت الصورة بين ' + rgbToHex(parseColor(val.dark)) + ' و' +
+              rgbToHex(parseColor(val.light)) + ' حسب سطوع كل بكسل.',
+            function (data, w, h) {
+              var r = duotonePixels(data, w, h, val.dark, val.light, val.strength);
+              data.set(r.data);
+              return '';
+            });
+        });
+      } },
+    { id: 'image-mirror-effect', cat: 'design', name: 'تأثير مرآة وانعكاس', desc: 'اعكس نص الصورة على النص التاني لعمل تناظر، أو ضيف انعكاس باهت تحتها زي سطح مية أو زجاج.',
+      keywords: 'mirror effect reflection symmetry flip half مرآة انعكاس تناظر صورة مية',
+      fields: [F('file', 'الصورة (حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        SEL('mode', 'النوع', [OPT('mirror-left', 'النص الشمال ينعكس يمين'),
+          OPT('mirror-right', 'النص اليمين ينعكس شمال'),
+          OPT('mirror-top', 'النص العلوي ينعكس تحت'),
+          OPT('mirror-bottom', 'النص السفلي ينعكس فوق'),
+          OPT('reflection', 'انعكاس باهت تحت الصورة')], 'mirror-left'),
+        F('fade', 'بهتان الانعكاس % (للانعكاس تحت بس)', 'range', { min: 10, max: 90, value: 55 }),
+        F('bg', 'لون خلفية الانعكاس', 'color', { value: '#ffffff' }),
+        SEL('format', 'صيغة التحميل', [OPT('image/png', 'PNG'), OPT('image/jpeg', 'JPEG')], 'image/png')],
+      customRun: function (ctx, v) {
+        singleImage(ctx, v, function (img, val) {
+          var scale = Math.min(1, 3000 / Math.max(img.naturalWidth, img.naturalHeight));
+          var w = Math.max(2, Math.round(img.naturalWidth * scale));
+          var h = Math.max(2, Math.round(img.naturalHeight * scale));
+          var layout = mirrorLayout(w, h, val.mode);
+          var canvas = makeCanvas(layout.width, layout.height), c = canvas.getContext('2d');
+          if (val.format === 'image/jpeg' || val.mode === 'reflection') {
+            c.fillStyle = val.mode === 'reflection' ? val.bg : '#ffffff';
+            c.fillRect(0, 0, layout.width, layout.height);
+          }
+          c.drawImage(img, 0, 0, w, h);
+          if (val.mode === 'reflection') {
+            var rh = layout.reflectHeight;
+            var fade = Math.max(0.1, Math.min(0.9, Number(val.fade) / 100));
+            c.save();
+            c.globalAlpha = 1 - fade * 0.55;
+            c.translate(0, h + rh);
+            c.scale(1, -1);
+            c.drawImage(img, 0, h - rh, img.naturalWidth,
+              img.naturalHeight * rh / h, 0, 0, w, rh);
+            c.restore();
+            var grad = c.createLinearGradient(0, h, 0, h + rh);
+            var bgRgb = parseColor(val.bg);
+            grad.addColorStop(0, 'rgba(' + bgRgb.r + ',' + bgRgb.g + ',' + bgRgb.b + ',' + (fade * 0.45) + ')');
+            grad.addColorStop(1, 'rgba(' + bgRgb.r + ',' + bgRgb.g + ',' + bgRgb.b + ',1)');
+            c.fillStyle = grad;
+            c.fillRect(0, h, w, rh);
+          } else {
+            c.save();
+            if (val.mode === 'mirror-left' || val.mode === 'mirror-right') {
+              var halfW = Math.floor(w / 2);
+              var srcX = val.mode === 'mirror-left' ? 0 : img.naturalWidth / 2;
+              c.translate(w, 0); c.scale(-1, 1);
+              c.drawImage(img, srcX, 0, img.naturalWidth / 2, img.naturalHeight,
+                val.mode === 'mirror-left' ? 0 : halfW, 0, w - halfW, h);
+            } else {
+              var halfH = Math.floor(h / 2);
+              var srcY = val.mode === 'mirror-top' ? 0 : img.naturalHeight / 2;
+              c.translate(0, h); c.scale(1, -1);
+              c.drawImage(img, 0, srcY, img.naturalWidth, img.naturalHeight / 2,
+                0, val.mode === 'mirror-top' ? 0 : halfH, w, h - halfH);
+            }
+            c.restore();
+          }
+          ctx.canvasToResult(canvas, val.format, '-' + val.mode, 0.92,
+            (scale < 1 ? 'الصورة اتصغرت لعرض ' + w + ' قبل التأثير. ' : '') +
+            (val.mode === 'reflection'
+              ? 'الانعكاس تحت الصورة بارتفاع ' + layout.reflectHeight + ' بكسل وبيبهت تدريجيًا للون الخلفية.'
+              : 'نص الصورة انعكس على النص التاني — التناظر بيبان أحلى مع الوجوه والمناظر المتناظرة أصلًا.'));
+        });
+      } },
+    { id: 'instagram-grid-splitter', cat: 'design', name: 'تقسيم صورة لشبكة إنستجرام 3×3', desc: 'قطّع صورة مربعة لـ9 بلاطات لبروفايل إنستجرام، كل واحدة بزر تحميل ومرقّمة. انشر من آخر بلاطة (9) لأول واحدة (1) عشان الشبكة تتركب صح في البروفايل.',
+      keywords: 'instagram grid splitter 3x3 tiles profile تقسيم صورة شبكة انستجرام بلاطات بروفايل',
+      fields: [F('file', 'الصورة (حتى 25MB، الأحسن مربعة وكبيرة)', 'file', { wide: true, accept: 'image/*' }),
+        SEL('format', 'صيغة البلاطات', [OPT('image/jpeg', 'JPEG'), OPT('image/png', 'PNG')], 'image/jpeg')],
+      customRun: function (ctx, v) {
+        singleImage(ctx, v, function (img, val) {
+          var grid = gridSplitRects(img.naturalWidth, img.naturalHeight, 3, 3);
+          var wrap = ctx.el('div');
+          wrap.style.width = '100%';
+          var board = ctx.el('div');
+          board.style.display = 'grid';
+          board.style.gridTemplateColumns = 'repeat(3, 1fr)';
+          board.style.gap = '8px';
+          var lines = [];
+          grid.rects.forEach(function (rect) {
+            var tileCanvas = makeCanvas(rect.width, rect.height);
+            var tc = tileCanvas.getContext('2d');
+            if (val.format === 'image/jpeg') {
+              tc.fillStyle = '#ffffff'; tc.fillRect(0, 0, rect.width, rect.height);
+            }
+            tc.drawImage(img, rect.x, rect.y, rect.width, rect.height, 0, 0, rect.width, rect.height);
+            tileCanvas.style.width = '100%'; tileCanvas.style.height = 'auto';
+            tileCanvas.style.borderRadius = '8px';
+            var cell = ctx.el('div');
+            cell.style.textAlign = 'center';
+            cell.appendChild(tileCanvas);
+            var name = 'grid-' + rect.index + '-of-9.' + (val.format === 'image/png' ? 'png' : 'jpg');
+            var btn = ctx.el('button', 'btn btn-ghost btn-sm', 'تحميل ' + rect.index);
+            btn.type = 'button';
+            btn.addEventListener('click', function () {
+              tileCanvas.toBlob(function (blob) { if (blob) ctx.downloadBlob(blob, name); },
+                val.format, 0.92);
+            });
+            cell.appendChild(btn);
+            board.appendChild(cell);
+            lines.push('بلاطة ' + rect.index + ': صف ' + (rect.row + 1) + '، عمود ' + (rect.col + 1) +
+              ' — ' + rect.width + '×' + rect.height);
+          });
+          wrap.appendChild(board);
+          previewBox(ctx, wrap);
+          ctx.setResult({
+            text: 'اتقسمت الصورة لـ9 بلاطات ' + grid.tile + '×' + grid.tile +
+              ' من المربع المركزي — حمّل كل بلاطة من زرارها.\n' +
+              'ترتيب النشر: انشر البلاطة 9 الأول وبعدين 8 لحد 1، عشان الصورة الكبيرة تتركب صح في شبكة البروفايل.\n' +
+              lines.join('\n'),
+            blob: null, filename: 'instagram-grid.txt', mime: 'text/plain' });
+        });
+      } },
+    { id: 'image-caption-bar', cat: 'design', name: 'شريط نص تحت صورة', desc: 'ضيف شريط تعليق أو عنوان تحت صورتك أو فوقها من تحت، بلون وخلفية من اختيارك — للمنشورات والشروحات.',
+      keywords: 'caption bar text strip bottom title شريط نص تعليق عنوان تحت صورة منشور',
+      fields: [F('file', 'الصورة (حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        F('text', 'نص الشريط', 'textarea', { wide: true, value: 'عنوان الصورة هنا' }),
+        SEL('position', 'موضع الشريط', [OPT('below', 'تحت الصورة (بيزود الارتفاع)'),
+          OPT('overlay', 'فوق الصورة من تحت')], 'below'),
+        F('barPct', 'ارتفاع الشريط % من الصورة', 'range', { min: 6, max: 40, value: 14 }),
+        F('bg', 'لون الشريط', 'color', { value: '#12283A' }),
+        F('fg', 'لون النص', 'color', { value: '#F4EAD5' }),
+        F('opacity', 'شفافية الشريط % (للوضع فوق الصورة)', 'range', { min: 30, max: 100, value: 88 }),
+        SEL('format', 'صيغة التحميل', [OPT('image/jpeg', 'JPEG'), OPT('image/png', 'PNG')], 'image/jpeg')],
+      customRun: function (ctx, v) {
+        singleImage(ctx, v, function (img, val) {
+          var text = cleanLine(val.text, 'نص الشريط', 160, true);
+          var scale = Math.min(1, 2400 / Math.max(img.naturalWidth, img.naturalHeight));
+          var w = Math.max(2, Math.round(img.naturalWidth * scale));
+          var h = Math.max(2, Math.round(img.naturalHeight * scale));
+          var layout = captionBarLayout(w, h, val.barPct, val.position);
+          var canvas = makeCanvas(layout.width, layout.height), c = canvas.getContext('2d');
+          if (val.format === 'image/jpeg') {
+            c.fillStyle = '#ffffff'; c.fillRect(0, 0, layout.width, layout.height);
+          }
+          c.drawImage(img, 0, 0, w, h);
+          var bgRgb = parseColor(val.bg);
+          var alpha = layout.position === 'overlay'
+            ? Math.max(0.3, Math.min(1, Number(val.opacity) / 100)) : 1;
+          c.fillStyle = 'rgba(' + bgRgb.r + ',' + bgRgb.g + ',' + bgRgb.b + ',' + alpha + ')';
+          c.fillRect(0, layout.barY, w, layout.barHeight);
+          var fontSize = Math.round(layout.barHeight * 0.42), lines = [];
+          while (fontSize > 16) {
+            c.font = '800 ' + fontSize + 'px Cairo, Tahoma, sans-serif';
+            lines = wrapCanvasLines(c, text, w * 0.9);
+            if (lines.length * fontSize * 1.35 <= layout.barHeight * 0.92) break;
+            fontSize -= 4;
+          }
+          c.fillStyle = val.fg;
+          c.textAlign = 'center'; c.textBaseline = 'middle';
+          c.direction = hasArabic(text) ? 'rtl' : 'ltr';
+          var startY = layout.barY + layout.barHeight / 2 - (lines.length - 1) * fontSize * 0.675;
+          lines.forEach(function (line, i) {
+            c.fillText(line, w / 2, startY + i * fontSize * 1.35, w * 0.94);
+          });
+          ctx.canvasToResult(canvas, val.format, '-caption', 0.92,
+            layout.position === 'below'
+              ? 'الشريط اتضاف تحت الصورة، فالارتفاع الكلي بقى ' + layout.height + ' بكسل.'
+              : 'الشريط فوق الصورة من تحت بشفافية ' + val.opacity + '%.');
+        });
+      } },
+    { id: 'signature-generator', cat: 'design', name: 'مولّد توقيع من نص', desc: 'حوّل اسمك لتوقيع شفاف بخطوط يدوية من نظام جهازك. تنبيه صريح: الخطوط المتاحة بتختلف من جهاز لجهاز، والعربي غالبًا هيظهر بخط عادي مايل مش خط يدوي حقيقي.',
+      keywords: 'signature generator handwriting font transparent توقيع خط يدوي اسم شفاف',
+      fields: [F('text', 'نص التوقيع', 'text', { wide: true, value: 'Mahmoud Zakria' }),
+        SEL('fontStyle', 'ستايل الخط', [OPT('script', 'Script — انسيابي'),
+          OPT('hand', 'يدوي خفيف'), OPT('cursive', 'Cursive — مرح'),
+          OPT('serif', 'Serif مايل — رسمي')], 'script'),
+        F('size', 'حجم الخط (px)', 'range', { min: 40, max: 240, value: 120 }),
+        F('color', 'لون الحبر', 'color', { value: '#12283A' }),
+        F('slant', 'ميلان إضافي', 'checkbox'),
+        F('underline', 'خط زخرفي تحت التوقيع', 'checkbox')],
+      customRun: function (ctx, v) {
+        var d = signatureData(v.text, v.fontStyle, v.size);
+        var probe = makeCanvas(10, 10).getContext('2d');
+        probe.font = (d.italic ? 'italic ' : '') + '700 ' + d.fontSize + 'px ' + d.fontFamily;
+        var textW = probe.measureText(d.text).width;
+        var pad = Math.round(d.fontSize * 0.45);
+        var W = Math.min(2400, Math.ceil(textW + pad * 2));
+        var H = Math.round(d.fontSize * 2.1);
+        var canvas = makeCanvas(W, H), c = canvas.getContext('2d');
+        c.translate(W / 2, H / 2);
+        if (v.slant) c.transform(1, 0, -0.18, 1, 0, 0);
+        c.font = (d.italic ? 'italic ' : '') + '700 ' + d.fontSize + 'px ' + d.fontFamily;
+        c.fillStyle = v.color;
+        c.textAlign = 'center'; c.textBaseline = 'middle';
+        c.direction = hasArabic(d.text) ? 'rtl' : 'ltr';
+        c.fillText(d.text, 0, 0, W - pad);
+        if (v.underline) {
+          c.strokeStyle = v.color;
+          c.lineWidth = Math.max(2, d.fontSize * 0.035);
+          c.lineCap = 'round';
+          var uw = Math.min(textW * 0.92, W - pad * 2);
+          c.beginPath();
+          c.moveTo(-uw / 2, d.fontSize * 0.52);
+          c.quadraticCurveTo(0, d.fontSize * 0.72, uw / 2, d.fontSize * 0.46);
+          c.stroke();
+        }
+        ctx.imageState.name = 'signature'; ctx.imageState.fileSize = null;
+        ctx.canvasToResult(canvas, 'image/png', '-transparent', null,
+          'توقيع شفاف ' + W + '×' + H + ' بخطوط نظام جهازك — لو شكله مش يدوي كفاية جرّب ستايل تاني، الخطوط المتاحة بتختلف من جهاز لجهاز.');
+      } },
+    { id: 'app-icon-generator', cat: 'design', name: 'صانع أيقونة تطبيق', desc: 'أيقونة تطبيق 1024×1024 من حرف أو رمز، بتدرج أو لون ثابت وشكل Squircle أو دائري — مع أزرار تحميل 512 و192.',
+      keywords: 'app icon generator 1024 letter symbol squircle أيقونة تطبيق حرف رمز متجر',
+      fields: [F('symbol', 'الحرف أو الرمز (حتى 3 حروف)', 'text', { value: 'م', maxlength: 8 }),
+        SEL('shape', 'الشكل', [OPT('squircle', 'Squircle — زي iOS'),
+          OPT('rounded', 'مربع بحواف دائرية'), OPT('circle', 'دائرة'),
+          OPT('square', 'مربع كامل')], 'squircle'),
+        SEL('style', 'الخلفية', [OPT('gradient', 'تدرج لوني'), OPT('solid', 'لون ثابت')], 'gradient'),
+        F('c1', 'اللون الأول', 'color', { value: '#0E2A47' }),
+        F('c2', 'اللون الثاني (للتدرج)', 'color', { value: '#12AFA5' }),
+        F('fg', 'لون الحرف أو الرمز', 'color', { value: '#F4EAD5' }),
+        F('symbolSize', 'حجم الرمز %', 'range', { min: 30, max: 85, value: 58 })],
+      customRun: function (ctx, v) {
+        var d = appIconData(v.symbol, v.shape, v.style);
+        function drawIcon(size) {
+          var canvas = makeCanvas(size, size), c = canvas.getContext('2d');
+          var r = d.radius * size / 1024;
+          roundedPath(c, 0, 0, size, size, r);
+          c.fillStyle = d.style === 'gradient'
+            ? gradientFor(c, size, size, 135, v.c1, v.c2) : v.c1;
+          c.fill();
+          var fontSize = Math.round(size * Number(v.symbolSize) / 100);
+          c.font = '900 ' + fontSize + 'px Cairo, Tahoma, sans-serif';
+          while (fontSize > 20 && c.measureText(d.symbol).width > size * 0.82) {
+            fontSize -= Math.round(size * 0.03);
+            c.font = '900 ' + fontSize + 'px Cairo, Tahoma, sans-serif';
+          }
+          c.fillStyle = v.fg;
+          c.textAlign = 'center'; c.textBaseline = 'middle';
+          c.direction = hasArabic(d.symbol) ? 'rtl' : 'ltr';
+          c.fillText(d.symbol, size / 2, size / 2 + size * 0.02);
+          return canvas;
+        }
+        var main = drawIcon(1024);
+        ctx.imageState.name = 'app-icon'; ctx.imageState.fileSize = null;
+        ctx.canvasToResult(main, 'image/png', '-1024', null,
+          'الأيقونة الأساسية 1024×1024. متاجر التطبيقات ليها مقاسات إضافية — حمّل 512 و192 من الأزرار اللي هتظهر، وراجع إرشادات المتجر قبل النشر.');
+        var row = ctx.el('div');
+        row.style.display = 'flex'; row.style.gap = '10px';
+        row.style.justifyContent = 'center'; row.style.marginTop = '12px';
+        [512, 192].forEach(function (size) {
+          var btn = ctx.el('button', 'btn btn-ghost btn-sm', 'تحميل ' + size + '×' + size);
+          btn.type = 'button';
+          btn.addEventListener('click', function () {
+            drawIcon(size).toBlob(function (blob) {
+              if (blob) ctx.downloadBlob(blob, 'app-icon-' + size + '.png');
+            }, 'image/png');
+          });
+          row.appendChild(btn);
+        });
+        ctx.previewEl.appendChild(row);
+      } },
+    { id: 'svg-pattern-generator', cat: 'design', name: 'مولّد نمط SVG', desc: 'نمط متكرر SVG حقيقي: نقط وخطوط وشبكة وقطري وصلبان وحلقات — حمّل ملف SVG أو انسخ كود CSS بخلفية Data URI.',
+      keywords: 'svg pattern generator tile dots lines grid repeat نمط متكرر خلفية بلاطة',
+      fields: [SEL('type', 'نوع النمط', [OPT('dots', 'نقط'), OPT('lines', 'خطوط'),
+          OPT('grid', 'شبكة'), OPT('diagonal', 'قطري'), OPT('cross', 'صلبان'),
+          OPT('rings', 'حلقات')], 'dots'),
+        F('fg', 'لون النمط', 'color', { value: '#12283A' }),
+        F('bg', 'لون الخلفية', 'color', { value: '#F4EAD5' }),
+        F('size', 'حجم البلاطة (px)', 'range', { min: 8, max: 240, value: 48 }),
+        F('strokeWidth', 'سمك الخط', 'range', { min: 0.5, max: 24, step: 0.5, value: 3 }),
+        F('transparentBg', 'خلفية شفافة', 'checkbox')],
+      run: function (v) {
+        var r = svgPatternSvg(v.type, v.fg, v.bg, v.size, v.strokeWidth, v.transparentBg);
+        return { text: r.svg + '\n\n<!-- CSS جاهز للنسخ:\n' + r.css + '\n-->',
+          filename: 'pattern-' + r.type + '.svg', mime: 'image/svg+xml',
+          note: 'الملف SVG بنمط متكرر، وجواه تعليق فيه كود CSS بخلفية Data URI. البلاطة ' + r.size + '×' + r.size + '.',
+          preview: { type: 'svgimg', svg: r.svg } };
+      } },
+    { id: 'brand-color-checker', cat: 'design', name: 'فاحص ألوان الهوية', desc: 'الصق ألوان هويتك (كل لون في سطر باسمه) وهنفحص التكرار والألوان الشبه بعض وتوازن الغامق والفاتح والمحايد وتباين النص فوق كل لون — مع متغيرات CSS جاهزة.',
+      keywords: 'brand color checker palette consistency identity audit فاحص الوان هوية اتساق لوحة تباين',
+      fields: [F('colors', 'ألوان الهوية (كل لون في سطر: الاسم #HEX)', 'textarea',
+        { wide: true, dir: 'auto',
+          value: 'أساسي #12283A\nمميز #D9A441\nخلفية #F4EAD5\nنص #242321' })],
+      run: function (v) {
+        var r = brandColorCheck(v.colors);
+        return { text: r.report, filename: 'brand-colors.txt', mime: 'text/plain',
+          note: r.warnings.length
+            ? 'لقينا ' + r.warnings.length + ' ملاحظة اتساق — راجعها في النتيجة.'
+            : 'الهوية متوازنة من ناحية الفحوصات دي.',
+          preview: { type: 'swatches', colors: r.colors.map(function (c) { return c.hex; }) } };
+      } },
+    { id: 'price-card-generator', cat: 'design', name: 'بطاقة سعر وعرض لمتجر', desc: 'بطاقة عرض 1080×1080 باسم المنتج والسعر قبل وبعد ونسبة خصم محسوبة تلقائيًا، مع صورة منتج اختيارية فوق — الأسعار اللي تكتبها هي اللي هتظهر، راجعها قبل النشر.',
+      keywords: 'price card sale offer discount shop product بطاقة سعر عرض خصم متجر منتج تخفيض',
+      fields: [F('product', 'اسم المنتج', 'text', { wide: true, value: 'منتج مميز' }),
+        F('shopName', 'اسم المتجر (اختياري)', 'text', { value: '' }),
+        F('oldPrice', 'السعر قبل الخصم (0 لو مفيش)', 'number', { value: 500, min: 0, step: 'any' }),
+        F('newPrice', 'السعر بعد الخصم', 'number', { value: 350, min: 0, step: 'any' }),
+        F('currency', 'العملة', 'text', { value: 'ج.م' }),
+        F('file', 'صورة المنتج (اختيارية، حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        F('bg', 'لون الخلفية', 'color', { value: '#F4EAD5' }),
+        F('fg', 'لون النص', 'color', { value: '#12283A' }),
+        F('accent', 'لون شارة الخصم والسعر', 'color', { value: '#C63D38' })],
+      customRun: async function (ctx, v) {
+        var d = priceCardData(v.product, v.oldPrice, v.newPrice, v.currency, v.shopName);
+        var img = null;
+        if (v.file) {
+          var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+          var items = await cachedManyImages(ctx, [v.file]);
+          if (token !== ctx.imageState._token) return;
+          img = items[0].img;
+          v = ctx.values();
+          d = priceCardData(v.product, v.oldPrice, v.newPrice, v.currency, v.shopName);
+        }
+        var W = d.width, H = d.height;
+        var canvas = makeCanvas(W, H), c = canvas.getContext('2d');
+        c.fillStyle = v.bg; c.fillRect(0, 0, W, H);
+        var imgH = img ? Math.round(H * 0.52) : 0;
+        if (img) drawCover(c, img, 0, 0, W, imgH);
+        var top = imgH + (img ? 56 : 170);
+        c.textAlign = 'center'; c.textBaseline = 'middle';
+        if (d.shopName) {
+          c.direction = hasArabic(d.shopName) ? 'rtl' : 'ltr';
+          fitCanvasFont(c, d.shopName, W * 0.8, 44, '800');
+          c.fillStyle = v.accent;
+          c.fillText(d.shopName, W / 2, top, W * 0.86);
+          top += 78;
+        }
+        c.direction = hasArabic(d.product) ? 'rtl' : 'ltr';
+        fitCanvasFont(c, d.product, W * 0.86, 84, '900');
+        c.fillStyle = v.fg;
+        c.fillText(d.product, W / 2, top + 30, W * 0.9);
+        var priceY = img ? H - 190 : H * 0.62;
+        c.direction = 'ltr';
+        fitCanvasFont(c, d.newPriceText + ' ' + d.currency, W * 0.8, 150, '900');
+        c.fillStyle = v.accent;
+        c.fillText(d.newPriceText + ' ' + d.currency, W / 2, priceY, W * 0.9);
+        if (d.oldPrice > 0) {
+          var oldText = d.oldPriceText + ' ' + d.currency;
+          c.font = '700 58px Cairo, Tahoma, sans-serif';
+          c.fillStyle = v.fg; c.globalAlpha = 0.65;
+          c.fillText(oldText, W / 2, priceY + 118, W * 0.8);
+          var ow = Math.min(c.measureText(oldText).width, W * 0.8);
+          c.strokeStyle = v.accent; c.lineWidth = 6; c.globalAlpha = 1;
+          c.beginPath();
+          c.moveTo(W / 2 - ow / 2 - 8, priceY + 118);
+          c.lineTo(W / 2 + ow / 2 + 8, priceY + 118);
+          c.stroke();
+          c.fillStyle = v.accent;
+          c.beginPath(); c.arc(W - 150, 150, 118, 0, Math.PI * 2); c.fill();
+          c.fillStyle = '#ffffff';
+          c.font = '900 64px Cairo, Tahoma, sans-serif';
+          c.fillText('-' + d.discountPercent + '%', W - 150, 138);
+          c.font = '800 34px Cairo, Tahoma, sans-serif';
+          c.fillText('خصم', W - 150, 192);
+        }
+        ctx.imageState.name = 'price-card'; ctx.imageState.fileSize = null;
+        ctx.canvasToResult(canvas, 'image/png', '-1080', null,
+          d.oldPrice > 0
+            ? 'خصم ' + d.discountPercent + '% وتوفير ' + fmt(d.savings) + ' ' + d.currency +
+              ' — الأسعار من إدخالك، راجعها بعينك قبل النشر.'
+            : 'بطاقة سعر من غير خصم — الأسعار من إدخالك، راجعها بعينك قبل النشر.');
+      } },
+    { id: 'image-edge-sketch', cat: 'design', name: 'تحويل صورة لرسم خطي تقريبي', desc: 'استخراج حواف بسيط (Sobel) يحوّل صورتك لخطوط سوداء على أبيض أو العكس. تنبيه: ده تقريبي وبيبرز كل التفاصيل والضوضاء — مش رسم فني ولا تتبع فيكتور.',
+      keywords: 'edge detection sketch line art sobel outline رسم خطي حواف سكتش خطوط صورة',
+      fields: [F('file', 'الصورة (حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        F('threshold', 'حساسية الحواف (أقل = خطوط أكتر)', 'range', { min: 10, max: 400, value: 90 }),
+        F('invert', 'خطوط بيضاء على أسود', 'checkbox'),
+        SEL('format', 'صيغة التحميل', [OPT('image/png', 'PNG'), OPT('image/jpeg', 'JPEG')], 'image/png')],
+      customRun: function (ctx, v) {
+        singleImage(ctx, v, function (img, val) {
+          pixelToolResult(ctx, img, val, 1600, '-edge-sketch',
+            'رسم خطي تقريبي باستخراج الحواف — لو الخطوط كتيرة ومزحومة زوّد الحساسية، ولو ناقصة قلّلها.',
+            function (data, w, h) {
+              var r = edgeSketchPixels(data, w, h, val.threshold, val.invert);
+              data.set(r.data);
+              return 'الحواف غطت حوالي ' + r.edgePercent + '% من الصورة.';
+            });
+        });
+      } },
     /*__MORE_TOOLS__*/
   ];
 
@@ -2077,6 +3280,10 @@
     , svgIconSvg, SVG_ICON_NAMES, businessCardData, bookCoverData, sharpenKernel, convolvePixels, denoisePixels,
     selectiveColorPixels, histogramData, histogramText, dominantColors, cssGridCss, cssAnimationCss,
     cssClipPathCss, glassmorphismCss, gradientTextCss, simulateColorBlindness, parsePaletteInput,
-    colorBlindnessPalette, COLOR_BLIND_MATRICES, typographyScale
+    colorBlindnessPalette, COLOR_BLIND_MATRICES, typographyScale,
+    videoFramePlan, gifPlan, gifPalette332, pixelsToGifIndices, encodeGif, stickerData,
+    wallpaperData, beforeAfterLayout, profileFrameData, duotonePixels, mirrorLayout,
+    gridSplitRects, captionBarLayout, signatureData, SIGNATURE_FONTS, appIconData,
+    svgPatternSvg, brandColorCheck, priceCardData, edgeSketchPixels
   } };
 });

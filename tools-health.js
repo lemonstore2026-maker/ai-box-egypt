@@ -499,6 +499,398 @@
       speedKmh: speedKmh, predictions: predictions
     };
   }
+  /* ---- tools400 health: HIIT / fiber / sugar / habits / resting HR ---- */
+  function h4TimerCustomRun(ctx, stateKey, plan, summaryText, readyText) {
+    var state = ctx[stateKey];
+    if (!state) {
+      state = ctx[stateKey] = {
+        intervalId: null, cleanupRegistered: false,
+        phaseIndex: 0, remaining: 0, endAt: 0, running: false, done: false
+      };
+    }
+    function stopInterval() {
+      if (state.intervalId != null) { clearInterval(state.intervalId); state.intervalId = null; }
+      state.running = false;
+    }
+    if (!state.cleanupRegistered) {
+      state.cleanupRegistered = true;
+      ctx.onCleanup(stopInterval);
+    }
+    /* inputs changed: rebuild stopped — never auto-start */
+    stopInterval();
+    while (ctx.previewEl.firstChild) ctx.previewEl.removeChild(ctx.previewEl.firstChild);
+    state.phaseIndex = 0;
+    state.remaining = plan.phases[0].seconds;
+    state.done = false;
+
+    var box = ctx.el('div', 'tools-preview');
+    box.style.textAlign = 'center';
+    box.style.padding = '18px 12px';
+    box.style.borderRadius = '14px';
+    var phaseEl = ctx.el('div', null, '');
+    phaseEl.style.fontSize = '22px';
+    phaseEl.style.fontWeight = '800';
+    phaseEl.setAttribute('aria-live', 'polite');
+    var clockEl = ctx.el('div', null, '');
+    clockEl.style.fontSize = '56px';
+    clockEl.style.fontWeight = '800';
+    clockEl.style.lineHeight = '1.15';
+    clockEl.style.direction = 'ltr';
+    var roundEl = ctx.el('div', null, '');
+    var controls = ctx.el('div', null, '');
+    controls.style.display = 'flex';
+    controls.style.gap = '8px';
+    controls.style.justifyContent = 'center';
+    controls.style.marginTop = '12px';
+    controls.style.flexWrap = 'wrap';
+    var toggleBtn = ctx.el('button', 'btn', 'ابدأ');
+    toggleBtn.type = 'button';
+    var resetBtn = ctx.el('button', 'btn btn-ghost', 'إعادة من الأول');
+    resetBtn.type = 'button';
+    controls.appendChild(toggleBtn);
+    controls.appendChild(resetBtn);
+    box.appendChild(phaseEl);
+    box.appendChild(clockEl);
+    box.appendChild(roundEl);
+    box.appendChild(controls);
+    ctx.previewEl.appendChild(box);
+
+    var colors = {
+      work: '#b91c1c', rest: '#1d4ed8', warmup: '#b45309',
+      cooldown: '#0b6e4f', focus: '#1d4ed8', break: '#0b6e4f'
+    };
+    function render() {
+      var phase = plan.phases[state.phaseIndex];
+      if (state.done) {
+        box.style.background = '#14532d';
+        box.style.color = '#ffffff';
+        phaseEl.textContent = 'خلصت — أحسنت';
+        clockEl.textContent = '00:00';
+        roundEl.textContent = 'كملت كل المراحل';
+        toggleBtn.textContent = 'ابدأ من جديد';
+        return;
+      }
+      box.style.background = colors[phase.type] || '#334155';
+      box.style.color = '#ffffff';
+      phaseEl.textContent = (state.running ? '' : 'جاهز — ') + phase.label;
+      clockEl.textContent = hClock(state.remaining);
+      roundEl.textContent = 'المرحلة ' + (state.phaseIndex + 1) + ' من ' + plan.phases.length +
+        (phase.round ? ' — الجولة ' + phase.round + ' من ' + plan.rounds : '');
+      toggleBtn.textContent = state.running ? 'إيقاف مؤقت'
+        : (state.phaseIndex === 0 && state.remaining === phase.seconds ? 'ابدأ' : 'كمّل');
+    }
+    function alertPhase() {
+      try { if (navigator.vibrate) navigator.vibrate(120); } catch (e) { /* visual alert only */ }
+    }
+    function finish() {
+      stopInterval();
+      state.done = true;
+      state.remaining = 0;
+      alertPhase();
+      render();
+      ctx.setResult({ text: summaryText('خلصت — كملت كل المراحل.') });
+    }
+    function tick() {
+      state.remaining = Math.max(0, (state.endAt - Date.now()) / 1000);
+      if (state.remaining > 0) { render(); return; }
+      if (state.phaseIndex >= plan.phases.length - 1) { finish(); return; }
+      state.phaseIndex += 1;
+      state.remaining = plan.phases[state.phaseIndex].seconds;
+      state.endAt = Date.now() + state.remaining * 1000;
+      alertPhase();
+      render();
+      ctx.setResult({ text: summaryText('دلوقتي: ' + plan.phases[state.phaseIndex].label + '.') });
+    }
+    function start() {
+      if (state.done) {
+        state.done = false;
+        state.phaseIndex = 0;
+        state.remaining = plan.phases[0].seconds;
+      }
+      state.endAt = Date.now() + state.remaining * 1000;
+      state.running = true;
+      state.intervalId = setInterval(tick, 200);
+      render();
+      ctx.setResult({ text: summaryText('المؤقّت شغال — ' + plan.phases[state.phaseIndex].label + '.') });
+    }
+    function pause() {
+      state.remaining = Math.max(0, (state.endAt - Date.now()) / 1000);
+      stopInterval();
+      render();
+      ctx.setResult({ text: summaryText('المؤقّت واقف مؤقتًا عند ' + hClock(state.remaining) + '.') });
+    }
+    toggleBtn.addEventListener('click', function () {
+      if (state.running) pause(); else start();
+    });
+    resetBtn.addEventListener('click', function () {
+      stopInterval();
+      state.done = false;
+      state.phaseIndex = 0;
+      state.remaining = plan.phases[0].seconds;
+      render();
+      ctx.setResult({ text: summaryText(readyText) });
+    });
+    render();
+    ctx.setResult({ text: summaryText(readyText) });
+  }
+
+  var HIIT_PRESETS = {
+    tabata: { label: 'تاباتا Tabata (20 شغل / 10 راحة × 8)', work: 20, rest: 10, rounds: 8 },
+    classic: { label: 'كلاسيك (40 شغل / 20 راحة × 10)', work: 40, rest: 20, rounds: 10 },
+    beginner: { label: 'مبتدئ (30 شغل / 30 راحة × 6)', work: 30, rest: 30, rounds: 6 }
+  };
+  function hiitPlan(preset, workSeconds, restSeconds, rounds, warmupSeconds, cooldownSeconds) {
+    var work, rest, count, label;
+    if (preset === 'custom') {
+      work = Math.round(hRange(hNum(workSeconds, 'ثواني الشغل'), 5, 600, 'ثواني الشغل لازم تكون بين 5 و600 ثانية.'));
+      rest = Math.round(hRange(hOptNum(restSeconds, 'ثواني الراحة', 0), 0, 600, 'ثواني الراحة لازم تكون بين 0 و600 ثانية.'));
+      count = Math.round(hRange(hNum(rounds, 'عدد الجولات'), 1, 100, 'عدد الجولات لازم يكون بين جولة و100 جولة.'));
+      label = 'مخصص (' + work + ' شغل / ' + rest + ' راحة × ' + count + ')';
+    } else {
+      var p = HIIT_PRESETS[preset];
+      if (!p) err('اختر نمط HIIT جاهز أو «مخصص».');
+      work = p.work; rest = p.rest; count = p.rounds; label = p.label;
+    }
+    var warmup = Math.round(hRange(hOptNum(warmupSeconds, 'ثواني الإحماء', 60), 0, 1800,
+      'ثواني الإحماء لازم تكون بين 0 و1,800 ثانية.'));
+    var cooldown = Math.round(hRange(hOptNum(cooldownSeconds, 'ثواني التهدئة', 60), 0, 1800,
+      'ثواني التهدئة لازم تكون بين 0 و1,800 ثانية.'));
+    var phases = [];
+    if (warmup > 0) phases.push({ type: 'warmup', label: 'إحماء', round: null, seconds: warmup });
+    for (var r = 1; r <= count; r++) {
+      phases.push({ type: 'work', label: 'شغل بأقصى مجهود آمن', round: r, seconds: work });
+      if (rest > 0 && r < count) phases.push({ type: 'rest', label: 'راحة', round: r, seconds: rest });
+    }
+    if (cooldown > 0) phases.push({ type: 'cooldown', label: 'تهدئة وإطالات خفيفة', round: null, seconds: cooldown });
+    var totalSeconds = phases.reduce(function (s, x) { return s + x.seconds; }, 0);
+    if (totalSeconds > 2 * 3600) err('إجمالي التمرين أطول من ساعتين — قلّل الثواني أو الجولات.');
+    return {
+      preset: preset, presetLabel: label, workSeconds: work, restSeconds: rest,
+      rounds: count, warmupSeconds: warmup, cooldownSeconds: cooldown,
+      phases: phases, totalSeconds: totalSeconds,
+      totalWorkSeconds: work * count,
+      workRatioPercent: work + rest > 0 ? work / (work + rest) * 100 : 100
+    };
+  }
+
+  /* Fiber guide: DRI-style age/sex references + 14 g per 1,000 kcal.
+     Declared approximate guidance, not a prescription. */
+  function dailyFiberCalc(sex, age, calories, currentFiber) {
+    var s = hSex(sex);
+    var a = Math.round(hRange(hNum(age, 'العمر'), 18, 100, 'العمر لازم يكون بين 18 و100 سنة — المرجع ده للبالغين.'));
+    var reference;
+    if (s === 'male') reference = a <= 30 ? 34 : a <= 50 ? 31 : 28;
+    else reference = a <= 30 ? 28 : a <= 50 ? 25 : 22;
+    var kcal = hRange(hOptNum(calories, 'سعراتك اليومية (اختياري)', 0), 0, 10000,
+      'السعرات اليومية لازم تكون بين 0 و10,000 سعرة.');
+    var byCalories = kcal > 0 ? kcal * 14 / 1000 : null;
+    var target = byCalories != null ? Math.round(byCalories) : reference;
+    var current = hRange(hOptNum(currentFiber, 'أليافك الحالية بالجرام (اختياري)', 0), 0, 500,
+      'الألياف الحالية لازم تكون بين 0 و500 جرام.');
+    return {
+      sex: s, age: a, referenceGrams: reference, calories: kcal,
+      byCaloriesGrams: byCalories, targetGrams: target,
+      currentGrams: current,
+      percentOfTarget: current > 0 ? current / target * 100 : null,
+      gapGrams: current > 0 ? Math.max(0, target - current) : null
+    };
+  }
+
+  /* Added sugar: WHO guidance (<10% of energy, ideally <5%) plus the
+     commonly cited 36 g / 25 g daily guides. Approximate. */
+  function addedSugarCalc(sex, calories, sugarGrams) {
+    var s = hSex(sex);
+    var kcal = hRange(hNum(calories, 'سعراتك اليومية'), 800, 10000,
+      'السعرات اليومية لازم تكون بين 800 و10,000 سعرة.');
+    var grams = hRange(hNum(sugarGrams, 'سكر مضاف النهارده بالجرام'), 0, 1000,
+      'السكر المضاف لازم يكون بين 0 و1,000 جرام.');
+    var sugarKcal = grams * 4;
+    var percent = sugarKcal / kcal * 100;
+    var whoLimitGrams = kcal * 0.10 / 4;
+    var whoIdealGrams = kcal * 0.05 / 4;
+    var commonGuideGrams = s === 'male' ? 36 : 25;
+    var level = percent < 5 ? 'جوه النطاق المثالي الإرشادي (أقل من 5% من سعراتك)'
+      : percent <= 10 ? 'جوه الحد الإرشادي (لحد 10%) بس فوق المثالي (5%)'
+      : 'عدّى الحد الإرشادي الشائع (10% من سعراتك)';
+    return {
+      sex: s, calories: kcal, sugarGrams: grams, sugarKcal: sugarKcal,
+      percentOfCalories: percent, teaspoons: grams / 4,
+      whoLimitGrams: whoLimitGrams, whoIdealGrams: whoIdealGrams,
+      commonGuideGrams: commonGuideGrams,
+      overWhoLimitGrams: Math.max(0, grams - whoLimitGrams),
+      level: level
+    };
+  }
+
+  function h4ParseIsoDate(v, what) {
+    var s = String(v == null ? '' : v).trim();
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+    if (!m) err('اكتب ' + what + ' بصيغة YYYY-MM-DD.');
+    var d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], 12));
+    if (d.getUTCFullYear() !== +m[1] || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) {
+      err(what + ' مش تاريخ صحيح — راجعه.');
+    }
+    return { iso: s, dayNumber: Math.floor(d.getTime() / 86400000) };
+  }
+  function habitStreakCalc(dates, todayIso) {
+    if (!Array.isArray(dates)) err('سجل العادة مش مفهوم — امسحه وابدأ من جديد.');
+    if (dates.length > 5000) err('سجل العادة كبير زيادة عن الحد المدعوم.');
+    var today = h4ParseIsoDate(todayIso, 'تاريخ النهارده');
+    var seen = {}, days = [];
+    dates.forEach(function (iso) {
+      var parsed = h4ParseIsoDate(iso, 'تاريخ في سجل العادة');
+      if (parsed.dayNumber > today.dayNumber) err('فيه تاريخ في المستقبل في سجل العادة — راجع ساعة جهازك.');
+      if (!seen[parsed.iso]) { seen[parsed.iso] = parsed.dayNumber; days.push(parsed); }
+    });
+    days.sort(function (a, b) { return a.dayNumber - b.dayNumber; });
+    var daySet = {};
+    days.forEach(function (d) { daySet[d.dayNumber] = true; });
+    var currentStreak = 0, cursor = daySet[today.dayNumber] ? today.dayNumber : today.dayNumber - 1;
+    while (daySet[cursor]) { currentStreak++; cursor--; }
+    var longestStreak = 0, run = 0, prev = null;
+    days.forEach(function (d) {
+      run = prev != null && d.dayNumber === prev + 1 ? run + 1 : 1;
+      if (run > longestStreak) longestStreak = run;
+      prev = d.dayNumber;
+    });
+    var last7 = days.filter(function (d) { return d.dayNumber > today.dayNumber - 7; }).length;
+    var last30 = days.filter(function (d) { return d.dayNumber > today.dayNumber - 30; }).length;
+    return {
+      todayIso: today.iso, totalDays: days.length,
+      doneToday: !!daySet[today.dayNumber],
+      currentStreak: currentStreak, longestStreak: longestStreak,
+      last7Days: last7, last30Days: last30,
+      dates: days.map(function (d) { return d.iso; })
+    };
+  }
+
+  /* Resting HR bands are broad adult guidance only — age, sex, fitness,
+     medication and measurement conditions move them a lot. */
+  function restingHeartRateCalc(age, restingBpm) {
+    var a = Math.round(hRange(hNum(age, 'العمر'), 18, 100, 'العمر لازم يكون بين 18 و100 سنة — النطاقات دي للبالغين.'));
+    var bpm = Math.round(hRange(hNum(restingBpm, 'نبض الراحة'), 30, 160,
+      'نبض الراحة لازم يكون بين 30 و160 نبضة/دقيقة — قيسه وانت صاحي ولسه في السرير.'));
+    var band, note;
+    if (bpm < 50) { band = 'منخفض جدًا'; note = 'شائع عند الرياضيين المدربين، بس لو معاه دوخة أو إغماء أو تعب راجع طبيب.'; }
+    else if (bpm < 60) { band = 'منخفض — غالبًا علامة لياقة كويسة'; note = 'نطاق رياضي شائع عند البالغين الأصحاء.'; }
+    else if (bpm < 70) { band = 'جيد'; note = 'جوه النطاق الشائع للبالغين الأصحاء (60–100) وفي جزئه الأحسن.'; }
+    else if (bpm < 80) { band = 'متوسط'; note = 'جوه النطاق الشائع للبالغين (60–100).'; }
+    else if (bpm < 90) { band = 'أعلى من المتوسط'; note = 'لسه جوه النطاق الشائع (60–100) بس في جزئه الأعلى — النوم والكافيين والتوتر بيرفعوه مؤقتًا.'; }
+    else if (bpm <= 100) { band = 'عالي نسبيًا'; note = 'عند حد النطاق الشائع الأعلى — لو ثابت كده وانت مرتاح، يستاهل كشف اطمئنان.'; }
+    else { band = 'فوق النطاق الشائع في الراحة'; note = 'أكتر من 100 في الراحة التامة يستاهل تقييم طبي، خصوصًا لو معاه أعراض.'; }
+    var maxHr = 220 - a;
+    return {
+      age: a, restingBpm: bpm, band: band, bandNote: note,
+      maxHrEstimate: maxHr, reserve: maxHr - bpm
+    };
+  }
+
+  var MEAL_PATTERNS = {
+    'three': { label: '3 وجبات رئيسية', meals: [
+      { name: 'فطار', percent: 25 }, { name: 'غدا', percent: 40 }, { name: 'عشا', percent: 35 }] },
+    'three-snack': { label: '3 وجبات + سناك', meals: [
+      { name: 'فطار', percent: 25 }, { name: 'غدا', percent: 35 },
+      { name: 'سناك', percent: 10 }, { name: 'عشا', percent: 30 }] },
+    'five-small': { label: '5 وجبات صغيرة', meals: [
+      { name: 'فطار', percent: 20 }, { name: 'سناك صباحي', percent: 10 },
+      { name: 'غدا', percent: 30 }, { name: 'سناك عصري', percent: 10 },
+      { name: 'عشا', percent: 30 }] }
+  };
+  function mealPlanTemplateCalc(calories, pattern, macroPreset) {
+    var kcal = hRange(hNum(calories, 'السعرات اليومية المستهدفة'), 800, 10000,
+      'السعرات اليومية لازم تكون بين 800 و10,000 سعرة.');
+    var p = MEAL_PATTERNS[pattern];
+    if (!p) err('اختر قالب الوجبات: 3 وجبات، أو 3 + سناك، أو 5 صغيرة.');
+    var macro = MACRO_PRESETS[macroPreset];
+    if (!macro) err('اختر توزيع الماكروز: متوازن أو عالي البروتين أو قليل الكربوهيدرات أو كيتو.');
+    var meals = p.meals.map(function (meal) {
+      var mealKcal = kcal * meal.percent / 100;
+      return {
+        name: meal.name, percent: meal.percent, calories: mealKcal,
+        proteinGrams: mealKcal * macro.protein / 100 / 4,
+        carbsGrams: mealKcal * macro.carbs / 100 / 4,
+        fatGrams: mealKcal * macro.fat / 100 / 9
+      };
+    });
+    return {
+      calories: kcal, pattern: pattern, patternLabel: p.label,
+      macroPreset: macroPreset, macroLabel: macro.label, meals: meals,
+      proteinGrams: kcal * macro.protein / 100 / 4,
+      carbsGrams: kcal * macro.carbs / 100 / 4,
+      fatGrams: kcal * macro.fat / 100 / 9
+    };
+  }
+
+  /* Cooper 12-minute test: VO2max ≈ (distance in m − 504.9) / 44.73 */
+  function vo2MaxCooperCalc(distanceMeters, age, sex) {
+    var s = hSex(sex);
+    var a = Math.round(hRange(hNum(age, 'العمر'), 13, 100, 'العمر لازم يكون بين 13 و100 سنة.'));
+    var d = hRange(hNum(distanceMeters, 'المسافة في 12 دقيقة بالمتر'), 600, 5000,
+      'المسافة لازم تكون بين 600 و5,000 متر — دي مسافة جري/مشي سريع في 12 دقيقة بالظبط.');
+    var vo2 = (d - 504.9) / 44.73;
+    if (vo2 < 5) err('المسافة دي قصيرة زيادة على معادلة كوبر — راجع الرقم (بالمتر مش بالكيلومتر).');
+    var speedKmh = d / 1000 / (12 / 60);
+    /* Broad adult bands, declared rough — proper tables vary by age. */
+    var thresholds = s === 'male' ? [35, 42, 50] : [28, 35, 43];
+    var category = vo2 < thresholds[0] ? 'أقل من المتوسط'
+      : vo2 < thresholds[1] ? 'متوسط'
+      : vo2 < thresholds[2] ? 'جيد'
+      : 'ممتاز';
+    return {
+      distanceMeters: d, age: a, sex: s, vo2Max: vo2,
+      speedKmh: speedKmh, paceMinPerKm: 60 / speedKmh, category: category
+    };
+  }
+
+  var LOAD_GUIDES = {
+    school: { label: 'شنطة مدرسة', maxPercent: 15, idealPercent: 10 },
+    daily: { label: 'شنطة يومية / لابتوب', maxPercent: 10, idealPercent: 10 },
+    hiking: { label: 'حقيبة مشي طويل / سفر', maxPercent: 25, idealPercent: 20 }
+  };
+  function backpackLoadCalc(bodyWeightKg, bagWeightKg, type) {
+    var body = hRange(hNum(bodyWeightKg, 'وزن الجسم بالكيلو'), 20, 300, 'وزن الجسم لازم يكون بين 20 و300 كيلو.');
+    var bag = hRange(hNum(bagWeightKg, 'وزن الشنطة بالكيلو'), 0.1, 100, 'وزن الشنطة لازم يكون بين 0.1 و100 كيلو.');
+    var guide = LOAD_GUIDES[type];
+    if (!guide) err('اختر نوع الحمل: شنطة مدرسة أو يومية أو مشي طويل.');
+    var percent = bag / body * 100;
+    var idealMaxKg = body * guide.idealPercent / 100;
+    var guideMaxKg = body * guide.maxPercent / 100;
+    var level = percent <= guide.idealPercent ? 'جوه النطاق المريح الإرشادي'
+      : percent <= guide.maxPercent ? 'أعلى من المريح بس لسه جوه الحد الإرشادي الأقصى'
+      : 'عدّى الحد الإرشادي الأقصى لنوع الحمل ده';
+    return {
+      bodyWeightKg: body, bagWeightKg: bag, type: type, typeLabel: guide.label,
+      percentOfBodyWeight: percent,
+      idealPercent: guide.idealPercent, maxPercent: guide.maxPercent,
+      idealMaxKg: idealMaxKg, guideMaxKg: guideMaxKg,
+      excessKg: Math.max(0, bag - guideMaxKg), level: level
+    };
+  }
+
+  function eyeBreakPlan(workMinutes, breakSeconds, cycles) {
+    var work = Math.round(hRange(hOptNum(workMinutes, 'دقايق الشغل قبل الاستراحة', 20), 1, 120,
+      'دقايق الشغل لازم تكون بين دقيقة و120 دقيقة — قاعدة 20-20-20 بتقول 20.'));
+    var brk = Math.round(hRange(hOptNum(breakSeconds, 'ثواني استراحة العين', 20), 5, 600,
+      'ثواني الاستراحة لازم تكون بين 5 و600 ثانية — قاعدة 20-20-20 بتقول 20.'));
+    var count = Math.round(hRange(hNum(cycles, 'عدد الدورات'), 1, 48,
+      'عدد الدورات لازم يكون بين دورة و48 دورة.'));
+    var phases = [];
+    for (var r = 1; r <= count; r++) {
+      phases.push({ type: 'focus', label: 'شغل — اقعد مستقيم ورجليك على الأرض', round: r, seconds: work * 60 });
+      phases.push({
+        type: 'break',
+        label: 'استراحة عين: بص لحاجة بعيدة حوالي 6 متر (20 قدم) وقوم اتحرك',
+        round: r, seconds: brk
+      });
+    }
+    var totalSeconds = phases.reduce(function (s, x) { return s + x.seconds; }, 0);
+    if (totalSeconds > 12 * 3600) err('إجمالي الجلسة أطول من 12 ساعة — قلّل الدورات.');
+    return {
+      workMinutes: work, breakSeconds: brk, cycles: count, rounds: count,
+      phases: phases, totalSeconds: totalSeconds,
+      totalWorkSeconds: work * 60 * count, totalBreakSeconds: brk * count
+    };
+  }
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -1107,12 +1499,296 @@
         return { text: lines.join('\n'),
           note: 'التوقعات تقريبية وبتفترض تدريب مناسب للمسافة — المسافات الأطول محتاجة إعداد خاص، ومتزودش الحمل فجأة. ' + HEALTH_NOTE };
       } },
+{ id: 'hiit-interval-timer', cat: 'health', name: 'مؤقّت HIIT بفترات جاهزة',
+  desc: 'تمرين فترات عالية الشدة بأنماط جاهزة (تاباتا وكلاسيك ومبتدئ) أو مخصص، مع إحماء وتهدئة وعدّاد بصري. حساب تقريبي إرشادي، مش نصيحة طبية.',
+  keywords: 'hiit interval timer tabata workout high intensity مؤقت هيت فترات تاباتا تمرين شدة عالية',
+  fields: [SEL('preset', 'نمط التمرين', [
+      OPT('tabata', 'تاباتا Tabata (20/10 × 8)'),
+      OPT('classic', 'كلاسيك (40/20 × 10)'),
+      OPT('beginner', 'مبتدئ (30/30 × 6)'),
+      OPT('custom', 'مخصص (اكتب الثواني تحت)')], 'tabata'),
+    F('work', 'ثواني الشغل (للمخصص بس)', 'number', { value: 40, min: 5, max: 600 }),
+    F('rest', 'ثواني الراحة (للمخصص بس)', 'number', { value: 20, min: 0, max: 600 }),
+    F('rounds', 'عدد الجولات (للمخصص بس)', 'number', { value: 8, min: 1, max: 100 }),
+    F('warmup', 'ثواني الإحماء', 'number', { value: 60, min: 0, max: 1800 }),
+    F('cooldown', 'ثواني التهدئة', 'number', { value: 60, min: 0, max: 1800 })],
+  customRun: function (ctx, v) {
+    var plan;
+    try {
+      plan = hiitPlan(v.preset, v.work, v.rest, v.rounds, v.warmup, v.cooldown);
+    } catch (e) {
+      ctx.setResult({ text: '' });
+      ctx.showError(e.message);
+      return;
+    }
+    h4TimerCustomRun(ctx, '__aiboxHiitTimer', plan, function (status) {
+      return status + '\n' +
+        'النمط: ' + plan.presetLabel + ' — شغل فعلي ' + hClock(plan.totalWorkSeconds) +
+        ' من إجمالي ' + hClock(plan.totalSeconds) + ' (نسبة الشغل ' + fmt(plan.workRatioPercent, 0) + '%)\n' +
+        'HIIT مجهود عالي — لو عندك مشاكل قلب أو ضغط أو مفاصل، أو حسيت بدوخة أو وجع صدر، وقّف وراجع طبيب. ' + HEALTH_NOTE;
+    }, 'المؤقّت جاهز — سخّن كويس واضغط «ابدأ».');
+  } },
+{ id: 'daily-fiber-calculator', cat: 'health', name: 'حاسبة الألياف اليومية',
+  desc: 'هدف الألياف اليومي التقريبي حسب عمرك وجنسك وسعراتك (14 جم لكل 1,000 سعرة)، والفجوة بينه وبين أكلك الحالي. حساب تقريبي إرشادي، مش نصيحة طبية.',
+  keywords: 'daily fiber calculator grams intake الياف يومية جرام هدف غذاء هضم',
+  fields: [SEL('sex', 'الجنس', [OPT('male', 'رجل'), OPT('female', 'ست')], 'male'),
+    F('age', 'العمر بالسنين', 'number', { value: 35, min: 18, max: 100 }),
+    F('calories', 'سعراتك اليومية (اختياري)', 'number', { value: 2200, step: 'any' }),
+    F('currentFiber', 'أليافك الحالية في اليوم بالجرام (اختياري)', 'number', { value: 15, step: 'any' })],
+  run: function (v) {
+    var r = dailyFiberCalc(v.sex, v.age, v.calories, v.currentFiber);
+    var lines = [
+      'هدف الألياف المرجعي لعمرك وجنسك: حوالي ' + fmt(r.referenceGrams, 0) + ' جم/يوم'
+    ];
+    if (r.byCaloriesGrams != null) {
+      lines.push('وبحساب سعراتك (' + fmt(r.calories, 0) + ' سعرة × 14 جم/1,000): حوالي ' +
+        fmt(r.byCaloriesGrams, 0) + ' جم/يوم');
+    }
+    lines.push('هدف عملي: حوالي ' + fmt(r.targetGrams, 0) + ' جم ألياف في اليوم');
+    if (r.percentOfTarget != null) {
+      lines.push('------------------------');
+      lines.push('أكلك الحالي ' + fmt(r.currentGrams, 0) + ' جم = ' + fmt(r.percentOfTarget, 0) +
+        '% من الهدف' + (r.gapGrams > 0 ? ' — ناقصك حوالي ' + fmt(r.gapGrams, 0) + ' جم' : ' — وصلت للهدف'));
+    }
+    return { text: lines.join('\n'),
+      note: 'زوّد الألياف بالتدريج ومعاها مية كفاية عشان متتعبش بطنك. مصادر سهلة: خضار وبقول وشوفان وعيش بلدي وفاكهة بقشرها. ' + HEALTH_NOTE };
+  } },
+{ id: 'added-sugar-calculator', cat: 'health', name: 'حاسبة السكر المضاف',
+  desc: 'سكرك المضاف اليومي بالجرام والمعلقة ونسبته من سعراتك، ومقارنته بإرشاد منظمة الصحة العالمية (أقل من 10%، والمثالي 5%). حساب تقريبي إرشادي، مش نصيحة طبية.',
+  keywords: 'added sugar calculator grams teaspoons who limit سكر مضاف جرام معلقة حد يومي منظمة الصحة',
+  fields: [SEL('sex', 'الجنس', [OPT('male', 'رجل'), OPT('female', 'ست')], 'male'),
+    F('calories', 'سعراتك اليومية', 'number', { value: 2200, step: 'any' }),
+    F('sugarGrams', 'سكر مضاف خدته النهارده بالجرام', 'number', { value: 50, step: 'any',
+      hint: 'من ملصقات الأكل والمشروبات — المعلقة الصغيرة حوالي 4 جم' })],
+  run: function (v) {
+    var r = addedSugarCalc(v.sex, v.calories, v.sugarGrams);
+    return { text: 'سكر مضاف: ' + fmt(r.sugarGrams, 0) + ' جم ≈ ' + fmt(r.teaspoons, 1) +
+      ' معلقة صغيرة = ' + fmt(r.sugarKcal, 0) + ' سعرة (' + fmt(r.percentOfCalories, 1) +
+      '% من سعراتك)\n' +
+      '------------------------\n' +
+      'الحالة: ' + r.level + '\n' +
+      'الحد الإرشادي (10% من سعراتك): ' + fmt(r.whoLimitGrams, 0) + ' جم — المثالي (5%): ' +
+      fmt(r.whoIdealGrams, 0) + ' جم\n' +
+      'الحد الشائع المتداول: حوالي ' + fmt(r.commonGuideGrams, 0) + ' جم/يوم' +
+      (r.overWhoLimitGrams > 0 ? '\nعدّيت الحد الإرشادي بـ' + fmt(r.overWhoLimitGrams, 0) + ' جم' : ''),
+      note: 'السكر المضاف مش شامل سكر الفاكهة واللبن الطبيعي. المشروبات المحلاة أكبر مصدر خفي عادة. مرضى السكر يراجعوا طبيبهم. ' + HEALTH_NOTE };
+  } },
+{ id: 'habit-tracker-local', cat: 'health', name: 'تتبع عادة يومية (محلي)',
+  desc: 'سجّل عادة واحدة كل يوم وشوف سلسلتك الحالية وأطول سلسلة — البيانات على جهازك بس (localStorage) ومبتتبعتش لأي مكان. حساب تقريبي إرشادي، مش نصيحة طبية.',
+  keywords: 'habit tracker streak daily local عادة تتبع سلسلة يومي التزام محلي',
+  fields: [F('habit', 'اسم العادة', 'text', { wide: true, value: 'مشي 20 دقيقة', placeholder: 'مثال: قراءة 10 صفحات' })],
+  customRun: function (ctx, v) {
+    var KEY = 'aibox-habit-tracker-v1';
+    var habitName = String(v.habit == null ? '' : v.habit).trim().slice(0, 80);
+    while (ctx.previewEl.firstChild) ctx.previewEl.removeChild(ctx.previewEl.firstChild);
+    if (!habitName) {
+      ctx.setResult({ text: '' });
+      ctx.showError('اكتب اسم العادة الأول.');
+      return;
+    }
+    function loadStore() {
+      try {
+        var raw = localStorage.getItem(KEY);
+        var parsed = raw ? JSON.parse(raw) : {};
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      } catch (e) { return {}; }
+    }
+    function saveStore(store) {
+      try { localStorage.setItem(KEY, JSON.stringify(store)); return true; }
+      catch (e) { return false; }
+    }
+    function todayIso() {
+      var now = new Date();
+      return now.getFullYear() + '-' + (now.getMonth() + 1 < 10 ? '0' : '') + (now.getMonth() + 1) +
+        '-' + (now.getDate() < 10 ? '0' : '') + now.getDate();
+    }
+    var store = loadStore();
+    var dates = Array.isArray(store[habitName]) ? store[habitName] : [];
+    var stats;
+    try {
+      stats = habitStreakCalc(dates, todayIso());
+    } catch (e) {
+      ctx.setResult({ text: '' });
+      ctx.showError(e.message);
+      return;
+    }
+    var box = ctx.el('div', 'tools-preview');
+    box.style.textAlign = 'center';
+    box.style.padding = '18px 12px';
+    box.style.borderRadius = '14px';
+    var titleEl = ctx.el('div', null, habitName);
+    titleEl.style.fontSize = '20px';
+    titleEl.style.fontWeight = '800';
+    var streakEl = ctx.el('div', null, '');
+    streakEl.style.fontSize = '40px';
+    streakEl.style.fontWeight = '800';
+    streakEl.setAttribute('aria-live', 'polite');
+    var detailEl = ctx.el('div', null, '');
+    var controls = ctx.el('div', null, '');
+    controls.style.display = 'flex';
+    controls.style.gap = '8px';
+    controls.style.justifyContent = 'center';
+    controls.style.marginTop = '12px';
+    controls.style.flexWrap = 'wrap';
+    var toggleBtn = ctx.el('button', 'btn', '');
+    toggleBtn.type = 'button';
+    var clearBtn = ctx.el('button', 'btn btn-ghost', 'مسح سجل العادة دي');
+    clearBtn.type = 'button';
+    controls.appendChild(toggleBtn);
+    controls.appendChild(clearBtn);
+    box.appendChild(titleEl);
+    box.appendChild(streakEl);
+    box.appendChild(detailEl);
+    box.appendChild(controls);
+    ctx.previewEl.appendChild(box);
+
+    function summaryText(s) {
+      return 'العادة: ' + habitName + '\n' +
+        'النهارده (' + s.todayIso + '): ' + (s.doneToday ? 'اتسجلت ✓' : 'لسه متسجلتش') + '\n' +
+        'السلسلة الحالية: ' + s.currentStreak + ' يوم — أطول سلسلة: ' + s.longestStreak + ' يوم\n' +
+        'آخر 7 أيام: ' + s.last7Days + '/7 — آخر 30 يوم: ' + s.last30Days + '/30 — إجمالي أيام مسجلة: ' + s.totalDays + '\n' +
+        'البيانات محفوظة على جهازك بس ومبتتبعتش لأي مكان. ' + HEALTH_NOTE;
+    }
+    function render(s) {
+      streakEl.textContent = s.currentStreak + ' يوم';
+      detailEl.textContent = s.doneToday
+        ? 'سجلت النهارده — كمّل بكره عشان السلسلة تكبر'
+        : 'لسه مسجلتش النهارده';
+      toggleBtn.textContent = s.doneToday ? 'إلغاء تسجيل النهارده' : 'سجّل النهارده ✓';
+      ctx.setResult({ text: summaryText(s) });
+    }
+    toggleBtn.addEventListener('click', function () {
+      var fresh = loadStore();
+      var list = Array.isArray(fresh[habitName]) ? fresh[habitName].slice() : [];
+      var today = todayIso();
+      var idx = list.indexOf(today);
+      if (idx >= 0) list.splice(idx, 1); else list.push(today);
+      fresh[habitName] = list;
+      if (!saveStore(fresh)) {
+        ctx.showError('مش قادر أحفظ على الجهاز — المتصفح مانع التخزين المحلي غالبًا.');
+        return;
+      }
+      render(habitStreakCalc(list, today));
+    });
+    clearBtn.addEventListener('click', function () {
+      var fresh = loadStore();
+      delete fresh[habitName];
+      if (!saveStore(fresh)) {
+        ctx.showError('مش قادر أمسح من الجهاز — المتصفح مانع التخزين المحلي غالبًا.');
+        return;
+      }
+      render(habitStreakCalc([], todayIso()));
+    });
+    render(stats);
+  } },
+{ id: 'resting-heart-rate-check', cat: 'health', name: 'تقييم نبض الراحة الإرشادي',
+  desc: 'نبض راحتك في أي نطاق إرشادي عام للبالغين، مع أقصى نبض متوقع واحتياطي النبض — من غير أي تشخيص. حساب تقريبي إرشادي، مش نصيحة طبية.',
+  keywords: 'resting heart rate check bpm band fitness نبض راحة تقييم قلب لياقة نبضة',
+  fields: [F('age', 'العمر بالسنين', 'number', { value: 35, min: 18, max: 100 }),
+    F('restingBpm', 'نبض الراحة (نبضة/دقيقة)', 'number', { value: 68, min: 30, max: 160,
+      hint: 'قيسه الصبح وانت لسه في السرير قبل ما تقوم' })],
+  run: function (v) {
+    var r = restingHeartRateCalc(v.age, v.restingBpm);
+    return { text: 'نبض راحتك: ' + fmt(r.restingBpm, 0) + ' نبضة/دقيقة — النطاق الإرشادي: ' + r.band + '\n' +
+      r.bandNote + '\n' +
+      '------------------------\n' +
+      'أقصى نبض متوقع لعمرك (220 - العمر): حوالي ' + fmt(r.maxHrEstimate, 0) + ' نبضة/دقيقة\n' +
+      'احتياطي النبض: ' + fmt(r.reserve, 0) + ' نبضة/دقيقة',
+      note: 'النطاقات عامة وبتتأثر بالعمر والجنس والأدوية والكافيين والنوم — قياس واحد مش حكم، والتغير المفاجئ أو الأعراض تستاهل طبيب. ' + HEALTH_NOTE };
+  } },
+{ id: 'meal-plan-template', cat: 'health', name: 'قالب وجبات بسعرات يدوية',
+  desc: 'قسّم سعراتك اليومية اللي تكتبها بنفسك على وجبات قالب جاهز، مع جرامات البروتين والكربوهيدرات والدهون لكل وجبة. حساب تقريبي إرشادي، مش نصيحة طبية.',
+  keywords: 'meal plan template calories meals macros قالب وجبات سعرات تقسيم فطار غدا عشا سناك',
+  fields: [F('calories', 'سعراتك اليومية المستهدفة', 'number', { value: 2200, step: 'any',
+      hint: 'احسبها بأداة TDEE أو اكتب هدفك بنفسك' }),
+    SEL('pattern', 'قالب الوجبات', [
+      OPT('three', '3 وجبات رئيسية'),
+      OPT('three-snack', '3 وجبات + سناك'),
+      OPT('five-small', '5 وجبات صغيرة')], 'three-snack'),
+    SEL('macroPreset', 'توزيع الماكروز', [
+      OPT('balanced', 'متوازن 30/40/30'),
+      OPT('high-protein', 'عالي البروتين 40/30/30'),
+      OPT('low-carb', 'قليل الكربوهيدرات 30/20/50'),
+      OPT('keto', 'كيتو 20/5/75')], 'balanced')],
+  run: function (v) {
+    var r = mealPlanTemplateCalc(v.calories, v.pattern, v.macroPreset);
+    var lines = ['سعراتك: ' + fmt(r.calories, 0) + ' سعرة — ' + r.patternLabel +
+      ' — ماكروز: ' + r.macroLabel, '------------------------'];
+    r.meals.forEach(function (meal) {
+      lines.push(meal.name + ' (' + fmt(meal.percent, 0) + '%): ' + fmt(meal.calories, 0) +
+        ' سعرة — بروتين ' + fmt(meal.proteinGrams, 0) + ' جم، كربوهيدرات ' +
+        fmt(meal.carbsGrams, 0) + ' جم، دهون ' + fmt(meal.fatGrams, 0) + ' جم');
+    });
+    lines.push('------------------------');
+    lines.push('إجمالي اليوم: بروتين ' + fmt(r.proteinGrams, 0) + ' جم، كربوهيدرات ' +
+      fmt(r.carbsGrams, 0) + ' جم، دهون ' + fmt(r.fatGrams, 0) + ' جم');
+    return { text: lines.join('\n'),
+      note: 'ده قالب أرقام بس، مش خطة أكل — اختيارات الأكل والحصص الفعلية حسب ذوقك وحالتك، وأخصائي تغذية يظبطها عليك. ' + HEALTH_NOTE };
+  } },
+{ id: 'vo2-max-cooper-test', cat: 'health', name: 'تقدير VO2 Max باختبار كوبر',
+  desc: 'قدّر أقصى استهلاك أكسجين VO2 Max من المسافة اللي جريتها في 12 دقيقة بمعادلة كوبر التقريبية. حساب تقريبي إرشادي، مش نصيحة طبية.',
+  keywords: 'vo2 max cooper test 12 minute run fitness اكسجين كوبر اختبار جري لياقة قلبية',
+  fields: [F('distanceMeters', 'المسافة في 12 دقيقة بالمتر', 'number', { value: 2400, step: 'any',
+      hint: 'اجري بأقصى مجهود ثابت تقدر تكمل بيه 12 دقيقة على تراك أو طريق مستوٍ' }),
+    F('age', 'العمر بالسنين', 'number', { value: 35, min: 13, max: 100 }),
+    SEL('sex', 'الجنس', [OPT('male', 'رجل'), OPT('female', 'ست')], 'male')],
+  run: function (v) {
+    var r = vo2MaxCooperCalc(v.distanceMeters, v.age, v.sex);
+    return { text: 'جريت ' + fmt(r.distanceMeters, 0) + ' متر في 12 دقيقة (سرعة ' +
+      fmt(r.speedKmh, 1) + ' كم/ساعة، بيس ' + fmt(r.paceMinPerKm, 1) + ' دقيقة/كم)\n' +
+      '------------------------\n' +
+      'VO2 Max التقديري: حوالي ' + fmt(r.vo2Max, 1) + ' مل/كجم/دقيقة — تصنيف عام تقريبي: ' + r.category,
+      note: 'معادلة كوبر تقديرية وتصنيفاتها بتختلف بالعمر والجنس ومستوى التدريب — اختبار أقصى مجهود، فمتعملوش من غير إحماء ولو عندك مشاكل قلب راجع طبيب الأول. ' + HEALTH_NOTE };
+  } },
+{ id: 'backpack-load-check', cat: 'health', name: 'وزن الشنطة والحمل الآمن الإرشادي',
+  desc: 'وزن شنطتك كنسبة من وزن جسمك ومقارنته بنطاقات إرشادية شائعة لشنط المدرسة واليومية والمشي الطويل. حساب تقريبي إرشادي، مش نصيحة طبية.',
+  keywords: 'backpack load weight safe percent body شنطة وزن حمل امن مدرسة ظهر نسبة جسم',
+  fields: [F('bodyWeight', 'وزن الجسم بالكيلو', 'number', { value: 40, step: 'any' }),
+    F('bagWeight', 'وزن الشنطة بالكيلو', 'number', { value: 6, step: 'any' }),
+    SEL('type', 'نوع الحمل', [
+      OPT('school', 'شنطة مدرسة'),
+      OPT('daily', 'شنطة يومية / لابتوب'),
+      OPT('hiking', 'حقيبة مشي طويل / سفر')], 'school')],
+  run: function (v) {
+    var r = backpackLoadCalc(v.bodyWeight, v.bagWeight, v.type);
+    return { text: r.typeLabel + ': شنطة ' + fmt(r.bagWeightKg, 1) + ' كيلو على جسم ' +
+      fmt(r.bodyWeightKg, 1) + ' كيلو = ' + fmt(r.percentOfBodyWeight, 1) + '% من وزن الجسم\n' +
+      'الحالة: ' + r.level + '\n' +
+      '------------------------\n' +
+      'النطاق المريح الإرشادي: لحد ' + fmt(r.idealPercent, 0) + '% (' + fmt(r.idealMaxKg, 1) + ' كيلو)\n' +
+      'الحد الإرشادي الأقصى: ' + fmt(r.maxPercent, 0) + '% (' + fmt(r.guideMaxKg, 1) + ' كيلو)' +
+      (r.excessKg > 0 ? '\nمحتاج تخفف حوالي ' + fmt(r.excessKg, 1) + ' كيلو عشان توصل للحد الإرشادي' : ''),
+      note: 'النسب إرشادية شائعة وبتختلف بالقوة والمسافة وطريقة الحمل — شنطة بحزامين وحزام وسط وأتقل حاجة قريبة من الضهر بتفرق. ألم ضهر مستمر يستاهل طبيب. ' + HEALTH_NOTE };
+  } },
+{ id: 'eye-break-20-20-20', cat: 'health', name: 'استراحات عين ووضعية 20-20-20',
+  desc: 'مؤقّت قاعدة 20-20-20: كل 20 دقيقة شغل بص 20 ثانية لحاجة على بعد 20 قدم (6 متر)، مع تذكير بالوضعية والحركة. حساب تقريبي إرشادي، مش نصيحة طبية.',
+  keywords: 'eye break 20-20-20 posture screen timer استراحة عين وضعية جلوس شاشة مؤقت حركة',
+  fields: [F('workMinutes', 'دقايق الشغل قبل الاستراحة', 'number', { value: 20, min: 1, max: 120 }),
+    F('breakSeconds', 'ثواني استراحة العين', 'number', { value: 20, min: 5, max: 600 }),
+    F('cycles', 'عدد الدورات', 'number', { value: 6, min: 1, max: 48 })],
+  customRun: function (ctx, v) {
+    var plan;
+    try {
+      plan = eyeBreakPlan(v.workMinutes, v.breakSeconds, v.cycles);
+    } catch (e) {
+      ctx.setResult({ text: '' });
+      ctx.showError(e.message);
+      return;
+    }
+    h4TimerCustomRun(ctx, '__aiboxEyeBreakTimer', plan, function (status) {
+      return status + '\n' +
+        'الخطة: ' + plan.cycles + ' دورات × ' + plan.workMinutes + ' دقيقة شغل و' +
+        plan.breakSeconds + ' ثانية استراحة عين — إجمالي ' + hClock(plan.totalSeconds) + '\n' +
+        'في الاستراحة: بص لحاجة بعيدة حوالي 6 متر، رمّش كويس، وقوم اتحرك ومدّ رقبتك وكتافك. ' + HEALTH_NOTE;
+    }, 'المؤقّت جاهز — ظبط قعدتك واضغط «ابدأ».');
+  } },
     /*__MORE_TOOLS__*/
   ];
 
   return { cat: 'health', TOOLS: TOOLS, logic: {
     tdeeCalc, idealWeightCalc, dailyWaterCalc, sleepScheduleCalc, targetHeartRateCalc, bodyFatEstimate, stepsCalorieEstimate, workoutIntervalPlan
 , sleepCycleCalc, foodCaloriesCalc, breathingPlan, caffeineCalc, stepsDistanceConvert, proteinIntakeCalc, macroSplitCalc, oneRepMaxCalc, runningPaceCalc
+, hiitPlan, dailyFiberCalc, addedSugarCalc, habitStreakCalc, restingHeartRateCalc, mealPlanTemplateCalc, vo2MaxCooperCalc, backpackLoadCalc, eyeBreakPlan
     /*__MORE_LOGIC_EXPORT__*/
   } };
 });

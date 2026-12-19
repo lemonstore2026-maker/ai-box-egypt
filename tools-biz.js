@@ -1243,6 +1243,847 @@
       range95: [Math.max(0, totalExpected - 2 * totalSd), totalExpected + 2 * totalSd]
     };
   }
+  /* ================= batch 400: biz ================= */
+
+  /* ---- QR code generator: byte-mode encoder written from scratch ----
+     Versions 1-10, EC levels L/M/Q/H, UTF-8 payload, mask chosen by the
+     four standard penalty rules. Everything runs locally; the payload
+     (including a Wi-Fi password) never leaves the device. */
+  var QR_EC_TABLE = {
+    /* version -> level -> [ecCodewordsPerBlock, [[blocks, dataCwPerBlock], ...]] */
+    1: { L: [7, [[1, 19]]], M: [10, [[1, 16]]], Q: [13, [[1, 13]]], H: [17, [[1, 9]]] },
+    2: { L: [10, [[1, 34]]], M: [16, [[1, 28]]], Q: [22, [[1, 22]]], H: [28, [[1, 16]]] },
+    3: { L: [15, [[1, 55]]], M: [26, [[1, 44]]], Q: [18, [[2, 17]]], H: [22, [[2, 13]]] },
+    4: { L: [20, [[1, 80]]], M: [18, [[2, 32]]], Q: [26, [[2, 24]]], H: [16, [[4, 9]]] },
+    5: { L: [26, [[1, 108]]], M: [24, [[2, 43]]], Q: [18, [[2, 15], [2, 16]]], H: [22, [[2, 11], [2, 12]]] },
+    6: { L: [18, [[2, 68]]], M: [16, [[4, 27]]], Q: [24, [[4, 19]]], H: [28, [[4, 15]]] },
+    7: { L: [20, [[2, 78]]], M: [18, [[4, 31]]], Q: [18, [[2, 14], [4, 15]]], H: [26, [[4, 13], [1, 14]]] },
+    8: { L: [24, [[2, 97]]], M: [22, [[2, 38], [2, 39]]], Q: [22, [[4, 18], [2, 19]]], H: [26, [[4, 14], [2, 15]]] },
+    9: { L: [30, [[2, 116]]], M: [22, [[3, 36], [2, 37]]], Q: [20, [[4, 16], [4, 17]]], H: [24, [[4, 12], [4, 13]]] },
+    10: { L: [18, [[2, 68], [2, 69]]], M: [26, [[4, 43], [1, 44]]], Q: [24, [[6, 19], [2, 20]]], H: [28, [[6, 15], [2, 16]]] }
+  };
+  var QR_ALIGN_CENTERS = {
+    1: [], 2: [6, 18], 3: [6, 22], 4: [6, 26], 5: [6, 30], 6: [6, 34],
+    7: [6, 22, 38], 8: [6, 24, 42], 9: [6, 26, 46], 10: [6, 28, 50]
+  };
+  var QR_REMAINDER_BITS = { 1: 0, 2: 7, 3: 7, 4: 7, 5: 7, 6: 7, 7: 0, 8: 0, 9: 0, 10: 0 };
+  var QR_FORMAT_EC_BITS = { L: 1, M: 0, Q: 3, H: 2 };
+
+  var QR_GF_EXP = [], QR_GF_LOG = [];
+  (function qrInitGf() {
+    var x = 1;
+    for (var i = 0; i < 255; i++) {
+      QR_GF_EXP[i] = x; QR_GF_LOG[x] = i;
+      x <<= 1;
+      if (x & 0x100) x ^= 0x11d;
+    }
+    for (var j = 255; j < 512; j++) QR_GF_EXP[j] = QR_GF_EXP[j - 255];
+  })();
+  function qrGfMul(a, b) {
+    if (a === 0 || b === 0) return 0;
+    return QR_GF_EXP[QR_GF_LOG[a] + QR_GF_LOG[b]];
+  }
+  function qrRsGenerator(degree) {
+    var poly = [1];
+    for (var i = 0; i < degree; i++) {
+      var next = new Array(poly.length + 1).fill(0);
+      for (var j = 0; j < poly.length; j++) {
+        next[j] ^= qrGfMul(poly[j], QR_GF_EXP[i]); /* multiply by (x - a^i) */
+        next[j + 1] ^= poly[j];
+      }
+      poly = next;
+    }
+    return poly; /* coefficients low-degree first, leading 1 last */
+  }
+  function qrRsRemainder(data, ecLen) {
+    var gen = qrRsGenerator(ecLen); /* gen[ecLen] === 1 */
+    var rem = new Array(ecLen).fill(0);
+    data.forEach(function (byte) {
+      var factor = byte ^ rem.shift();
+      rem.push(0);
+      if (factor !== 0) {
+        for (var i = 0; i < ecLen; i++) rem[i] ^= qrGfMul(gen[ecLen - 1 - i], factor);
+      }
+    });
+    return rem;
+  }
+  function qrUtf8Bytes(text) {
+    var bytes = [];
+    for (var i = 0; i < text.length; i++) {
+      var cp = text.codePointAt(i);
+      if (cp > 0xffff) i++;
+      if (cp < 0x80) bytes.push(cp);
+      else if (cp < 0x800) bytes.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
+      else if (cp < 0x10000) bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+      else bytes.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+    }
+    return bytes;
+  }
+  function qrDataCapacity(version, ecLevel) {
+    var groups = QR_EC_TABLE[version][ecLevel][1];
+    return groups.reduce(function (s, g) { return s + g[0] * g[1]; }, 0);
+  }
+  function qrEncodeCodewords(bytes, version, ecLevel) {
+    var capacity = qrDataCapacity(version, ecLevel);
+    var bits = [];
+    function pushBits(value, length) {
+      for (var i = length - 1; i >= 0; i--) bits.push((value >>> i) & 1);
+    }
+    pushBits(0x4, 4); /* byte mode */
+    pushBits(bytes.length, version >= 10 ? 16 : 8);
+    bytes.forEach(function (b) { pushBits(b, 8); });
+    var capBits = capacity * 8;
+    var terminator = Math.min(4, capBits - bits.length);
+    for (var t = 0; t < terminator; t++) bits.push(0);
+    while (bits.length % 8 !== 0) bits.push(0);
+    var data = [];
+    for (var i = 0; i < bits.length; i += 8) {
+      var byte = 0;
+      for (var j = 0; j < 8; j++) byte = (byte << 1) | bits[i + j];
+      data.push(byte);
+    }
+    var padBytes = [0xec, 0x11], p = 0;
+    while (data.length < capacity) data.push(padBytes[p++ % 2]);
+    /* split into blocks, compute EC per block, interleave */
+    var spec = QR_EC_TABLE[version][ecLevel];
+    var ecLen = spec[0], blocks = [], offset = 0;
+    spec[1].forEach(function (group) {
+      for (var b = 0; b < group[0]; b++) {
+        var blockData = data.slice(offset, offset + group[1]);
+        offset += group[1];
+        blocks.push({ data: blockData, ec: qrRsRemainder(blockData, ecLen) });
+      }
+    });
+    var out = [];
+    var maxData = Math.max.apply(null, blocks.map(function (b) { return b.data.length; }));
+    for (var d = 0; d < maxData; d++) {
+      blocks.forEach(function (b) { if (d < b.data.length) out.push(b.data[d]); });
+    }
+    for (var e = 0; e < ecLen; e++) {
+      blocks.forEach(function (b) { out.push(b.ec[e]); });
+    }
+    return out;
+  }
+  function qrFormatBits(ecLevel, mask) {
+    var data = (QR_FORMAT_EC_BITS[ecLevel] << 3) | mask;
+    var rem = data;
+    for (var i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
+    return ((data << 10) | rem) ^ 0x5412;
+  }
+  function qrVersionBits(version) {
+    var rem = version;
+    for (var i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >>> 11) * 0x1f25);
+    return (version << 12) | rem;
+  }
+  function qrMaskBit(mask, r, c) {
+    switch (mask) {
+      case 0: return (r + c) % 2 === 0;
+      case 1: return r % 2 === 0;
+      case 2: return c % 3 === 0;
+      case 3: return (r + c) % 3 === 0;
+      case 4: return (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0;
+      case 5: return (r * c) % 2 + (r * c) % 3 === 0;
+      case 6: return ((r * c) % 2 + (r * c) % 3) % 2 === 0;
+      case 7: return ((r + c) % 2 + (r * c) % 3) % 2 === 0;
+    }
+    return false;
+  }
+  function qrPenalty(m) {
+    var size = m.length, penalty = 0, r, c, run, color;
+    function linePenalty(line) {
+      var p = 0, runLen = 1;
+      for (var i = 1; i < line.length; i++) {
+        if (line[i] === line[i - 1]) runLen++;
+        else { if (runLen >= 5) p += runLen - 2; runLen = 1; }
+      }
+      if (runLen >= 5) p += runLen - 2;
+      return p;
+    }
+    for (r = 0; r < size; r++) {
+      penalty += linePenalty(m[r]);
+      var col = [];
+      for (c = 0; c < size; c++) col.push(m[c][r]);
+      penalty += linePenalty(col);
+    }
+    for (r = 0; r < size - 1; r++) {
+      for (c = 0; c < size - 1; c++) {
+        if (m[r][c] === m[r][c + 1] && m[r][c] === m[r + 1][c] && m[r][c] === m[r + 1][c + 1]) penalty += 3;
+      }
+    }
+    var patA = [1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0];
+    var patB = [0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1];
+    function matchesAt(line, i, pat) {
+      for (var k = 0; k < 11; k++) if (line[i + k] !== pat[k]) return false;
+      return true;
+    }
+    for (r = 0; r < size; r++) {
+      var colLine = [];
+      for (c = 0; c < size; c++) colLine.push(m[c][r]);
+      for (c = 0; c + 11 <= size; c++) {
+        if (matchesAt(m[r], c, patA) || matchesAt(m[r], c, patB)) penalty += 40;
+        if (matchesAt(colLine, c, patA) || matchesAt(colLine, c, patB)) penalty += 40;
+      }
+    }
+    var dark = 0;
+    m.forEach(function (row) { row.forEach(function (v) { dark += v; }); });
+    var percent = dark * 100 / (size * size);
+    penalty += Math.floor(Math.abs(percent - 50) / 5) * 10;
+    return penalty;
+  }
+  function qrBuildMatrix(codewords, version, ecLevel, mask) {
+    var size = version * 4 + 17;
+    var m = [], reserved = [];
+    for (var i = 0; i < size; i++) {
+      m.push(new Array(size).fill(0));
+      reserved.push(new Array(size).fill(false));
+    }
+    function set(r, c, v) { m[r][c] = v; reserved[r][c] = true; }
+    function finder(top, left) {
+      for (var dr = -1; dr <= 7; dr++) {
+        for (var dc = -1; dc <= 7; dc++) {
+          var r = top + dr, c = left + dc;
+          if (r < 0 || r >= size || c < 0 || c >= size) continue;
+          var dist = Math.max(Math.abs(dr - 3), Math.abs(dc - 3));
+          set(r, c, dist !== 2 && dist !== 4 ? 1 : 0);
+        }
+      }
+    }
+    finder(0, 0); finder(0, size - 7); finder(size - 7, 0);
+    for (var t = 8; t < size - 8; t++) {
+      set(6, t, t % 2 === 0 ? 1 : 0);
+      set(t, 6, t % 2 === 0 ? 1 : 0);
+    }
+    var centers = QR_ALIGN_CENTERS[version];
+    centers.forEach(function (cr) {
+      centers.forEach(function (cc) {
+        var first = centers[0], last = centers[centers.length - 1];
+        if ((cr === first && cc === first) || (cr === first && cc === last) ||
+            (cr === last && cc === first)) return; /* overlaps a finder pattern */
+        for (var dr = -2; dr <= 2; dr++) {
+          for (var dc = -2; dc <= 2; dc++) {
+            set(cr + dr, cc + dc, Math.max(Math.abs(dr), Math.abs(dc)) !== 1 ? 1 : 0);
+          }
+        }
+      });
+    });
+    /* reserve format-info cells (values written after masking) */
+    for (var f = 0; f < 9; f++) {
+      if (!reserved[8][f]) set(8, f, 0);
+      if (!reserved[f][8]) set(f, 8, 0);
+    }
+    for (var f2 = 0; f2 < 8; f2++) {
+      set(8, size - 1 - f2, 0);
+      set(size - 1 - f2, 8, 0);
+    }
+    set(size - 8, 8, 1); /* dark module */
+    if (version >= 7) {
+      var vbits = qrVersionBits(version);
+      for (var vb = 0; vb < 18; vb++) {
+        var bit = (vbits >>> vb) & 1;
+        set(Math.floor(vb / 3), size - 11 + (vb % 3), bit);
+        set(size - 11 + (vb % 3), Math.floor(vb / 3), bit);
+      }
+    }
+    /* data placement: two-column zigzag from bottom-right, skipping column 6 */
+    var bits = [];
+    codewords.forEach(function (byte) {
+      for (var b = 7; b >= 0; b--) bits.push((byte >>> b) & 1);
+    });
+    for (var rb = 0; rb < QR_REMAINDER_BITS[version]; rb++) bits.push(0);
+    var idx = 0, upward = true;
+    for (var col = size - 1; col > 0; col -= 2) {
+      if (col === 6) col = 5;
+      for (var step = 0; step < size; step++) {
+        var row = upward ? size - 1 - step : step;
+        for (var dc2 = 0; dc2 < 2; dc2++) {
+          var c2 = col - dc2;
+          if (reserved[row][c2]) continue;
+          var bit2 = idx < bits.length ? bits[idx++] : 0;
+          if (qrMaskBit(mask, row, c2)) bit2 ^= 1;
+          m[row][c2] = bit2;
+        }
+      }
+      upward = !upward;
+    }
+    /* format information, both copies */
+    var fmtBits = qrFormatBits(ecLevel, mask);
+    function fmtBit(i) { return (fmtBits >>> i) & 1; }
+    var positionsA = [[8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5], [8, 7], [8, 8],
+      [7, 8], [5, 8], [4, 8], [3, 8], [2, 8], [1, 8], [0, 8]];
+    positionsA.forEach(function (pos, i) { m[pos[0]][pos[1]] = fmtBit(14 - i); });
+    for (var fb = 0; fb < 7; fb++) m[size - 1 - fb][8] = fmtBit(14 - fb);
+    for (var fb2 = 0; fb2 < 8; fb2++) m[8][size - 8 + fb2] = fmtBit(7 - fb2);
+    m[size - 8][8] = 1; /* dark module stays dark */
+    return m;
+  }
+  function qrEncodeMatrix(text, ecLevel) {
+    var payload = String(text == null ? '' : text);
+    if (!payload) err('اكتب المحتوى اللي هيتحول لـQR الأول.');
+    var level = String(ecLevel || 'M').toUpperCase();
+    if (!QR_FORMAT_EC_BITS.hasOwnProperty(level)) err('اختر مستوى تصحيح الخطأ من القائمة (L أو M أو Q أو H).');
+    var bytes = qrUtf8Bytes(payload);
+    var version = 0;
+    for (var v = 1; v <= 10; v++) {
+      var headerBits = 4 + (v >= 10 ? 16 : 8);
+      if (headerBits + bytes.length * 8 <= qrDataCapacity(v, level) * 8) { version = v; break; }
+    }
+    if (!version) {
+      var maxBytes = Math.floor((qrDataCapacity(10, level) * 8 - 20) / 8);
+      err('المحتوى طويل زيادة على QR بمستوى تصحيح ' + level + ' — الحد الأقصى هنا حوالي ' +
+        fmt(maxBytes, 0) + ' بايت (الحرف العربي بياخد بايتين). قصّر النص أو اختر مستوى تصحيح أقل.');
+    }
+    var codewords = qrEncodeCodewords(bytes, version, level);
+    var best = null;
+    for (var mask = 0; mask < 8; mask++) {
+      var matrix = qrBuildMatrix(codewords, version, level, mask);
+      var score = qrPenalty(matrix);
+      if (!best || score < best.score) best = { matrix: matrix, mask: mask, score: score };
+    }
+    return {
+      payload: payload, ecLevel: level, version: version, mask: best.mask,
+      size: version * 4 + 17, modules: best.matrix, byteLength: bytes.length
+    };
+  }
+  function qrEscapeWifi(value) {
+    return String(value).replace(/([\\;,:"'])/g, '\\$1');
+  }
+  function qrPayloadBuild(type, fields) {
+    var f = fields || {};
+    if (type === 'url') {
+      var url = bizCapText(f.url, 1000, 'الرابط', true);
+      if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) url = 'https://' + url;
+      var parsed;
+      try { parsed = new URL(url); } catch (e) { err('الرابط مش صالح — اكتبه بصيغة زي example.com أو https://example.com/page'); }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        err('الرابط لازم يبدأ بـ http أو https.');
+      }
+      return parsed.href;
+    }
+    if (type === 'whatsapp') {
+      var digits = String(f.phone || '').replace(/[٠-٩]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); })
+        .replace(/\D/g, '');
+      if (digits.length < 8 || digits.length > 15) {
+        err('اكتب رقم واتساب دولي صحيح من 8 لـ15 رقم — بكود الدولة ومن غير + أو صفر في الأول، مثال: 201012345678');
+      }
+      var msg = bizCapText(f.message, 500, 'نص الرسالة', false);
+      return 'https://wa.me/' + digits + (msg ? '?text=' + encodeURIComponent(msg) : '');
+    }
+    if (type === 'wifi') {
+      var ssid = bizCapText(f.ssid, 64, 'اسم شبكة الواي فاي', true);
+      var security = String(f.security || 'WPA').toUpperCase();
+      if (['WPA', 'WEP', 'NOPASS'].indexOf(security) < 0) err('اختر نوع حماية الواي فاي من القائمة.');
+      var password = bizCapText(f.password, 128, 'باسورد الواي فاي', false);
+      if (security !== 'NOPASS' && !password) err('اكتب باسورد الواي فاي، أو اختر «من غير باسورد» لو الشبكة مفتوحة.');
+      var payload = 'WIFI:T:' + security + ';S:' + qrEscapeWifi(ssid) + ';';
+      if (security !== 'NOPASS') payload += 'P:' + qrEscapeWifi(password) + ';';
+      if (f.hidden) payload += 'H:true;';
+      return payload + ';';
+    }
+    if (type === 'text') return bizCapText(f.text, 2000, 'النص', true);
+    err('اختر نوع محتوى الـQR من القائمة.');
+  }
+  function qrCustomRun(ctx, v) {
+    var payload = qrPayloadBuild(v.type, v);
+    var qr = qrEncodeMatrix(payload, v.ecLevel);
+    var quiet = 4, scale = Math.max(4, Math.floor(760 / (qr.size + quiet * 2)));
+    var px = (qr.size + quiet * 2) * scale;
+    var canvas = document.createElement('canvas');
+    canvas.width = px; canvas.height = px;
+    var c = canvas.getContext('2d');
+    c.fillStyle = '#ffffff'; c.fillRect(0, 0, px, px);
+    c.fillStyle = '#000000';
+    for (var r = 0; r < qr.size; r++) {
+      for (var col = 0; col < qr.size; col++) {
+        if (qr.modules[r][col]) c.fillRect((col + quiet) * scale, (r + quiet) * scale, scale, scale);
+      }
+    }
+    ctx.canvasToResult(canvas, 'image/png', '-qr', null,
+      'المحتوى: ' + payload + '\nإصدار QR رقم ' + qr.version + ' (' + qr.size + '×' + qr.size +
+      ' مربع) بمستوى تصحيح خطأ ' + qr.ecLevel + '. اتولّد محليًا على جهازك — جرّب مسحه بكاميرا الموبايل قبل الطباعة أو النشر.');
+  }
+
+
+  function bizLines(text, what, maxLines, example) {
+    var raw = String(text == null ? '' : text);
+    if (!raw.trim()) err('اكتب ' + what + ' الأول — كل عنصر في سطر. مثال: ' + example);
+    if (raw.length > 20000) err(what + ' طويل زيادة — الحد الأقصى 20,000 حرف.');
+    var lines = raw.split(/\r?\n/).map(function (l) { return l.trim(); })
+      .filter(function (l) { return l !== ''; });
+    if (lines.length > (maxLines || 50)) err('عدد الأسطر كبير زيادة — الحد الأقصى ' + (maxLines || 50) + ' سطر.');
+    return lines;
+  }
+  function bizSplitLine(line) {
+    return line.split(/[,،|؛;\t]/).map(function (p) { return p.trim(); });
+  }
+  function bizMoney(v, what, min) {
+    return bizRange(bizNum(v, what), min == null ? 0 : min, 1000000000000,
+      'خانة «' + what + '» لازم تكون رقمًا ' + ((min || 0) > 0 ? 'أكبر من صفر' : 'صفر أو أكتر') + '.');
+  }
+  function bizPct(v, what, max) {
+    return bizRange(bizNum(v, what), 0, max == null ? 100 : max,
+      'خانة «' + what + '» لازم تكون بين 0 و' + (max == null ? 100 : max) + '%.');
+  }
+
+  function saasPricingCalc(plansText, fixedMonthlyCosts, annualDiscountPercent) {
+    var lines = bizLines(plansText, 'خطط الاشتراك', 20, 'الأساسية, 99, 500, 20');
+    var fixed = bizRange(bizOptNum(fixedMonthlyCosts, 'التكاليف الثابتة الشهرية', 0), 0, 1000000000000,
+      'التكاليف الثابتة الشهرية لازم تكون صفر أو أكتر.');
+    var annualDiscount = bizRange(bizOptNum(annualDiscountPercent, 'خصم الدفع السنوي', 0), 0, 90,
+      'خصم الدفع السنوي لازم يكون بين 0 و90%.');
+    var plans = lines.map(function (line, idx) {
+      var parts = bizSplitLine(line);
+      if (parts.length !== 4) {
+        err('السطر ' + (idx + 1) + ': الصيغة «اسم الخطة, السعر الشهري, عدد المشتركين, تكلفة خدمة المشترك شهريًا». مثال: الأساسية, 99, 500, 20');
+      }
+      var name = bizCapText(parts[0], 80, 'اسم الخطة في السطر ' + (idx + 1), true);
+      var price = bizMoney(parts[1], 'سعر خطة «' + name + '»', 0.01);
+      var subscribers = bizRange(bizNum(parts[2], 'مشتركو خطة «' + name + '»'), 0, 100000000,
+        'عدد مشتركي «' + name + '» لازم يكون صفر أو أكتر.');
+      var costPerUser = bizMoney(parts[3], 'تكلفة خدمة مشترك «' + name + '»');
+      var mrr = price * subscribers;
+      var variableCost = costPerUser * subscribers;
+      var grossProfit = mrr - variableCost;
+      return {
+        name: name, price: price, subscribers: subscribers, costPerUser: costPerUser,
+        mrr: mrr, variableCost: variableCost, grossProfit: grossProfit,
+        grossMarginPercent: mrr > 0 ? grossProfit / mrr * 100 : null,
+        annualPrice: price * 12 * (1 - annualDiscount / 100),
+        annualSaving: price * 12 * annualDiscount / 100
+      };
+    });
+    var totalSubscribers = plans.reduce(function (s, p) { return s + p.subscribers; }, 0);
+    var mrr = plans.reduce(function (s, p) { return s + p.mrr; }, 0);
+    var grossProfit = plans.reduce(function (s, p) { return s + p.grossProfit; }, 0);
+    return {
+      plans: plans, fixedMonthlyCosts: fixed, annualDiscountPercent: annualDiscount,
+      totalSubscribers: totalSubscribers, mrr: mrr, arr: mrr * 12,
+      grossProfit: grossProfit,
+      grossMarginPercent: mrr > 0 ? grossProfit / mrr * 100 : null,
+      operatingProfit: grossProfit - fixed,
+      arpu: totalSubscribers > 0 ? mrr / totalSubscribers : null,
+      breakEvenSubscribers: null
+    };
+  }
+
+  function ltvCacAdvanced(monthlyRevenue, grossMarginPercent, monthlyChurnPercent, cac, annualDiscountPercent) {
+    var revenue = bizMoney(monthlyRevenue, 'الإيراد الشهري من العميل', 0.01);
+    var margin = bizPct(grossMarginPercent, 'هامش الربح الإجمالي');
+    if (margin <= 0) err('هامش الربح الإجمالي لازم يكون أكبر من صفر عشان قيمة العميل تبقى ليها معنى.');
+    var churn = bizPct(monthlyChurnPercent, 'معدل فقد العملاء الشهري');
+    if (churn <= 0) err('معدل فقد العملاء لازم يكون أكبر من صفر — لو صفر، عمر العميل نظريًا بلا نهاية وقيمة LTV مش هتتحسب.');
+    var acquisition = bizMoney(cac, 'تكلفة استحواذ العميل CAC');
+    var discountAnnual = bizRange(bizOptNum(annualDiscountPercent, 'معدل الخصم السنوي', 0), 0, 100,
+      'معدل الخصم السنوي لازم يكون بين 0 و100%.');
+    var monthlyGrossProfit = revenue * margin / 100;
+    var lifetimeMonths = 1 / (churn / 100);
+    var ltv = monthlyGrossProfit * lifetimeMonths;
+    var monthlyDiscount = Math.pow(1 + discountAnnual / 100, 1 / 12) - 1;
+    var survival = 1 - churn / 100;
+    var q = survival / (1 + monthlyDiscount);
+    var discountedLtv = monthlyGrossProfit / (1 - q) * (1 / (1 + monthlyDiscount));
+    /* first month's profit discounted one month, then geometric survival */
+    return {
+      monthlyRevenue: revenue, grossMarginPercent: margin, monthlyChurnPercent: churn,
+      cac: acquisition, annualDiscountPercent: discountAnnual,
+      monthlyGrossProfit: monthlyGrossProfit, lifetimeMonths: lifetimeMonths,
+      ltv: ltv, discountedLtv: discountedLtv,
+      ratio: acquisition > 0 ? discountedLtv / acquisition : null,
+      simpleRatio: acquisition > 0 ? ltv / acquisition : null,
+      paybackMonths: monthlyGrossProfit > 0 ? acquisition / monthlyGrossProfit : null
+    };
+  }
+
+  function feasibilityTemplate(projectName, idea, targetCustomer, startupCost, monthlyFixed,
+      pricePerUnit, variableCostPerUnit, expectedUnitsMonthly) {
+    var name = bizCapText(projectName, 120, 'اسم المشروع', true);
+    var ideaText = bizCapText(idea, 1000, 'فكرة المشروع', true);
+    var customer = bizCapText(targetCustomer, 300, 'العميل المستهدف', true);
+    var startup = bizMoney(startupCost, 'تكلفة التأسيس');
+    var fixed = bizMoney(monthlyFixed, 'التكاليف الثابتة الشهرية');
+    var price = bizMoney(pricePerUnit, 'سعر بيع الوحدة', 0.01);
+    var variable = bizMoney(variableCostPerUnit, 'التكلفة المتغيرة للوحدة');
+    var units = bizRange(bizNum(expectedUnitsMonthly, 'المبيعات المتوقعة شهريًا'), 0, 100000000,
+      'المبيعات المتوقعة شهريًا لازم تكون صفر أو أكتر.');
+    var contribution = price - variable;
+    var breakEvenUnits = contribution > 0 ? fixed / contribution : null;
+    var monthlyRevenue = price * units;
+    var monthlyProfit = contribution * units - fixed;
+    var paybackMonths = monthlyProfit > 0 ? startup / monthlyProfit : null;
+    var lines = [
+      'دراسة جدوى مبسطة (قالب) — ' + name, '',
+      '1) الفكرة:', ideaText, '',
+      '2) العميل المستهدف:', customer, '',
+      '3) الأرقام الأساسية (من إدخالك):',
+      '- تكلفة التأسيس: ' + fmt(startup),
+      '- تكاليف ثابتة شهرية: ' + fmt(fixed),
+      '- سعر بيع الوحدة: ' + fmt(price) + ' · تكلفتها المتغيرة: ' + fmt(variable) +
+        ' · هامش مساهمة الوحدة: ' + fmt(contribution),
+      '- مبيعات متوقعة: ' + fmt(units, 0) + ' وحدة شهريًا', '',
+      '4) مؤشرات سريعة:',
+      breakEvenUnits == null
+        ? '- نقطة التعادل: مش بتتحقق — سعر البيع أقل من أو يساوي التكلفة المتغيرة، راجع التسعير الأول.'
+        : '- نقطة التعادل: حوالي ' + fmt(Math.ceil(breakEvenUnits), 0) + ' وحدة شهريًا لتغطية التكاليف الثابتة.',
+      '- إيراد شهري متوقع: ' + fmt(monthlyRevenue),
+      '- ربح/خسارة شهرية متوقعة قبل الضرائب: ' + fmt(monthlyProfit),
+      paybackMonths == null
+        ? '- استرداد تكلفة التأسيس: مش بيحصل بالأرقام الحالية لأن الربح الشهري مش موجب.'
+        : '- استرداد تكلفة التأسيس: حوالي ' + fmt(paybackMonths, 1) + ' شهر لو الأرقام اتحققت.', '',
+      '5) أسئلة لازم تجاوبها قبل ما تبدأ:',
+      '- مين المنافسين، وإيه اللي هيميزك عنهم فعلًا؟',
+      '- هتوصل للعميل إزاي، وتكلفة الوصول للعميل الواحد كام؟',
+      '- إيه التراخيص والاشتراطات القانونية للنشاط ده؟',
+      '- أسوأ سيناريو: لو المبيعات نص المتوقع، هتستحمل كام شهر؟',
+      '- إيه أول تجربة صغيرة تقدر تختبر بيها الفكرة قبل ما تصرف الكل؟'
+    ];
+    return {
+      name: name, startupCost: startup, monthlyFixed: fixed, price: price,
+      variableCost: variable, expectedUnits: units, contribution: contribution,
+      breakEvenUnits: breakEvenUnits, monthlyRevenue: monthlyRevenue,
+      monthlyProfit: monthlyProfit, paybackMonths: paybackMonths, text: lines.join('\n')
+    };
+  }
+
+  function bizParseBrackets(text, what, example) {
+    var lines = bizLines(text, what, 30, example);
+    var brackets = lines.map(function (line, idx) {
+      var parts = bizSplitLine(line);
+      if (parts.length !== 2) {
+        err('السطر ' + (idx + 1) + ': الصيغة «الحد الأعلى للشريحة, النسبة%» — واكتب * بدل الحد لآخر شريحة. مثال: ' + example);
+      }
+      var limitText = parts[0].trim();
+      var limit = (limitText === '*' || limitText === '∞') ? Infinity
+        : bizRange(bizNum(limitText, 'حد الشريحة في السطر ' + (idx + 1)), 0.01, 1000000000000,
+          'حد الشريحة في السطر ' + (idx + 1) + ' لازم يكون أكبر من صفر، أو * لآخر شريحة.');
+      var rate = bizPct(parts[1], 'نسبة الشريحة في السطر ' + (idx + 1));
+      return { limit: limit, rate: rate };
+    });
+    for (var i = 1; i < brackets.length; i++) {
+      if (!(brackets[i].limit > brackets[i - 1].limit)) {
+        err('حدود الشرائح لازم تكون مرتبة تصاعديًا، وشريحة «*» تكون الأخيرة بس — راجع السطر ' + (i + 1) + '.');
+      }
+    }
+    return brackets;
+  }
+  function bizApplyBrackets(amount, brackets) {
+    var rows = [], prev = 0, total = 0;
+    brackets.forEach(function (b) {
+      var taxable = Math.max(0, Math.min(amount, b.limit) - prev);
+      var due = taxable * b.rate / 100;
+      rows.push({ from: prev, to: b.limit, rate: b.rate, taxable: taxable, due: due });
+      total += due;
+      prev = b.limit;
+    });
+    return { rows: rows, total: total, uncovered: Math.max(0, amount - prev) };
+  }
+  function incomeTaxBracketsCalc(annualIncome, bracketsText, exemption) {
+    var income = bizMoney(annualIncome, 'الدخل السنوي');
+    var exempt = bizRange(bizOptNum(exemption, 'الإعفاء السنوي', 0), 0, 1000000000000,
+      'الإعفاء السنوي لازم يكون صفر أو أكتر.');
+    var brackets = bizParseBrackets(bracketsText, 'شرائح الضريبة', '15000, 0');
+    var taxableIncome = Math.max(0, income - exempt);
+    var applied = bizApplyBrackets(taxableIncome, brackets);
+    return {
+      income: income, exemption: exempt, taxableIncome: taxableIncome,
+      rows: applied.rows, tax: applied.total, uncovered: applied.uncovered,
+      netIncome: income - applied.total,
+      effectiveRatePercent: income > 0 ? applied.total / income * 100 : 0
+    };
+  }
+
+  function restaurantFoodCostCalc(ingredientsText, portions, sellingPrice, targetFoodCostPercent) {
+    var lines = bizLines(ingredientsText, 'مكونات الطبق', 60, 'لحم, 0.25, 320');
+    var items = lines.map(function (line, idx) {
+      var parts = bizSplitLine(line);
+      if (parts.length !== 3) {
+        err('السطر ' + (idx + 1) + ': الصيغة «المكوّن, الكمية المستخدمة, سعر وحدة الشراء». مثال: لحم, 0.25, 320 (ربع كيلو وسعر الكيلو 320)');
+      }
+      var name = bizCapText(parts[0], 80, 'اسم المكوّن في السطر ' + (idx + 1), true);
+      var qty = bizRange(bizNum(parts[1], 'كمية «' + name + '»'), 0.0001, 1000000,
+        'كمية «' + name + '» لازم تكون أكبر من صفر.');
+      var unitPrice = bizMoney(parts[2], 'سعر وحدة «' + name + '»');
+      return { name: name, qty: qty, unitPrice: unitPrice, cost: qty * unitPrice };
+    });
+    var portionCount = bizRange(bizNum(portions, 'عدد الحصص'), 1, 100000,
+      'عدد الحصص لازم يكون 1 أو أكتر.');
+    if (Math.floor(portionCount) !== portionCount) err('عدد الحصص لازم يكون عددًا صحيحًا.');
+    var price = bizMoney(sellingPrice, 'سعر بيع الطبق', 0.01);
+    var target = bizRange(bizOptNum(targetFoodCostPercent, 'نسبة تكلفة الطعام المستهدفة', 30), 1, 95,
+      'نسبة تكلفة الطعام المستهدفة لازم تكون بين 1 و95%.');
+    var batchCost = items.reduce(function (s, it) { return s + it.cost; }, 0);
+    var costPerPortion = batchCost / portionCount;
+    return {
+      items: items, portions: portionCount, sellingPrice: price,
+      targetFoodCostPercent: target, batchCost: batchCost,
+      costPerPortion: costPerPortion,
+      foodCostPercent: costPerPortion / price * 100,
+      grossProfitPerPortion: price - costPerPortion,
+      grossMarginPercent: (price - costPerPortion) / price * 100,
+      suggestedPrice: costPerPortion / (target / 100)
+    };
+  }
+
+  function productLaunchPlanTemplate(productName, audience, launchDateIso, channels, budget, goal) {
+    var name = bizCapText(productName, 120, 'اسم المنتج', true);
+    var aud = bizCapText(audience, 300, 'الجمهور المستهدف', true);
+    var chans = bizCapText(channels, 300, 'قنوات الإطلاق', false);
+    var budgetText = bizCapText(budget, 100, 'ميزانية الإطلاق', false);
+    var goalText = bizCapText(goal, 300, 'هدف الإطلاق', false);
+    var launch = null;
+    if (String(launchDateIso || '').trim()) {
+      var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(launchDateIso).trim());
+      if (!m) err('اكتب تاريخ الإطلاق من خانة التاريخ بصيغة صحيحة.');
+      launch = new Date(+m[1], +m[2] - 1, +m[3]);
+      if (launch.getFullYear() !== +m[1] || launch.getMonth() !== +m[2] - 1 || launch.getDate() !== +m[3]) {
+        err('تاريخ الإطلاق غير صالح — راجع اليوم والشهر.');
+      }
+    }
+    function dateAt(offsetDays) {
+      if (!launch) return '';
+      var d = new Date(launch.getFullYear(), launch.getMonth(), launch.getDate() + offsetDays);
+      return ' (' + d.getDate() + '/' + (d.getMonth() + 1) + '/' + d.getFullYear() + ')';
+    }
+    var phases = [
+      { offset: -28, title: 'قبل الإطلاق بـ4 أسابيع — التجهيز', tasks: [
+        'تثبيت مواصفات المنتج والسعر والعرض الأساسي', 'تجهيز صور ووصف المنتج وصفحة البيع',
+        'تحديد مؤشر نجاح واحد واضح للإطلاق'] },
+      { offset: -21, title: 'قبل الإطلاق بـ3 أسابيع — التشويق', tasks: [
+        'محتوى تشويقي: المشكلة اللي المنتج بيحلها من غير ما تكشف كل حاجة',
+        'جمع قائمة انتظار أو مهتمين (واتساب/بريد/متابعين)', 'تجهيز ردود على الأسئلة المتوقعة'] },
+      { offset: -14, title: 'قبل الإطلاق بأسبوعين — الإثبات', tasks: [
+        'تجربة المنتج على مجموعة صغيرة وجمع آرائهم', 'تجهيز إثباتات: تجارب، مقارنات، أسئلة شائعة',
+        'مراجعة المخزون وطريقة الطلب والدفع والتوصيل'] },
+      { offset: -7, title: 'قبل الإطلاق بأسبوع — العد التنازلي', tasks: [
+        'إعلان موعد الإطلاق والعرض الافتتاحي إن وجد', 'جدولة منشورات أسبوع الإطلاق',
+        'تجربة عملية الشراء كاملة بنفسك من أول ضغطة لحد التأكيد'] },
+      { offset: 0, title: 'يوم الإطلاق', tasks: [
+        'نشر الإعلان الرئيسي وتثبيته', 'الرد السريع على الاستفسارات والطلبات',
+        'متابعة أي عطل في الطلب أو الدفع لحظة بلحظة'] },
+      { offset: 7, title: 'بعد الإطلاق بأسبوع — المتابعة', tasks: [
+        'جمع آراء أول العملاء والتعامل مع أي مشكلة', 'نشر محتوى من تجارب العملاء الأوائل',
+        'قياس النتيجة مقابل الهدف وتعديل الرسالة أو العرض'] },
+      { offset: 14, title: 'بعد الإطلاق بأسبوعين — التحسين', tasks: [
+        'تحليل: أنهي قناة جابت مبيعات فعلًا؟', 'قرار: تكبير اللي نجح وإيقاف اللي منجحش',
+        'خطة المحتوى والعروض للشهر اللي بعده'] }
+    ];
+    var lines = ['خطة إطلاق منتج (قالب) — ' + name, '',
+      'الجمهور المستهدف: ' + aud];
+    if (chans) lines.push('قنوات الإطلاق: ' + chans);
+    if (budgetText) lines.push('ميزانية الإطلاق: ' + budgetText);
+    if (goalText) lines.push('هدف الإطلاق: ' + goalText);
+    if (launch) lines.push('تاريخ الإطلاق: ' + launch.getDate() + '/' + (launch.getMonth() + 1) + '/' + launch.getFullYear());
+    phases.forEach(function (phase) {
+      lines.push('', '## ' + phase.title + dateAt(phase.offset));
+      phase.tasks.forEach(function (task) { lines.push('- [ ] ' + task); });
+    });
+    return { name: name, audience: aud, phases: phases, hasDate: !!launch, text: lines.join('\n') };
+  }
+
+  function retentionRepeatCalc(startCustomers, endCustomers, newCustomers, totalBuyers, repeatBuyers, totalOrders) {
+    var start = bizRange(bizNum(startCustomers, 'عملاء أول الفترة'), 1, 1000000000,
+      'عملاء أول الفترة لازم يكونوا 1 أو أكتر.');
+    var end = bizRange(bizNum(endCustomers, 'عملاء آخر الفترة'), 0, 1000000000,
+      'عملاء آخر الفترة لازم يكونوا صفر أو أكتر.');
+    var fresh = bizRange(bizNum(newCustomers, 'العملاء الجدد'), 0, 1000000000,
+      'العملاء الجدد لازم يكونوا صفر أو أكتر.');
+    var retained = end - fresh;
+    if (retained < 0) err('العملاء الجدد أكبر من عملاء آخر الفترة — راجع الأرقام، المحتفظ بيهم مينفعش يبقوا بالسالب.');
+    if (retained > start) err('المحتفظ بيهم (آخر الفترة ناقص الجدد) أكبر من عملاء أول الفترة — راجع الأرقام.');
+    var buyers = bizRange(bizOptNum(totalBuyers, 'إجمالي المشترين', 0), 0, 1000000000,
+      'إجمالي المشترين لازم يكون صفر أو أكتر.');
+    var repeat = bizRange(bizOptNum(repeatBuyers, 'مشترون كرروا الشراء', 0), 0, 1000000000,
+      'مشترون كرروا الشراء لازم يكونوا صفر أو أكتر.');
+    if (repeat > buyers) err('اللي كرروا الشراء مينفعش يبقوا أكتر من إجمالي المشترين.');
+    var orders = bizRange(bizOptNum(totalOrders, 'إجمالي الطلبات', 0), 0, 10000000000,
+      'إجمالي الطلبات لازم يكون صفر أو أكتر.');
+    var retention = retained / start * 100;
+    return {
+      startCustomers: start, endCustomers: end, newCustomers: fresh, retained: retained,
+      retentionPercent: retention, churnPercent: 100 - retention,
+      totalBuyers: buyers, repeatBuyers: repeat, totalOrders: orders,
+      repeatRatePercent: buyers > 0 ? repeat / buyers * 100 : null,
+      ordersPerBuyer: buyers > 0 && orders > 0 ? orders / buyers : null
+    };
+  }
+
+  function productDescriptionTemplate(productName, category, featuresText, audience, tone, priceText, callToAction) {
+    var name = bizCapText(productName, 150, 'اسم المنتج', true);
+    var cat = bizCapText(category, 100, 'تصنيف المنتج', false);
+    var features = bizLines(featuresText, 'مميزات المنتج', 15, 'خامة قطن طبيعية');
+    features = features.map(function (f) { return bizCapText(f.replace(/^[-•*]\s*/, ''), 200, 'ميزة', true); });
+    var aud = bizCapText(audience, 200, 'الجمهور المستهدف', false);
+    var toneKey = String(tone || 'friendly');
+    if (['friendly', 'formal', 'sales'].indexOf(toneKey) < 0) err('اختر نبرة الوصف من القائمة.');
+    var price = bizCapText(priceText, 80, 'السعر', false);
+    var cta = bizCapText(callToAction, 150, 'دعوة الإجراء', false) || 'اطلب دلوقتي من الرسائل أو الموقع';
+    var featureList = features.map(function (f) { return '- ' + f; }).join('\n');
+    var first = features[0];
+    var variants;
+    if (toneKey === 'formal') {
+      variants = {
+        short: name + (cat ? ' — ' + cat : '') + '. ' + first + '.' +
+          (aud ? ' مصمم خصيصًا لـ' + aud + '.' : ''),
+        detailed: name + '\n\n' + (aud ? 'صُمم هذا المنتج ليناسب ' + aud + '، ' : '') +
+          'ويجمع بين الجودة والعملية في الاستخدام اليومي.\n\nأبرز المميزات:\n' + featureList +
+          (price ? '\n\nالسعر: ' + price : '') + '\n\n' + cta + '.',
+        social: name + ' وصل أخيرًا.\n' + featureList + (price ? '\nالسعر: ' + price : '') + '\n' + cta + '.'
+      };
+    } else if (toneKey === 'sales') {
+      variants = {
+        short: 'لو بتدور على ' + (cat || 'منتج عملي') + ' يستاهل، ' + name + ' هو اختيارك: ' + first + '.',
+        detailed: name + ' — ليه هتحبه؟\n\n' + featureList +
+          '\n\n' + (aud ? 'مثالي لـ' + aud + '. ' : '') + (price ? 'وكل ده بـ' + price + ' بس. ' : '') + cta + ' قبل ما يخلص.',
+        social: 'جديدنا: ' + name + '\n' + featureList + (price ? '\nبـ' + price + ' بس' : '') + '\n' + cta + '.'
+      };
+    } else {
+      variants = {
+        short: name + (cat ? ' (' + cat + ')' : '') + ' — ' + first + (aud ? '، مناسب جدًا لـ' + aud : '') + '.',
+        detailed: 'تعرف على ' + name + ':\n\n' + featureList +
+          (aud ? '\n\nمناسب لـ' + aud + '.' : '') + (price ? '\nالسعر: ' + price : '') + '\n\n' + cta + '.',
+        social: name + '\n' + featureList + (price ? '\nالسعر: ' + price : '') + '\n' + cta + '.'
+      };
+    }
+    var text = 'وصف منتج (قالب جاهز للتعديل) — ' + name + '\n\n' +
+      '== وصف قصير ==\n' + variants.short + '\n\n' +
+      '== وصف مفصّل ==\n' + variants.detailed + '\n\n' +
+      '== منشور سوشيال ==\n' + variants.social;
+    return { name: name, features: features, tone: toneKey, variants: variants, text: text };
+  }
+
+  function salesCommissionCalc(salesAmount, tiersText, baseSalary) {
+    var sales = bizMoney(salesAmount, 'إجمالي المبيعات');
+    var base = bizRange(bizOptNum(baseSalary, 'المرتب الأساسي', 0), 0, 1000000000000,
+      'المرتب الأساسي لازم يكون صفر أو أكتر.');
+    var tiers = bizParseBrackets(tiersText, 'شرائح العمولة', '50000, 2');
+    var applied = bizApplyBrackets(sales, tiers);
+    return {
+      sales: sales, baseSalary: base, rows: applied.rows, commission: applied.total,
+      uncovered: applied.uncovered, totalPay: base + applied.total,
+      effectiveRatePercent: sales > 0 ? applied.total / sales * 100 : 0
+    };
+  }
+
+  function meetingMinutesTemplate(title, dateText, attendeesText, agendaText, decisionsText, actionsText) {
+    var meetingTitle = bizCapText(title, 200, 'عنوان الاجتماع', true);
+    var when = bizCapText(dateText, 100, 'تاريخ ووقت الاجتماع', false);
+    var attendees = bizLines(attendeesText, 'الحضور', 50, 'أحمد — مدير المشروع');
+    var agenda = String(agendaText || '').trim()
+      ? bizLines(agendaText, 'جدول الأعمال', 30, 'مراجعة تقدم المشروع') : [];
+    var decisions = String(decisionsText || '').trim()
+      ? bizLines(decisionsText, 'القرارات', 30, 'اعتماد الخطة') : [];
+    var actions = [];
+    if (String(actionsText || '').trim()) {
+      actions = bizLines(actionsText, 'مهام المتابعة', 50, 'إرسال العرض | أحمد | الخميس')
+        .map(function (line, idx) {
+          var parts = line.split('|').map(function (p) { return p.trim(); });
+          if (!parts[0]) err('السطر ' + (idx + 1) + ' في مهام المتابعة: اكتب المهمة على الأقل. الصيغة: المهمة | المسؤول | الموعد');
+          return { task: parts[0], owner: parts[1] || '—', due: parts[2] || '—' };
+        });
+    }
+    var lines = ['محضر اجتماع (قالب) — ' + meetingTitle];
+    if (when) lines.push('التاريخ/الوقت: ' + when);
+    lines.push('', 'الحضور:');
+    attendees.forEach(function (a) { lines.push('- ' + a); });
+    if (agenda.length) {
+      lines.push('', 'جدول الأعمال:');
+      agenda.forEach(function (a, i) { lines.push((i + 1) + '. ' + a); });
+    }
+    lines.push('', 'القرارات:');
+    if (decisions.length) decisions.forEach(function (d, i) { lines.push((i + 1) + '. ' + d); });
+    else lines.push('- (لسه ما اتسجلتش قرارات)');
+    lines.push('', 'مهام المتابعة:');
+    if (actions.length) {
+      actions.forEach(function (a, i) {
+        lines.push((i + 1) + '. ' + a.task + ' — المسؤول: ' + a.owner + ' — الموعد: ' + a.due);
+      });
+    } else lines.push('- (لسه ما اتسجلتش مهام)');
+    return {
+      title: meetingTitle, attendees: attendees, agenda: agenda,
+      decisions: decisions, actions: actions, text: lines.join('\n')
+    };
+  }
+
+  function hiringCostCalc(monthlySalary, hires, recruitmentCostPerHire, onboardingCostPerHire,
+      equipmentCostPerHire, employerChargesPercent) {
+    var salary = bizMoney(monthlySalary, 'المرتب الشهري', 0.01);
+    var count = bizRange(bizNum(hires, 'عدد التعيينات'), 1, 10000,
+      'عدد التعيينات لازم يكون بين 1 و10,000.');
+    if (Math.floor(count) !== count) err('عدد التعيينات لازم يكون عددًا صحيحًا.');
+    var recruitment = bizRange(bizOptNum(recruitmentCostPerHire, 'تكلفة التوظيف للفرد', 0), 0, 1000000000000,
+      'تكلفة التوظيف للفرد لازم تكون صفر أو أكتر.');
+    var onboarding = bizRange(bizOptNum(onboardingCostPerHire, 'تكلفة التأهيل والتدريب للفرد', 0), 0, 1000000000000,
+      'تكلفة التأهيل والتدريب للفرد لازم تكون صفر أو أكتر.');
+    var equipment = bizRange(bizOptNum(equipmentCostPerHire, 'تكلفة المعدات للفرد', 0), 0, 1000000000000,
+      'تكلفة المعدات للفرد لازم تكون صفر أو أكتر.');
+    var charges = bizRange(bizOptNum(employerChargesPercent, 'أعباء صاحب العمل الإضافية', 0), 0, 200,
+      'نسبة أعباء صاحب العمل لازم تكون بين 0 و200% — ودي نسبة انت بتدخلها، مش رقم قانوني جاهز.');
+    var monthlyLoaded = salary * (1 + charges / 100);
+    var oneTimePerHire = recruitment + onboarding + equipment;
+    var firstYearPerHire = monthlyLoaded * 12 + oneTimePerHire;
+    return {
+      monthlySalary: salary, hires: count, recruitmentPerHire: recruitment,
+      onboardingPerHire: onboarding, equipmentPerHire: equipment,
+      employerChargesPercent: charges, monthlyLoadedCost: monthlyLoaded,
+      oneTimePerHire: oneTimePerHire, firstYearPerHire: firstYearPerHire,
+      firstYearTotal: firstYearPerHire * count,
+      annualSalaryOnly: salary * 12,
+      extraOverSalaryPercent: (firstYearPerHire / (salary * 12) - 1) * 100
+    };
+  }
+
+  function swotTemplate(businessName, strengthsText, weaknessesText, opportunitiesText, threatsText) {
+    var name = bizCapText(businessName, 150, 'اسم النشاط أو المشروع', true);
+    function items(text, what) {
+      return bizLines(text, what, 20, 'مثال على عنصر').map(function (l) {
+        return bizCapText(l.replace(/^[-•*]\s*/, ''), 250, what, true);
+      });
+    }
+    var strengths = items(strengthsText, 'نقاط القوة');
+    var weaknesses = items(weaknessesText, 'نقاط الضعف');
+    var opportunities = items(opportunitiesText, 'الفرص');
+    var threats = items(threatsText, 'التهديدات');
+    function block(title, list) {
+      return title + ':\n' + list.map(function (x) { return '- ' + x; }).join('\n');
+    }
+    var lines = [
+      'تحليل SWOT (قالب) — ' + name, '',
+      block('نقاط القوة (داخلية)', strengths), '',
+      block('نقاط الضعف (داخلية)', weaknesses), '',
+      block('الفرص (خارجية)', opportunities), '',
+      block('التهديدات (خارجية)', threats), '',
+      'أسئلة تحويل التحليل لخطة:',
+      '- قوة × فرصة: إزاي تستغل «' + strengths[0] + '» عشان تكسب من «' + opportunities[0] + '»؟',
+      '- ضعف × فرصة: إيه اللي لازم تصلّحه في «' + weaknesses[0] + '» عشان ما تفوتكش «' + opportunities[0] + '»؟',
+      '- قوة × تهديد: إزاي «' + strengths[0] + '» تحميك من «' + threats[0] + '»؟',
+      '- ضعف × تهديد: أخطر تركيبة عندك «' + weaknesses[0] + '» مع «' + threats[0] + '» — خطتك لتقليلها إيه؟'
+    ];
+    return {
+      name: name, strengths: strengths, weaknesses: weaknesses,
+      opportunities: opportunities, threats: threats, text: lines.join('\n')
+    };
+  }
+
+  function consultantRateCalc(targetAnnualIncome, billableHoursPerWeek, weeksPerYear,
+      annualExpenses, taxReservePercent) {
+    var income = bizMoney(targetAnnualIncome, 'الدخل السنوي المستهدف', 0.01);
+    var hoursWeek = bizRange(bizNum(billableHoursPerWeek, 'ساعات قابلة للفوترة أسبوعيًا'), 0.5, 80,
+      'الساعات القابلة للفوترة أسبوعيًا لازم تكون بين نص ساعة و80 ساعة.');
+    var weeks = bizRange(bizOptNum(weeksPerYear, 'أسابيع الشغل في السنة', 48), 1, 52,
+      'أسابيع الشغل في السنة لازم تكون بين 1 و52.');
+    var expenses = bizRange(bizOptNum(annualExpenses, 'المصاريف السنوية', 0), 0, 1000000000000,
+      'المصاريف السنوية لازم تكون صفر أو أكتر.');
+    var taxReserve = bizRange(bizOptNum(taxReservePercent, 'احتياطي الضرائب والرسوم', 0), 0, 90,
+      'احتياطي الضرائب لازم يكون بين 0 و90% — نسبة تقديرية منك، مش حساب ضريبي رسمي.');
+    var billableHoursYear = hoursWeek * weeks;
+    var neededRevenue = (income + expenses) / (1 - taxReserve / 100);
+    var hourly = neededRevenue / billableHoursYear;
+    return {
+      targetAnnualIncome: income, billableHoursPerWeek: hoursWeek, weeksPerYear: weeks,
+      annualExpenses: expenses, taxReservePercent: taxReserve,
+      billableHoursYear: billableHoursYear, neededRevenue: neededRevenue,
+      hourlyRate: hourly, dayRate: hourly * 8, halfDayRate: hourly * 4,
+      monthlyRevenueNeeded: neededRevenue / 12
+    };
+  }
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -1922,6 +2763,258 @@
         return { text: lines.join('\n'), filename: 'project-timeline.txt',
           note: 'التقدير ده بيفترض المهام ماشية ورا بعضها بالتسلسل — لو مهام بتتنفذ بالتوازي، المدة الفعلية أقل. النطاقات تقريبية بمعادلة PERT.' };
       } },
+    { id: 'qr-code-generator', cat: 'biz', name: 'مولّد QR Code حقيقي محلي', desc: 'اعمل QR لرابط أو واتساب أو واي فاي أو نص، وحمّله PNG — بيتولّد على جهازك من غير أي موقع خارجي.',
+      keywords: 'qr code generator wifi whatsapp url مولد كيو ار باركود رابط واتساب واي فاي تحميل png',
+      fields: [SEL('type', 'نوع المحتوى', [OPT('url', 'رابط موقع'), OPT('whatsapp', 'واتساب'), OPT('wifi', 'شبكة واي فاي'), OPT('text', 'نص حر')], 'url'),
+        F('url', 'الرابط (لنوع «رابط موقع»)', 'text', { wide: true, value: 'https://example.com' }),
+        F('phone', 'رقم واتساب الدولي (لنوع «واتساب»)', 'text', { value: '201012345678', hint: 'بكود الدولة ومن غير + أو صفر في الأول' }),
+        F('message', 'رسالة واتساب جاهزة (اختياري)', 'text', { wide: true, value: '' }),
+        F('ssid', 'اسم شبكة الواي فاي SSID (لنوع «واي فاي»)', 'text', { value: '' }),
+        F('password', 'باسورد الواي فاي', 'text', { value: '' }),
+        SEL('security', 'حماية الواي فاي', [OPT('WPA', 'WPA/WPA2'), OPT('WEP', 'WEP'), OPT('NOPASS', 'من غير باسورد')], 'WPA'),
+        F('hidden', 'الشبكة مخفية', 'checkbox'),
+        F('text', 'النص الحر (لنوع «نص حر»)', 'textarea', { wide: true, value: '' }),
+        SEL('ecLevel', 'مستوى تصحيح الخطأ', [OPT('L', 'L — أخف، محتوى أطول'), OPT('M', 'M — متوازن (مقترح)'), OPT('Q', 'Q — أقوى'), OPT('H', 'H — الأقوى، محتوى أقصر')], 'M')],
+      customRun: qrCustomRun },
+    { id: 'saas-pricing-calculator', cat: 'biz', name: 'تسعير اشتراكات SaaS وخططها', desc: 'خطط بأسعار ومشتركين وتكلفة خدمة — MRR وARR وهامش إجمالي وسعر سنوي بخصم.',
+      keywords: 'saas pricing plans mrr arr subscription تسعير اشتراكات خطط إيراد شهري هامش برمجيات',
+      fields: [F('plans', 'الخطط — كل خطة في سطر: الاسم, السعر الشهري, المشتركون, تكلفة خدمة المشترك', 'textarea',
+          { wide: true, value: 'الأساسية, 99, 500, 20\nالاحترافية, 249, 180, 45\nالأعمال, 599, 40, 120',
+            hint: 'مثال: الأساسية, 99, 500, 20 — سعر 99 و500 مشترك وتكلفة خدمة 20 للمشترك' }),
+        F('fixed', 'تكاليف ثابتة شهرية (سيرفرات، فريق…)', 'number', { value: 30000, min: 0, step: 'any' }),
+        F('annualDiscount', 'خصم الدفع السنوي %', 'number', { value: 20, min: 0, max: 90, step: 'any' })],
+      run: function (v) {
+        var r = saasPricingCalc(v.plans, v.fixed, v.annualDiscount);
+        var lines = r.plans.map(function (p) {
+          return p.name + ': ' + fmt(p.subscribers, 0) + ' مشترك × ' + fmt(p.price) + ' = MRR ' + fmt(p.mrr) +
+            ' · هامش إجمالي ' + (p.grossMarginPercent == null ? '—' : fmt(p.grossMarginPercent, 1) + '%') +
+            ' · السعر السنوي بخصم ' + fmt(r.annualDiscountPercent, 0) + '%: ' + fmt(p.annualPrice) +
+            ' (توفير ' + fmt(p.annualSaving) + ')';
+        });
+        lines.push('------------------------',
+          'إجمالي المشتركين: ' + fmt(r.totalSubscribers, 0) + ' · متوسط إيراد المشترك ARPU: ' + (r.arpu == null ? '—' : fmt(r.arpu)),
+          'MRR الكلي: ' + fmt(r.mrr) + ' · ARR المتوقع: ' + fmt(r.arr),
+          'ربح إجمالي شهري: ' + fmt(r.grossProfit) + (r.grossMarginPercent == null ? '' : ' (هامش ' + fmt(r.grossMarginPercent, 1) + '%)'),
+          'ربح تشغيلي بعد التكاليف الثابتة: ' + fmt(r.operatingProfit));
+        return { text: lines.join('\n'), filename: 'saas-pricing.txt',
+          note: 'الأرقام على افتراض ثبات عدد المشتركين والأسعار — معدل فقد العملاء والنمو هيغيروا النتيجة الفعلية.' };
+      } },
+    { id: 'ltv-cac-advanced', cat: 'biz', name: 'قيمة العميل LTV مقابل CAC متقدم', desc: 'قيمة العميل بهامش الربح الإجمالي ومعدل الفقد والخصم الزمني، ونسبتها لتكلفة الاستحواذ وفترة الاسترداد.',
+      keywords: 'ltv cac advanced gross margin churn discount lifetime value قيمة عميل استحواذ هامش فقد خصم استرداد',
+      fields: [F('revenue', 'الإيراد الشهري من العميل الواحد', 'number', { value: 300, min: 0, step: 'any' }),
+        F('margin', 'هامش الربح الإجمالي %', 'number', { value: 70, min: 0, max: 100, step: 'any' }),
+        F('churn', 'معدل فقد العملاء شهريًا %', 'number', { value: 5, min: 0, max: 100, step: 'any' }),
+        F('cac', 'تكلفة استحواذ العميل CAC', 'number', { value: 900, min: 0, step: 'any' }),
+        F('discount', 'معدل خصم سنوي % (اختياري، صفر يعني من غير خصم)', 'number', { value: 10, min: 0, max: 100, step: 'any' })],
+      run: function (v) {
+        var r = ltvCacAdvanced(v.revenue, v.margin, v.churn, v.cac, v.discount);
+        var lines = [
+          'ربح إجمالي شهري من العميل: ' + fmt(r.monthlyGrossProfit),
+          'متوسط عمر العميل: حوالي ' + fmt(r.lifetimeMonths, 1) + ' شهر',
+          'قيمة العميل LTV (من غير خصم زمني): ' + fmt(r.ltv),
+          'قيمة العميل LTV (بالخصم الزمني ' + fmt(r.annualDiscountPercent, 0) + '% سنويًا): ' + fmt(r.discountedLtv)];
+        if (r.ratio != null) {
+          lines.push('نسبة LTV/CAC: ' + fmt(r.ratio, 2) + ' : 1',
+            'فترة استرداد تكلفة الاستحواذ: حوالي ' + fmt(r.paybackMonths, 1) + ' شهر');
+          lines.push(r.ratio >= 3 ? 'النسبة دي فوق 3:1 — مؤشر صحي شائع في نماذج الاشتراكات.' :
+            r.ratio >= 1 ? 'النسبة بين 1 و3 — الاستحواذ بيغطي نفسه بس الهامش ضيق، راجع CAC أو الفقد.' :
+            'النسبة أقل من 1 — بتخسر في كل عميل جديد بالأرقام دي، راجع التسعير أو تكلفة الاستحواذ.');
+        }
+        return { text: lines.join('\n'), filename: 'ltv-cac.txt',
+          note: 'الحساب بيفترض ثبات الإيراد والهامش ومعدل الفقد طول عمر العميل — تقدير للتخطيط، مش رقم محاسبي نهائي.' };
+      } },
+    { id: 'feasibility-study-template', cat: 'biz', name: 'قالب دراسة جدوى مبسطة', desc: 'قالب دراسة جدوى سريعة من أرقامك: نقطة تعادل وربح شهري وفترة استرداد وأسئلة لازم تجاوبها.',
+      keywords: 'feasibility study template break even payback دراسة جدوى قالب مشروع نقطة تعادل استرداد',
+      fields: [F('name', 'اسم المشروع', 'text', { wide: true, value: 'محل قهوة مختصة' }),
+        F('idea', 'فكرة المشروع باختصار', 'textarea', { wide: true, value: 'محل قهوة مختصة صغير جنب جامعة، بيع مشروبات وحبوب مطحونة.' }),
+        F('customer', 'العميل المستهدف', 'text', { wide: true, value: 'طلاب وموظفون في المنطقة، 18-35 سنة' }),
+        F('startup', 'تكلفة التأسيس', 'number', { value: 350000, min: 0, step: 'any' }),
+        F('fixed', 'تكاليف ثابتة شهرية', 'number', { value: 45000, min: 0, step: 'any' }),
+        F('price', 'سعر بيع الوحدة', 'number', { value: 80, min: 0, step: 'any' }),
+        F('variable', 'التكلفة المتغيرة للوحدة', 'number', { value: 35, min: 0, step: 'any' }),
+        F('units', 'مبيعات متوقعة (وحدة شهريًا)', 'number', { value: 1500, min: 0, step: 'any' })],
+      run: function (v) {
+        var r = feasibilityTemplate(v.name, v.idea, v.customer, v.startup, v.fixed, v.price, v.variable, v.units);
+        return { text: r.text, filename: 'feasibility-study.txt',
+          note: 'دي دراسة مبسطة من أرقامك انت — مش بديل عن دراسة جدوى مهنية ولا استشارة قانونية أو ضريبية قبل ما تستثمر.' };
+      } },
+    { id: 'income-tax-brackets-calculator', cat: 'biz', name: 'حاسبة ضريبة دخل بشرائح يدوية', desc: 'احسب ضريبة بشرائح ونسب انت اللي بتدخلها بنفسك — مش حساب قانوني حالي ولا بديل عن محاسب.',
+      keywords: 'income tax brackets calculator manual ضريبة دخل شرائح نسب إعفاء صافي دخل',
+      fields: [F('income', 'الدخل السنوي', 'number', { value: 300000, min: 0, step: 'any' }),
+        F('exemption', 'إعفاء سنوي (اختياري)', 'number', { value: 0, min: 0, step: 'any' }),
+        F('brackets', 'الشرائح — كل شريحة في سطر: الحد الأعلى, النسبة% (و* لآخر شريحة)', 'textarea',
+          { wide: true, value: '40000, 0\n55000, 10\n70000, 15\n200000, 20\n400000, 22.5\n*, 25',
+            hint: 'مثال توضيحي بس — عدّل الشرائح والنسب حسب ما ينطبق عليك، دي مش شرائح رسمية معتمدة هنا' })],
+      run: function (v) {
+        var r = incomeTaxBracketsCalc(v.income, v.brackets, v.exemption);
+        var lines = ['الدخل السنوي: ' + fmt(r.income) +
+          (r.exemption ? ' · إعفاء: ' + fmt(r.exemption) + ' · الخاضع للضريبة: ' + fmt(r.taxableIncome) : '')];
+        r.rows.forEach(function (row) {
+          if (row.taxable <= 0) return;
+          lines.push('شريحة ' + fmt(row.from, 0) + ' – ' + (row.to === Infinity ? 'فأكثر' : fmt(row.to, 0)) +
+            ' بنسبة ' + fmt(row.rate) + '%: خاضع ' + fmt(row.taxable) + ' ← ضريبة ' + fmt(row.due));
+        });
+        if (r.uncovered > 0) lines.push('تنبيه: فيه ' + fmt(r.uncovered) + ' من الدخل فوق آخر شريحة دخلتها وماتحسبش عليها ضريبة — ضيف شريحة أخيرة بـ* لو عايز تغطي الكل.');
+        lines.push('------------------------',
+          'إجمالي الضريبة: ' + fmt(r.tax) + ' (معدل فعلي ' + fmt(r.effectiveRatePercent, 2) + '% من الدخل)',
+          'صافي الدخل بعد الضريبة: ' + fmt(r.netIncome));
+        return { text: lines.join('\n'), filename: 'income-tax.txt',
+          note: 'الحساب ده بالشرائح اللي انت دخلتها بإيدك — مش حساب قانوني حالي، والشرائح الافتراضية مثال توضيحي مش معتمد. راجع محاسب أو الجهة الرسمية قبل أي قرار.' };
+      } },
+    { id: 'restaurant-food-cost-calculator', cat: 'biz', name: 'حاسبة تكلفة طبق وهامش مطعم', desc: 'تكلفة مكونات الطبق ونسبة Food Cost وسعر مقترح بهدفك — من أسعار شرائك انت.',
+      keywords: 'restaurant food cost dish margin menu pricing تكلفة طبق مطعم هامش مكونات سعر قائمة',
+      fields: [F('ingredients', 'المكونات — كل مكوّن في سطر: الاسم, الكمية المستخدمة, سعر وحدة الشراء', 'textarea',
+          { wide: true, value: 'لحم, 0.25, 320\nأرز, 0.15, 40\nخضار, 0.1, 60\nزيت وتوابل, 1, 4',
+            hint: 'مثال: لحم, 0.25, 320 — يعني ربع كيلو وسعر الكيلو 320' }),
+        F('portions', 'عدد الحصص من الكمية دي', 'number', { value: 1, min: 1, step: 1 }),
+        F('price', 'سعر بيع الطبق', 'number', { value: 260, min: 0, step: 'any' }),
+        F('target', 'نسبة Food Cost المستهدفة %', 'number', { value: 30, min: 1, max: 95, step: 'any' })],
+      run: function (v) {
+        var r = restaurantFoodCostCalc(v.ingredients, v.portions, v.price, v.target);
+        var lines = r.items.map(function (it) {
+          return it.name + ': ' + fmt(it.qty, 3) + ' × ' + fmt(it.unitPrice) + ' = ' + fmt(it.cost);
+        });
+        lines.push('------------------------',
+          'تكلفة الكمية كلها: ' + fmt(r.batchCost) + ' · تكلفة الحصة الواحدة: ' + fmt(r.costPerPortion),
+          'سعر البيع: ' + fmt(r.sellingPrice) + ' · ربح إجمالي للحصة: ' + fmt(r.grossProfitPerPortion) +
+            ' (هامش ' + fmt(r.grossMarginPercent, 1) + '%)',
+          'نسبة Food Cost الحالية: ' + fmt(r.foodCostPercent, 1) + '%',
+          'سعر مقترح عند هدف ' + fmt(r.targetFoodCostPercent, 0) + '%: ' + fmt(r.suggestedPrice));
+        return { text: lines.join('\n'), filename: 'food-cost.txt',
+          note: 'الحساب على تكلفة المكونات بس — مش شامل عمالة وإيجار وهالك وتغليف، فالهامش الصافي الفعلي أقل.' };
+      } },
+    { id: 'product-launch-plan-template', cat: 'biz', name: 'قالب خطة إطلاق منتج', desc: 'قالب خطة إطلاق بمراحل من قبل الإطلاق بـ4 أسابيع لبعده بأسبوعين، بتواريخ محسوبة من يوم الإطلاق.',
+      keywords: 'product launch plan template checklist إطلاق منتج خطة تسويق مراحل قائمة مهام',
+      fields: [F('name', 'اسم المنتج', 'text', { wide: true, value: 'منتج جديد' }),
+        F('audience', 'الجمهور المستهدف', 'text', { wide: true, value: 'أصحاب مشاريع صغيرة' }),
+        F('launchDate', 'تاريخ الإطلاق (اختياري)', 'date'),
+        F('channels', 'قنوات الإطلاق (اختياري)', 'text', { wide: true, value: 'إنستجرام، واتساب، الموقع' }),
+        F('budget', 'ميزانية الإطلاق (اختياري)', 'text', { value: '' }),
+        F('goal', 'هدف الإطلاق (اختياري)', 'text', { wide: true, value: 'أول 100 طلب في أسبوع الإطلاق' })],
+      run: function (v) {
+        var r = productLaunchPlanTemplate(v.name, v.audience, v.launchDate, v.channels, v.budget, v.goal);
+        return { text: r.text, filename: 'product-launch-plan.txt',
+          note: 'ده قالب خطة عام — عدّل المهام والمواعيد على طبيعة منتجك وقنواتك.' };
+      } },
+    { id: 'retention-repeat-purchase-calculator', cat: 'biz', name: 'حاسبة الاحتفاظ وتكرار الشراء', desc: 'معدل الاحتفاظ بالعملاء ومعدل الفقد ونسبة تكرار الشراء ومتوسط طلبات المشتري من أرقام فترة واحدة.',
+      keywords: 'retention rate repeat purchase churn customers احتفاظ عملاء تكرار شراء فقد ولاء',
+      fields: [F('start', 'عملاء أول الفترة', 'number', { value: 1000, min: 0, step: 'any' }),
+        F('end', 'عملاء آخر الفترة', 'number', { value: 1050, min: 0, step: 'any' }),
+        F('fresh', 'عملاء جدد في الفترة', 'number', { value: 200, min: 0, step: 'any' }),
+        F('buyers', 'إجمالي المشترين (اختياري)', 'number', { value: 800, min: 0, step: 'any' }),
+        F('repeat', 'مشترون كرروا الشراء (اختياري)', 'number', { value: 320, min: 0, step: 'any' }),
+        F('orders', 'إجمالي الطلبات (اختياري)', 'number', { value: 1400, min: 0, step: 'any' })],
+      run: function (v) {
+        var r = retentionRepeatCalc(v.start, v.end, v.fresh, v.buyers, v.repeat, v.orders);
+        var lines = [
+          'عملاء محتفظ بيهم: ' + fmt(r.retained, 0) + ' من ' + fmt(r.startCustomers, 0),
+          'معدل الاحتفاظ: ' + fmt(r.retentionPercent, 1) + '% · معدل الفقد: ' + fmt(r.churnPercent, 1) + '%'];
+        if (r.repeatRatePercent != null) lines.push('نسبة تكرار الشراء: ' + fmt(r.repeatRatePercent, 1) + '% من المشترين');
+        if (r.ordersPerBuyer != null) lines.push('متوسط الطلبات لكل مشتري: ' + fmt(r.ordersPerBuyer, 2));
+        return { text: lines.join('\n'), filename: 'retention.txt',
+          note: 'معدل الاحتفاظ = (عملاء آخر الفترة − الجدد) ÷ عملاء أول الفترة، لنفس تعريف «عميل نشط» في الطرفين.' };
+      } },
+    { id: 'product-description-template', cat: 'biz', name: 'مولّد وصف منتج (قالب)', desc: 'قالب وصف منتج بثلاث صيغ: قصير ومفصّل ومنشور سوشيال، من مميزاتك انت — مش AI ومش كتابة تسويقية جاهزة للنشر من غير مراجعة.',
+      keywords: 'product description generator template copy وصف منتج قالب تسويق متجر منشور',
+      fields: [F('name', 'اسم المنتج', 'text', { wide: true, value: 'حقيبة ظهر عصرية' }),
+        F('category', 'تصنيف المنتج (اختياري)', 'text', { value: 'حقائب' }),
+        F('features', 'المميزات — كل ميزة في سطر', 'textarea',
+          { wide: true, value: 'خامة مقاومة للمياه\nجيب مبطن للابتوب 15 بوصة\nضمان سنة ضد عيوب الصناعة' }),
+        F('audience', 'الجمهور المستهدف (اختياري)', 'text', { wide: true, value: 'طلاب وموظفين بيتنقلوا يوميًا' }),
+        SEL('tone', 'نبرة الوصف', [OPT('friendly', 'ودودة بسيطة'), OPT('formal', 'رسمية'), OPT('sales', 'بيعية حماسية')], 'friendly'),
+        F('price', 'السعر كنص (اختياري)', 'text', { value: '899 جنيه' }),
+        F('cta', 'دعوة الإجراء (اختياري)', 'text', { wide: true, value: 'اطلب دلوقتي والدفع عند الاستلام' })],
+      run: function (v) {
+        var r = productDescriptionTemplate(v.name, v.category, v.features, v.audience, v.tone, v.price, v.cta);
+        return { text: r.text, filename: 'product-description.txt',
+          note: 'ده قالب بيتركب من كلامك — راجع الصياغة والادعاءات قبل النشر، ومتكتبش ميزة مش موجودة فعلًا في المنتج.' };
+      } },
+    { id: 'sales-commission-calculator', cat: 'biz', name: 'حاسبة عمولة مبيعات بشرائح', desc: 'عمولة مبيعات بشرائح تصاعدية انت بتدخلها، فوق مرتب أساسي اختياري.',
+      keywords: 'sales commission tiers calculator عمولة مبيعات شرائح مرتب نسبة بائع',
+      fields: [F('sales', 'إجمالي المبيعات في الفترة', 'number', { value: 180000, min: 0, step: 'any' }),
+        F('base', 'مرتب أساسي (اختياري)', 'number', { value: 8000, min: 0, step: 'any' }),
+        F('tiers', 'شرائح العمولة — كل شريحة في سطر: الحد الأعلى, النسبة% (و* لآخر شريحة)', 'textarea',
+          { wide: true, value: '50000, 2\n100000, 3\n*, 5',
+            hint: 'مثال: أول 50 ألف بـ2%، واللي بعده لحد 100 ألف بـ3%، والباقي بـ5%' })],
+      run: function (v) {
+        var r = salesCommissionCalc(v.sales, v.tiers, v.base);
+        var lines = ['مبيعات الفترة: ' + fmt(r.sales)];
+        r.rows.forEach(function (row) {
+          if (row.taxable <= 0) return;
+          lines.push('شريحة ' + fmt(row.from, 0) + ' – ' + (row.to === Infinity ? 'فأكثر' : fmt(row.to, 0)) +
+            ' بنسبة ' + fmt(row.rate) + '%: ' + fmt(row.taxable) + ' ← عمولة ' + fmt(row.due));
+        });
+        if (r.uncovered > 0) lines.push('تنبيه: فيه ' + fmt(r.uncovered) + ' مبيعات فوق آخر شريحة من غير عمولة — ضيف شريحة أخيرة بـ*.');
+        lines.push('------------------------',
+          'إجمالي العمولة: ' + fmt(r.commission) + ' (معدل فعلي ' + fmt(r.effectiveRatePercent, 2) + '% من المبيعات)',
+          'إجمالي المستحق مع الأساسي: ' + fmt(r.totalPay));
+        return { text: lines.join('\n'), filename: 'sales-commission.txt',
+          note: 'الشرائح بتتحسب تصاعديًا على الجزء اللي جوه كل شريحة بس، مش على إجمالي المبيعات كله.' };
+      } },
+    { id: 'meeting-minutes-template', cat: 'biz', name: 'قالب محضر اجتماع', desc: 'قالب محضر اجتماع منظم: حضور وجدول أعمال وقرارات ومهام متابعة بمسؤول وموعد.',
+      keywords: 'meeting minutes template agenda decisions actions محضر اجتماع قالب قرارات مهام متابعة',
+      fields: [F('title', 'عنوان الاجتماع', 'text', { wide: true, value: 'اجتماع متابعة المشروع الأسبوعي' }),
+        F('when', 'التاريخ والوقت (اختياري)', 'text', { value: '' }),
+        F('attendees', 'الحضور — كل شخص في سطر', 'textarea', { wide: true, value: 'أحمد — مدير المشروع\nسارة — التصميم\nمحمد — التطوير' }),
+        F('agenda', 'جدول الأعمال — كل بند في سطر (اختياري)', 'textarea', { wide: true, value: 'مراجعة تقدم الأسبوع\nمشاكل التشغيل\nخطة الأسبوع الجاي' }),
+        F('decisions', 'القرارات — كل قرار في سطر (اختياري)', 'textarea', { wide: true, value: 'اعتماد موعد الإطلاق التجريبي' }),
+        F('actions', 'مهام المتابعة — كل مهمة في سطر: المهمة | المسؤول | الموعد (اختياري)', 'textarea',
+          { wide: true, value: 'إرسال العرض النهائي | أحمد | الخميس\nمراجعة التصميمات | سارة | الأحد' })],
+      run: function (v) {
+        var r = meetingMinutesTemplate(v.title, v.when, v.attendees, v.agenda, v.decisions, v.actions);
+        return { text: r.text, filename: 'meeting-minutes.txt',
+          note: 'قالب تنسيق بس — المحضر الرسمي محتاج مراجعة واعتماد الحضور حسب نظام شركتك.' };
+      } },
+    { id: 'hiring-cost-calculator', cat: 'biz', name: 'حاسبة تكلفة التوظيف', desc: 'التكلفة الحقيقية للموظف في أول سنة: مرتب محمّل بأعباء بتدخلها بنفسك + توظيف وتأهيل ومعدات.',
+      keywords: 'hiring cost calculator employee loaded cost تكلفة توظيف موظف مرتب أعباء تأهيل',
+      fields: [F('salary', 'المرتب الشهري للموظف', 'number', { value: 15000, min: 0, step: 'any' }),
+        F('hires', 'عدد التعيينات', 'number', { value: 3, min: 1, step: 1 }),
+        F('recruitment', 'تكلفة التوظيف للفرد (إعلانات، مقابلات…)', 'number', { value: 5000, min: 0, step: 'any' }),
+        F('onboarding', 'تكلفة التأهيل والتدريب للفرد', 'number', { value: 8000, min: 0, step: 'any' }),
+        F('equipment', 'تكلفة المعدات للفرد', 'number', { value: 25000, min: 0, step: 'any' }),
+        F('charges', 'أعباء إضافية على المرتب % (تأمينات ومزايا — نسبتك انت)', 'number', { value: 25, min: 0, max: 200, step: 'any' })],
+      run: function (v) {
+        var r = hiringCostCalc(v.salary, v.hires, v.recruitment, v.onboarding, v.equipment, v.charges);
+        var lines = [
+          'مرتب شهري: ' + fmt(r.monthlySalary) + ' · تكلفة شهرية محمّلة بأعباء ' + fmt(r.employerChargesPercent, 0) + '%: ' + fmt(r.monthlyLoadedCost),
+          'تكاليف مرة واحدة للفرد: توظيف ' + fmt(r.recruitmentPerHire) + ' + تأهيل ' + fmt(r.onboardingPerHire) +
+            ' + معدات ' + fmt(r.equipmentPerHire) + ' = ' + fmt(r.oneTimePerHire),
+          'تكلفة أول سنة للفرد الواحد: ' + fmt(r.firstYearPerHire) +
+            ' (أعلى من المرتب السنوي وحده بـ' + fmt(r.extraOverSalaryPercent, 1) + '%)',
+          'تكلفة أول سنة لـ' + fmt(r.hires, 0) + ' تعيينات: ' + fmt(r.firstYearTotal)];
+        return { text: lines.join('\n'), filename: 'hiring-cost.txt',
+          note: 'نسبة الأعباء من إدخالك انت — مش رقم قانوني جاهز؛ التأمينات والمزايا الفعلية بتختلف حسب البلد والعقد، راجع المحاسبة والموارد البشرية.' };
+      } },
+    { id: 'swot-analysis-template', cat: 'biz', name: 'قالب تحليل SWOT تفاعلي', desc: 'قالب تحليل SWOT: قوة وضعف وفرص وتهديدات، مع أسئلة بتربطهم ببعض لتحويلهم لخطة.',
+      keywords: 'swot analysis template strengths weaknesses opportunities threats تحليل سوات قالب قوة ضعف فرص تهديدات',
+      fields: [F('name', 'اسم النشاط أو المشروع', 'text', { wide: true, value: 'متجر إلكتروني للملابس' }),
+        F('strengths', 'نقاط القوة — كل نقطة في سطر', 'textarea', { wide: true, value: 'تشكيلة مميزة مش عند المنافسين\nتوصيل سريع داخل المدينة' }),
+        F('weaknesses', 'نقاط الضعف — كل نقطة في سطر', 'textarea', { wide: true, value: 'فريق صغير وكل الشغل على شخصين\nميزانية تسويق محدودة' }),
+        F('opportunities', 'الفرص — كل فرصة في سطر', 'textarea', { wide: true, value: 'نمو الشراء أونلاين في المحافظات\nموسم أعياد قريب' }),
+        F('threats', 'التهديدات — كل تهديد في سطر', 'textarea', { wide: true, value: 'منافسون بيخفضوا الأسعار\nارتفاع تكلفة الإعلانات' })],
+      run: function (v) {
+        var r = swotTemplate(v.name, v.strengths, v.weaknesses, v.opportunities, v.threats);
+        return { text: r.text, filename: 'swot-analysis.txt',
+          note: 'قالب تفكير منظم — قيمته في صدق النقاط اللي بتكتبها، خصوصًا نقاط الضعف.' };
+      } },
+    { id: 'consultant-hourly-rate-calculator', cat: 'biz', name: 'حاسبة سعر ساعة استشاري', desc: 'سعر ساعة ويوم استشاري من دخلك المستهدف وساعاتك القابلة للفوترة ومصاريفك واحتياطي ضرائب تقديري.',
+      keywords: 'consultant hourly rate day rate calculator سعر ساعة استشاري يوم دخل مستهدف فوترة',
+      fields: [F('income', 'الدخل السنوي المستهدف', 'number', { value: 600000, min: 0, step: 'any' }),
+        F('hoursWeek', 'ساعات قابلة للفوترة أسبوعيًا', 'number', { value: 20, min: 0, step: 'any',
+          hint: 'مش كل ساعات الشغل قابلة للفوترة — الاجتماعات والتسويق والإدارة بره الحساب' }),
+        F('weeks', 'أسابيع شغل في السنة', 'number', { value: 46, min: 1, max: 52, step: 'any' }),
+        F('expenses', 'مصاريف سنوية (أدوات، مكتب، تأمين…)', 'number', { value: 60000, min: 0, step: 'any' }),
+        F('taxReserve', 'احتياطي ضرائب ورسوم % (تقديري منك)', 'number', { value: 15, min: 0, max: 90, step: 'any' })],
+      run: function (v) {
+        var r = consultantRateCalc(v.income, v.hoursWeek, v.weeks, v.expenses, v.taxReserve);
+        var lines = [
+          'ساعات قابلة للفوترة سنويًا: ' + fmt(r.billableHoursYear, 0) + ' ساعة',
+          'إيراد سنوي لازم تحققه: ' + fmt(r.neededRevenue) + ' (حوالي ' + fmt(r.monthlyRevenueNeeded) + ' شهريًا)',
+          'سعر الساعة المقترح: ' + fmt(r.hourlyRate),
+          'سعر نص يوم (4 ساعات): ' + fmt(r.halfDayRate) + ' · سعر اليوم (8 ساعات): ' + fmt(r.dayRate)];
+        return { text: lines.join('\n'), filename: 'consultant-rate.txt',
+          note: 'احتياطي الضرائب نسبة تقديرية منك — مش حساب ضريبي رسمي. السعر النهائي بيتأثر بالسوق وخبرتك ونوع العميل.' };
+      } },
     /*__MORE_TOOLS__*/
   ];
 
@@ -1929,6 +3022,10 @@
     vatCalc, discountCalc, profitMargin, installmentCalc, utmBuild, whatsappLink, hashtagGenerate, invoiceGenerate, salaryCalc, compoundSavings, breakEvenCalc, roiCalc, unitPriceCompare, meetingCostCalc, contentPlanGenerate, captionCounter, emailSignatureGenerate, workingDaysCalc, overtimeCalc
     , quotationGenerate, receiptGenerate, freelancePricing, platformCommissionCalc, clientReplyTemplate, compoundDiscountCalc, psychologicalPricing, cashflowForecast, contractTemplateGenerate, productMarginAnalyze, reorderPointCalc, customerLtvCalc, conversionFunnelCalc, adBudgetPlan
 , ecommerceProductPricing, adsMetricsCalc, monthlyMarketingPlanTemplate, arabicBusinessNameGenerate, competitorAnalysisTemplate, inventoryTurnoverCalc, customerAcquisitionCostCalc, churnRateCalc, npsCalc, abTestSignificance, socialEngagementRate, whatsappBroadcastTemplate, shippingCostCalc, projectTimelinePert
+    , qrEncodeMatrix, qrPayloadBuild, saasPricingCalc, ltvCacAdvanced, feasibilityTemplate,
+    incomeTaxBracketsCalc, restaurantFoodCostCalc, productLaunchPlanTemplate, retentionRepeatCalc,
+    productDescriptionTemplate, salesCommissionCalc, meetingMinutesTemplate, hiringCostCalc,
+    swotTemplate, consultantRateCalc
     /*__MORE_LOGIC_EXPORT__*/
   } };
 });

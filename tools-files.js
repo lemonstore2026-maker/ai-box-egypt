@@ -835,6 +835,247 @@
     return { contacts: contacts, count: contacts.length,
       csv: '\uFEFF' + lines.join('\n') + '\n' };
   }
+    /* ---- files tools (batch 400): pure logic ---- */
+
+  /* 1. SRT/VTT subtitles -> plain text. */
+  function srtToPlainText(text, opts) {
+    opts = opts || {};
+    var s = capText(text, 'ملف الترجمة', 500000);
+    var blocks = s.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split(/\n\s*\n/);
+    var timeRe = /(\d{1,2}:\d{2}:\d{2})[,.]\d{1,3}\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}/;
+    var out = [], cues = 0, skipped = 0, lastText = null;
+    blocks.forEach(function (block) {
+      var lines = block.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+      if (!lines.length) return;
+      if (/^WEBVTT/i.test(lines[0]) || /^NOTE\b/i.test(lines[0])) { skipped++; return; }
+      var timeIdx = -1, start = '';
+      for (var i = 0; i < lines.length; i++) {
+        var m = timeRe.exec(lines[i]);
+        if (m) { timeIdx = i; start = m[1]; break; }
+      }
+      if (timeIdx < 0) { skipped++; return; }
+      var cueText = lines.slice(timeIdx + 1).join(' ')
+        .replace(/<[^>]+>/g, '').replace(/\{\\[^}]*\}/g, '')
+        .replace(/\s+/g, ' ').trim();
+      if (!cueText) { skipped++; return; }
+      cues++;
+      if (opts.mergeDuplicates && cueText === lastText) return;
+      lastText = cueText;
+      out.push(opts.keepTimestamps ? '[' + start + '] ' + cueText : cueText);
+    });
+    if (!cues) err('الملف ده مش SRT/VTT صالح — مفيش أسطر توقيت بصيغة 00:00:01,000 --> 00:00:03,000.');
+    return { text: out.join('\n') + '\n', cues: cues, kept: out.length, skipped: skipped };
+  }
+
+  /* Raw CSV parser that preserves empty rows (core parseCsv drops them),
+     so the auditor can report them. Throws on an unclosed quote. */
+  function flParseCsvRaw(text) {
+    var rows = [], row = [], cell = '', inQ = false, i, ch;
+    var s = String(text).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    for (i = 0; i < s.length; i++) {
+      ch = s[i];
+      if (inQ) {
+        if (ch === '"') {
+          if (s[i + 1] === '"') { cell += '"'; i++; } else inQ = false;
+        } else cell += ch;
+      } else if (ch === '"' && cell === '') inQ = true;
+      else if (ch === ',') { row.push(cell); cell = ''; }
+      else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+      else cell += ch;
+    }
+    if (inQ) err('CSV غير صالح — فيه علامة تنصيص مفتوحة ومش مقفولة.');
+    if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+    return rows;
+  }
+
+  /* 2. CSV auditor: inconsistent columns, empty cells, duplicate keys. */
+  function csvAudit(text) {
+    var s = capText(text, 'بيانات CSV', 500000);
+    var rows = flParseCsvRaw(s.replace(/^\uFEFF/, ''));
+    var headerIdx = -1;
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].some(function (c) { return String(c).trim(); })) { headerIdx = i; break; }
+    }
+    if (headerIdx < 0) err('ملف CSV فاضي — مفيش صف عناوين ولا بيانات.');
+    var headers = rows[headerIdx].map(function (h) { return String(h).trim(); });
+    var cols = headers.length;
+    var issues = [];
+    function add(type, message) { issues.push({ type: type, message: message }); }
+    var seenHeaders = {};
+    headers.forEach(function (h, idx) {
+      if (!h) add('empty-header', 'عمود ' + (idx + 1) + ': عنوانه فاضي.');
+      else if (seenHeaders[h.toLowerCase()]) add('duplicate-header', 'العنوان «' + h + '» مكرر (عمود ' + (idx + 1) + ').');
+      else seenHeaders[h.toLowerCase()] = 1;
+    });
+    var emptyCellsPerCol = headers.map(function () { return 0; });
+    var emptyCells = 0, emptyRows = 0, paddedCells = 0, dataRows = 0;
+    var keyCounts = {}, duplicateKeys = [];
+    for (var r = headerIdx + 1; r < rows.length; r++) {
+      var row = rows[r], lineNo = r + 1;
+      if (!row.some(function (c) { return String(c).trim(); })) { emptyRows++; continue; }
+      dataRows++;
+      if (row.length !== cols) {
+        add('column-count', 'سطر ' + lineNo + ': فيه ' + row.length + ' خانة بدل ' + cols + ' (عدد الأعمدة).');
+      }
+      row.forEach(function (cell, c) {
+        var v = String(cell);
+        if (!v.trim()) {
+          emptyCells++;
+          if (c < cols) emptyCellsPerCol[c]++;
+        } else if (v !== v.trim()) paddedCells++;
+      });
+      var key = String(row[0] == null ? '' : row[0]).trim();
+      if (key) {
+        keyCounts[key] = (keyCounts[key] || 0) + 1;
+        if (keyCounts[key] === 2) duplicateKeys.push(key);
+      }
+    }
+    if (!dataRows) add('no-data', 'مفيش صفوف بيانات بعد صف العناوين.');
+    if (emptyRows) add('empty-rows', emptyRows + ' سطر فاضي بين البيانات.');
+    if (emptyCells) {
+      var perCol = headers.map(function (h, idx) {
+        return emptyCellsPerCol[idx] ? '«' + (h || 'عمود ' + (idx + 1)) + '»: ' + emptyCellsPerCol[idx] : null;
+      }).filter(Boolean).join('، ');
+      add('empty-cells', emptyCells + ' خانة فاضية (' + perCol + ').');
+    }
+    if (paddedCells) add('padded-cells', paddedCells + ' خانة فيها مسافات زيادة في أولها أو آخرها.');
+    duplicateKeys.slice(0, 20).forEach(function (key) {
+      add('duplicate-key', 'المفتاح «' + key + '» (أول عمود) مكرر ' + keyCounts[key] + ' مرات.');
+    });
+    return { headers: headers, columns: cols, dataRows: dataRows, emptyRows: emptyRows,
+      emptyCells: emptyCells, emptyCellsPerCol: emptyCellsPerCol, paddedCells: paddedCells,
+      duplicateKeys: duplicateKeys, issues: issues, clean: issues.length === 0 };
+  }
+
+  /* 3. JSON -> XML (arrays repeat the element; invalid keys are renamed). */
+  function flXmlEscape(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+  }
+  function jsonToXml(text, rootName) {
+    var s = capText(text, 'نص JSON', 500000);
+    var root = String(rootName == null || rootName === '' ? 'root' : rootName).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(root)) {
+      err('اسم العنصر الجذري لازم يبدأ بحرف إنجليزي أو _ ويتكون من حروف وأرقام و_ و- و. بس.');
+    }
+    var value = jsonParseFriendly(s);
+    var renamed = 0, nodes = 0;
+    function tagName(key) {
+      var t = String(key).replace(/[^A-Za-z0-9_.-]/g, '_');
+      if (!/^[A-Za-z_]/.test(t)) t = '_' + t;
+      if (t !== String(key)) renamed++;
+      return t;
+    }
+    function render(tag, v, depth) {
+      if (depth > 100) err('JSON متداخل بعمق زيادة (أكتر من 100 مستوى).');
+      if (++nodes > 50000) err('JSON كبير زيادة للتحويل ده (أكتر من 50 ألف عنصر).');
+      var pad = '';
+      for (var i = 0; i < depth; i++) pad += '  ';
+      if (v === null || v === undefined) return pad + '<' + tag + '/>';
+      if (Array.isArray(v)) {
+        if (!v.length) return pad + '<' + tag + '/>';
+        return v.map(function (item) { return render(tag, item, depth); }).join('\n');
+      }
+      if (typeof v === 'object') {
+        var keys = Object.keys(v);
+        if (!keys.length) return pad + '<' + tag + '/>';
+        var inner = keys.map(function (k) { return render(tagName(k), v[k], depth + 1); }).join('\n');
+        return pad + '<' + tag + '>\n' + inner + '\n' + pad + '</' + tag + '>';
+      }
+      return pad + '<' + tag + '>' + flXmlEscape(v) + '</' + tag + '>';
+    }
+    var body;
+    if (Array.isArray(value)) {
+      body = value.length
+        ? '<' + root + '>\n' + value.map(function (item) { return render('item', item, 1); }).join('\n') + '\n</' + root + '>'
+        : '<' + root + '/>';
+    } else {
+      body = render(root, value, 0);
+    }
+    return { xml: '<?xml version="1.0" encoding="UTF-8"?>\n' + body + '\n',
+      root: root, renamedKeys: renamed };
+  }
+
+  /* 4. HTML file -> plain text (simplified stripper, not a browser). */
+  function flDecodeEntities(s) {
+    var named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
+      hellip: '…', mdash: '—', ndash: '–', laquo: '«', raquo: '»', copy: '©', reg: '®' };
+    return String(s).replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, function (m, body) {
+      if (body[0] === '#') {
+        var code = (body[1] === 'x' || body[1] === 'X')
+          ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+        return isFinite(code) && code >= 0 && code <= 0x10FFFF ? String.fromCodePoint(code) : m;
+      }
+      return named[body] != null ? named[body] : m;
+    });
+  }
+  function htmlToPlainText(text) {
+    var s = capText(text, 'محتوى HTML', 1000000);
+    var titleMatch = /<title[^>]*>([\s\S]*?)<\/title\s*>/i.exec(s);
+    var title = titleMatch ? flDecodeEntities(titleMatch[1].replace(/<[^>]+>/g, '')).trim() : '';
+    var links = (s.match(/<a\s[^>]*href\s*=/gi) || []).length;
+    var out = s
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/<(script|style|noscript|svg|head|iframe|object)[\s\S]*?<\/\1\s*>/gi, '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<li[^>]*>/gi, '\n- ')
+      .replace(/<\/(p|div|section|article|header|footer|main|h[1-6]|ul|ol|table|blockquote|pre)\s*>/gi, '\n\n')
+      .replace(/<\/tr\s*>/gi, '\n')
+      .replace(/<\/(td|th)\s*>/gi, ' | ')
+      .replace(/<[^>]+>/g, '');
+    out = flDecodeEntities(out);
+    out = out.split('\n').map(function (l) {
+      return l.replace(/[ \t]+/g, ' ').replace(/\s*\|\s*$/, '').trim();
+    }).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    if (!out) err('مفيش نص قابل للاستخراج في الملف ده — ممكن يكون المحتوى بيتبني بـ JavaScript أو الملف مش HTML.');
+    var words = (out.match(/[\p{L}\p{N}]+/gu) || []).length;
+    return { text: out + '\n', title: title, chars: out.length, words: words, links: links };
+  }
+
+  /* 5. Shrink a text file by removing whitespace (NOT zip compression). */
+  function shrinkTextFile(text, mode) {
+    var s = capText(text, 'محتوى الملف', 2000000);
+    var m = mode == null ? 'safe' : String(mode);
+    if (m !== 'safe' && m !== 'aggressive') err('اختر طريقة التقليص: آمنة أو قوية.');
+    var encoder = new TextEncoder();
+    var beforeBytes = encoder.encode(s).length;
+    var beforeLines = s.split('\n').length;
+    var out = s.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    out = out.split('\n').map(function (l) { return l.replace(/[ \t]+$/, ''); }).join('\n');
+    if (m === 'safe') {
+      out = out.replace(/\n{3,}/g, '\n\n');
+    } else {
+      out = out.split('\n').map(function (l) { return l.trim().replace(/[ \t]{2,}/g, ' '); })
+        .filter(function (l) { return l; }).join('\n');
+    }
+    out = out.replace(/\n*$/, '\n');
+    if (!out.trim()) err('الملف بقى فاضي بعد التقليص — راجع محتواه الأصلي.');
+    var afterBytes = encoder.encode(out).length;
+    var saved = beforeBytes - afterBytes;
+    return { text: out, mode: m, beforeBytes: beforeBytes, afterBytes: afterBytes,
+      savedBytes: saved, savedPct: beforeBytes ? Math.round((saved / beforeBytes) * 1000) / 10 : 0,
+      beforeLines: beforeLines, afterLines: out.split('\n').length };
+  }
+
+  /* 6. Split CSV into parts, header repeated in every part. */
+  function splitCsvParts(text, rowsPerPart) {
+    var s = capText(text, 'بيانات CSV', 500000);
+    var per = Math.round(num(rowsPerPart == null || rowsPerPart === '' ? 1000 : rowsPerPart, 'عدد الصفوف في الجزء'));
+    if (per < 1 || per > 100000) err('عدد الصفوف في الجزء لازم يكون بين 1 و100,000.');
+    var rows = parseCsv(s.replace(/^\uFEFF/, ''));
+    if (rows.length < 2) err('CSV محتاج صف عناوين وصف بيانات واحد على الأقل عشان يتقسم.');
+    var headers = rows[0], data = rows.slice(1);
+    var parts = [];
+    for (var i = 0; i < data.length; i += per) {
+      var chunk = data.slice(i, i + per);
+      var csv = '\uFEFF' + [headers].concat(chunk).map(function (row) {
+        return row.map(csvCell).join(',');
+      }).join('\n') + '\n';
+      var n = parts.length + 1;
+      parts.push({ name: 'part-' + String(n).padStart(2, '0') + '.csv', rows: chunk.length, csv: csv });
+    }
+    return { parts: parts, partCount: parts.length, totalRows: data.length, headers: headers };
+  }
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -1187,11 +1428,144 @@
           note: 'اتحوّلت ' + fmt(r.count, 0) + ' جهة اتصال لجدول CSV (الاسم، الهواتف، الإيميلات، الجهة) — الهواتف والإيميلات المتعددة في خانة واحدة بفاصل «؛». قارئ مبسّط: الصور والحقول الغريبة بتتتجاهل.'
         });
       } },
+        { id: 'srt-to-plain-text', cat: 'files', name: 'ترجمة SRT إلى نص صافي', desc: 'حوّل ملف ترجمة SRT أو VTT لنص صافي من غير توقيتات وترقيم ووسوم تنسيق، مع خيار إبقاء وقت البداية ودمج الأسطر المكررة المتتالية.',
+      keywords: 'srt vtt subtitles to text plain extract ترجمة نص صافي توقيتات استخراج',
+      fields: [F('file', 'ملف الترجمة SRT/VTT (حتى 5MB)', 'file',
+          { wide: true, accept: '.srt,.vtt,text/plain',
+            fileNote: 'الملف بيتقرأ على جهازك بس — مش بيترفع لأي مكان.' }),
+        F('keepTimestamps', 'إبقاء وقت بداية كل سطر [00:01:02]', 'checkbox'),
+        F('mergeDuplicates', 'دمج الأسطر المكررة المتتالية', 'checkbox', { value: true })],
+      customRun: async function (ctx, v) {
+        if (!v.file) { emptyCustom(ctx, 'subtitles.txt'); return; }
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var parts = await readTextFilesCached(ctx, [v.file]);
+        if (token !== ctx.imageState._token) return;
+        var val = ctx.values();
+        var r = srtToPlainText(parts[0].text, val);
+        ctx.renderPreview(null);
+        ctx.setResult({
+          text: r.text,
+          blob: new Blob([r.text], { type: 'text/plain;charset=utf-8' }),
+          filename: 'subtitles.txt', mime: 'text/plain',
+          note: 'اتحوّل ' + fmt(r.cues, 0) + ' سطر ترجمة لنص صافي (' + fmt(r.kept, 0) + ' سطر في الناتج)' +
+            (r.skipped ? '، واتجاهل ' + r.skipped + ' جزء مش سطر ترجمة' : '') + '.'
+        });
+      } },
+    { id: 'csv-error-checker', cat: 'files', name: 'فاحص أخطاء CSV', desc: 'افحص ملف CSV قبل ما تستورده: أعمدة غير متسقة بين الصفوف، خانات فاضية لكل عمود، مفاتيح مكررة في أول عمود، عناوين مكررة وأسطر فاضية — تقرير واضح بأرقام الأسطر.',
+      keywords: 'csv checker validator errors audit duplicate فاحص اخطاء جدول اعمدة مفاتيح مكررة خانات فاضية',
+      fields: [F('file', 'ملف CSV (حتى 5MB)', 'file',
+          { wide: true, accept: '.csv,text/csv',
+            fileNote: 'الملف بيتقرأ على جهازك بس — مش بيترفع لأي مكان. أول سطر لازم يكون عناوين الأعمدة.' })],
+      customRun: async function (ctx, v) {
+        if (!v.file) { emptyCustom(ctx, 'csv-report.txt'); return; }
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var parts = await readTextFilesCached(ctx, [v.file]);
+        if (token !== ctx.imageState._token) return;
+        var r = csvAudit(parts[0].text);
+        var lines = ['الملف: ' + v.file.name,
+          'الأعمدة: ' + r.columns + ' (' + r.headers.join('، ') + ')',
+          'صفوف البيانات: ' + fmt(r.dataRows, 0), ''];
+        if (r.clean) lines.push('مفيش مشاكل — الملف متسق: كل الصفوف بنفس عدد الأعمدة، ومفيش خانات فاضية أو مفاتيح مكررة.');
+        else {
+          lines.push('المشاكل (' + r.issues.length + '):');
+          r.issues.forEach(function (issue, i) { lines.push((i + 1) + '. ' + issue.message); });
+        }
+        ctx.renderPreview(null);
+        ctx.setResult({
+          text: lines.join('\n'), blob: null, filename: 'csv-report.txt', mime: 'text/plain',
+          note: r.clean ? 'الفحص نضيف — جاهز للاستيراد.' :
+            'لقيت ' + r.issues.length + ' ملاحظة. الفحص بيقرأ الملف بس ومش بيعدّله — صلّح في مصدر البيانات وارجع افحص.'
+        });
+      } },
+    { id: 'json-to-xml-converter', cat: 'files', name: 'تحويل JSON إلى XML', desc: 'حوّل JSON لـ XML منسّق بعنصر جذري تختاره: القوائم بتبقى عناصر مكررة، والمفاتيح غير الصالحة كأسماء XML بتتعدّل تلقائيًا مع تقرير بعددها.',
+      keywords: 'json to xml converter convert تحويل جيسون اكس ام ال عناصر',
+      fields: [F('text', 'نص JSON', 'textarea', { wide: true, dir: 'ltr',
+          placeholder: '{"name": "AI BOX", "tools": 400, "tags": ["arabic", "free"]}' }),
+        F('root', 'اسم العنصر الجذري', 'text', { value: 'root', dir: 'ltr',
+          hint: 'حروف إنجليزية وأرقام و_ و- و. بس، ويبدأ بحرف أو _.' })],
+      run: function (v) {
+        var r = jsonToXml(v.text, v.root);
+        return { text: r.xml, filename: 'data.xml', mime: 'application/xml',
+          note: 'اتحوّل لـ XML بجذر <' + r.root + '>.' +
+            (r.renamedKeys ? ' اتعدّل ' + r.renamedKeys + ' مفتاح عشان يبقى اسم XML صالح (مسافات ورموز بقت _).' : ' كل المفاتيح كانت أسماء XML صالحة.') +
+            ' القوائم بقت عناصر مكررة بنفس الاسم، وnull بقى عنصر فاضي.' };
+      } },
+    { id: 'html-file-text-extractor', cat: 'files', name: 'استخراج نص من ملف HTML', desc: 'ارفع ملف HTML وخد نصه الصافي من غير وسوم وسكربتات وستايلات، مع عنوان الصفحة وعدد الروابط — مستخرج مبسّط، والمحتوى اللي بيتبني بـ JavaScript مش هيظهر.',
+      keywords: 'html to text extractor strip tags استخراج نص ملف وسوم صفحة',
+      fields: [F('file', 'ملف HTML (حتى 5MB)', 'file',
+          { wide: true, accept: '.html,.htm,text/html',
+            fileNote: 'الملف بيتقرأ على جهازك بس — مش بيترفع لأي مكان، والسكربتات اللي فيه مش بتتنفذ.' })],
+      customRun: async function (ctx, v) {
+        if (!v.file) { emptyCustom(ctx, 'page-text.txt'); return; }
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var parts = await readTextFilesCached(ctx, [v.file]);
+        if (token !== ctx.imageState._token) return;
+        var r = htmlToPlainText(parts[0].text);
+        var text = (r.title ? r.title + '\n\n' : '') + r.text;
+        ctx.renderPreview(null);
+        ctx.setResult({
+          text: text,
+          blob: new Blob([text], { type: 'text/plain;charset=utf-8' }),
+          filename: 'page-text.txt', mime: 'text/plain',
+          note: 'اتستخرج ' + fmt(r.words, 0) + ' كلمة (' + fmt(r.chars, 0) + ' حرف)، والصفحة فيها ' +
+            fmt(r.links, 0) + ' رابط. مستخرج مبسّط بيشيل الوسوم والسكربتات — المحتوى اللي بيتحمّل بـ JavaScript بعد فتح الصفحة مش موجود في الملف أصلًا.'
+        });
+      } },
+    { id: 'text-file-shrinker', cat: 'files', name: 'تقليص ملف نصي بإزالة الفراغات', desc: 'قلّص حجم ملف نصي بإزالة الفراغات الزائدة (مسافات آخر الأسطر، أسطر فاضية مكررة، نهايات CRLF) مع تقرير قبل/بعد ونسبة التوفير — ده مش ضغط ZIP، إزالة فراغات بس.',
+      keywords: 'shrink text file whitespace minify reduce size تقليص ملف نصي فراغات حجم تصغير',
+      fields: [F('file', 'الملف النصي (حتى 5MB)', 'file',
+          { wide: true, accept: '.txt,.md,.csv,.tsv,.log,.json,.html,.css,.js,text/*',
+            fileNote: 'الملف بيتقرأ على جهازك بس — مش بيترفع لأي مكان.' }),
+        SEL('mode', 'طريقة التقليص', [OPT('safe', 'آمنة — فراغات آخر الأسطر والأسطر الفاضية المكررة بس'),
+          OPT('aggressive', 'قوية — كمان دمج المسافات الداخلية وحذف كل الأسطر الفاضية')], 'safe')],
+      customRun: async function (ctx, v) {
+        if (!v.file) { emptyCustom(ctx, 'shrunk.txt'); return; }
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var parts = await readTextFilesCached(ctx, [v.file]);
+        if (token !== ctx.imageState._token) return;
+        var r = shrinkTextFile(parts[0].text, ctx.values().mode);
+        ctx.renderPreview(null);
+        ctx.setResult({
+          text: r.text,
+          blob: new Blob([r.text], { type: 'text/plain;charset=utf-8' }),
+          filename: 'shrunk.txt', mime: 'text/plain',
+          note: 'الحجم: ' + formatBytesAr(r.beforeBytes) + ' ← ' + formatBytesAr(r.afterBytes) +
+            ' (توفير ' + formatBytesAr(Math.max(0, r.savedBytes)) + '، ' + r.savedPct + '%)، والأسطر ' +
+            fmt(r.beforeLines, 0) + ' ← ' + fmt(r.afterLines, 0) +
+            '. ده إزالة فراغات مش ضغط ZIP.' +
+            (r.mode === 'aggressive' ? ' الطريقة القوية ممكن تغيّر تنسيق كود أو جداول معتمدة على المسافات — راجع الناتج.' : '')
+        });
+      } },
+    { id: 'csv-splitter', cat: 'files', name: 'تقسيم CSV لأجزاء', desc: 'قسّم ملف CSV كبير لأجزاء بعدد صفوف تختاره، وصف العناوين بيتكرر في أول كل جزء عشان كل جزء يفتح لوحده في Excel — الناتج ملف واحد فيه الأجزاء معنونة (مش ZIP).',
+      keywords: 'split csv parts chunks rows تقسيم جدول اجزاء صفوف اكسل',
+      fields: [F('file', 'ملف CSV (حتى 5MB)', 'file',
+          { wide: true, accept: '.csv,text/csv',
+            fileNote: 'الملف بيتقرأ على جهازك بس — مش بيترفع لأي مكان. أول سطر لازم يكون عناوين الأعمدة.' }),
+        F('rowsPerPart', 'عدد صفوف البيانات في الجزء', 'number', { value: 1000, min: 1, max: 100000 })],
+      customRun: async function (ctx, v) {
+        if (!v.file) { emptyCustom(ctx, 'csv-parts.txt'); return; }
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var parts = await readTextFilesCached(ctx, [v.file]);
+        if (token !== ctx.imageState._token) return;
+        var r = splitCsvParts(parts[0].text, ctx.values().rowsPerPart);
+        var text = r.parts.map(function (p) {
+          return '===== ' + p.name + ' (' + fmt(p.rows, 0) + ' صف) =====\n' + p.csv.replace(/^\uFEFF/, '').replace(/\n$/, '');
+        }).join('\n\n') + '\n';
+        ctx.renderPreview(null);
+        ctx.setResult({
+          text: text,
+          blob: new Blob([text], { type: 'text/plain;charset=utf-8' }),
+          filename: 'csv-parts.txt', mime: 'text/plain',
+          note: 'اتقسم ' + fmt(r.totalRows, 0) + ' صف على ' + r.partCount + ' جزء، والعناوين (' +
+            r.headers.join('، ') + ') مكررة في أول كل جزء. التحميل ملف نصي واحد فيه الأجزاء مفصولة بعناوين واضحة (مش ZIP) — انسخ كل جزء في ملف .csv لوحده عند الحاجة.'
+        });
+      } },
     /*__MORE_TOOLS__*/
   ];
 
   return { cat: 'files', TOOLS: TOOLS, logic: {
     buildPdfFromJpegs, csvTsvConvert, mergeTexts, countDocumentText, jsonToYaml, parseYamlSimple, jsonYamlConvert, extractLinksEmails, bulkRenameList, formatFileInfo, formatBytesAr
 , pdfInfoParse, mergeCsvFilesLogic, splitTextFileParts, jsonNestedToCsv, duplicateLinesInText, sha256HexOfBytes, compareExpectedHash, srtShift, vcfParse
+, srtToPlainText, csvAudit, flParseCsvRaw, jsonToXml, htmlToPlainText, shrinkTextFile, splitCsvParts
   } };
 });

@@ -1349,6 +1349,627 @@
       calendarDays: calendarDays, milestones: milestones
     };
   }
+  /* ================= batch 400: edu ================= */
+
+  function edu400Text(value, what, max, required) {
+    var s = String(value == null ? '' : value).trim();
+    if (required && !s) err('اكتب ' + what + ' الأول.');
+    if (s.length > max) err(what + ' طويل زيادة — الحد الأقصى ' + fmt(max, 0) + ' حرف.');
+    return s;
+  }
+  function edu400Lines(text, what, maxLines) {
+    return eduLines(text, what, maxLines || 30).map(function (l) {
+      return l.replace(/^[-•*]\s*/, '');
+    });
+  }
+
+  /* ---- international grade converter (approximate, declared) ---- */
+  function internationalGradeConvert(system, value) {
+    var percent = null, sourceLabel = '';
+    if (system === 'percent') {
+      percent = eduRange(value, 'النسبة المئوية', 0, 100);
+      sourceLabel = 'نسبة مئوية';
+    } else if (system === 'gpa4') {
+      var gpa = eduRange(value, 'المعدل من 4', 0, 4);
+      percent = gpa / 4 * 100;
+      sourceLabel = 'GPA من 4';
+    } else if (system === 'french20') {
+      var fr = eduRange(value, 'الدرجة الفرنسية من 20', 0, 20);
+      percent = fr / 20 * 100;
+      sourceLabel = 'فرنسي من 20';
+    } else if (system === 'german6') {
+      var de = eduRange(value, 'الدرجة الألمانية', 1, 6);
+      /* modified Bavarian-style linear mapping: 1.0 at 100%, 4.0 at 50% */
+      percent = de <= 4 ? 100 - (de - 1) * 50 / 3 : Math.max(0, 50 - (de - 4) * 25);
+      sourceLabel = 'ألماني من 1 (الأفضل) لـ6';
+    } else if (system === 'uk') {
+      var uk = edu400Text(value, 'تقدير الشرف البريطاني', 30, true).toLowerCase()
+        .replace(/\s+/g, '');
+      var ukMap = {
+        'first': 75, '1st': 75, 'الأولى': 75,
+        '2:1': 65, 'upper-second': 65, 'الثانيةالعليا': 65,
+        '2:2': 55, 'lower-second': 55, 'الثانيةالدنيا': 55,
+        'third': 45, '3rd': 45, 'الثالثة': 45,
+        'pass': 42, 'ناجح': 42, 'fail': 30, 'راسب': 30
+      };
+      if (ukMap[uk] == null) {
+        err('اكتب تقدير الشرف البريطاني بصيغة معروفة: First أو 2:1 أو 2:2 أو Third أو Pass.');
+      }
+      percent = ukMap[uk];
+      sourceLabel = 'شرف بريطاني (منتصف النطاق تقريبيًا)';
+    } else {
+      err('اختر نظام الدرجات اللي هتحوّل منه من القائمة.');
+    }
+    var band = eduGradeBand(percent);
+    var german = percent >= 50 ? 1 + (100 - percent) * 3 / 50
+      : Math.min(6, 4 + (50 - percent) / 25);
+    var ukBand = percent >= 70 ? 'First (الأولى)' : percent >= 60 ? '2:1 (الثانية العليا)'
+      : percent >= 50 ? '2:2 (الثانية الدنيا)' : percent >= 40 ? 'Third (الثالثة)'
+      : 'أقل من حد النجاح البريطاني الشائع (40%)';
+    return {
+      system: system, sourceLabel: sourceLabel, percent: percent,
+      gpa4: percent / 100 * 4, french20: percent / 100 * 20, german6: german,
+      ukBand: ukBand, letter: band.letter, arabicBand: band.arabic
+    };
+  }
+
+  /* ---- English vocabulary quiz ---- */
+  var EDU_VOCAB_BANK = {
+    easy: [
+      ['apple', 'تفاحة'], ['book', 'كتاب'], ['water', 'ماء'], ['school', 'مدرسة'],
+      ['friend', 'صديق'], ['house', 'بيت'], ['sun', 'شمس'], ['cat', 'قطة'],
+      ['happy', 'سعيد'], ['big', 'كبير'], ['fast', 'سريع'], ['morning', 'صباح'],
+      ['teacher', 'معلّم'], ['city', 'مدينة'], ['food', 'طعام'], ['love', 'حب']
+    ],
+    medium: [
+      ['journey', 'رحلة'], ['decide', 'يقرر'], ['improve', 'يُحسّن'], ['borrow', 'يستعير'],
+      ['knowledge', 'معرفة'], ['environment', 'بيئة'], ['available', 'متاح'], ['remember', 'يتذكّر'],
+      ['difficult', 'صعب'], ['important', 'مهم'], ['language', 'لغة'], ['practice', 'ممارسة'],
+      ['question', 'سؤال'], ['result', 'نتيجة'], ['success', 'نجاح'], ['future', 'مستقبل']
+    ],
+    hard: [
+      ['inevitable', 'حتمي لا مفر منه'], ['ambiguous', 'غامض يحتمل أكثر من معنى'],
+      ['reluctant', 'متردد غير راغب'], ['substantial', 'كبير / جوهري'],
+      ['meticulous', 'دقيق جدًا في التفاصيل'], ['resilient', 'قادر على التعافي والصمود'],
+      ['thorough', 'شامل ودقيق'], ['consequence', 'عاقبة / نتيجة مترتبة'],
+      ['inefficient', 'غير كفء'], ['perspective', 'وجهة نظر / منظور'],
+      ['significant', 'مهم / ذو دلالة'], ['temporary', 'مؤقت'],
+      ['persistent', 'مثابر لا يستسلم'], ['crucial', 'حاسم / بالغ الأهمية'],
+      ['adequate', 'كافٍ'], ['vivid', 'واضح وحيوي']
+    ]
+  };
+  function englishVocabQuizGenerate(level, count) {
+    var bank = EDU_VOCAB_BANK[level];
+    if (!bank) err('اختر مستوى المفردات من القائمة.');
+    var seen = {}, uniq = [];
+    bank.forEach(function (pair) {
+      if (!seen[pair[0]]) { seen[pair[0]] = true; uniq.push(pair); }
+    });
+    var n = eduInt(count == null || String(count).trim() === '' ? 10 : count, 'عدد الأسئلة', 1, 30);
+    if (n > uniq.length) n = uniq.length;
+    var picked = eduShuffle(uniq).slice(0, n);
+    var questions = picked.map(function (pair) {
+      var distractors = eduShuffle(uniq.filter(function (p) { return p[0] !== pair[0]; }))
+        .slice(0, 3).map(function (p) { return p[1]; });
+      var options = eduShuffle([pair[1]].concat(distractors));
+      return {
+        word: pair[0], answer: pair[1], options: options,
+        text: 'ما معنى كلمة «' + pair[0] + '»؟'
+      };
+    });
+    return { level: level, questions: questions, count: questions.length };
+  }
+
+  /* ---- Arabic grammar quiz ---- */
+  var EDU_GRAMMAR_BANK = [
+    { q: 'ما إعراب كلمة «العلمُ» في جملة: العلمُ نافعٌ؟', options: ['مبتدأ مرفوع', 'خبر مرفوع', 'فاعل مرفوع', 'مفعول به منصوب'], answer: 'مبتدأ مرفوع', why: 'الجملة اسمية تبدأ باسم مرفوع هو المبتدأ، و«نافعٌ» خبره.' },
+    { q: 'ما إعراب كلمة «نافعٌ» في جملة: العلمُ نافعٌ؟', options: ['خبر مرفوع', 'مبتدأ مرفوع', 'نعت مرفوع', 'حال منصوبة'], answer: 'خبر مرفوع', why: '«نافعٌ» أخبرت عن المبتدأ «العلمُ» فهي خبر مرفوع.' },
+    { q: 'ما إعراب كلمة «الطالبُ» في جملة: كتبَ الطالبُ الدرسَ؟', options: ['فاعل مرفوع', 'مبتدأ مرفوع', 'مفعول به منصوب', 'مضاف إليه مجرور'], answer: 'فاعل مرفوع', why: 'الطالب هو من قام بفعل الكتابة، فهو فاعل مرفوع.' },
+    { q: 'ما إعراب كلمة «الدرسَ» في جملة: كتبَ الطالبُ الدرسَ؟', options: ['مفعول به منصوب', 'فاعل مرفوع', 'خبر منصوب', 'تمييز منصوب'], answer: 'مفعول به منصوب', why: 'الدرس هو ما وقع عليه فعل الكتابة، فهو مفعول به منصوب.' },
+    { q: 'ما نوع كلمة «إنَّ» في جملة: إنَّ العلمَ نافعٌ؟', options: ['حرف ناسخ ينصب المبتدأ ويرفع الخبر', 'حرف جر', 'فعل ماضٍ', 'أداة استفهام'], answer: 'حرف ناسخ ينصب المبتدأ ويرفع الخبر', why: '«إنَّ» من أخوات إنَّ: تنصب اسمها وترفع خبرها.' },
+    { q: 'ما إعراب كلمة «العلمَ» في جملة: إنَّ العلمَ نافعٌ؟', options: ['اسم إنَّ منصوب', 'مبتدأ مرفوع', 'مفعول به منصوب', 'خبر إنَّ مرفوع'], answer: 'اسم إنَّ منصوب', why: 'دخلت «إنَّ» على الجملة الاسمية فنصبت المبتدأ وصار اسمها.' },
+    { q: 'ما إعراب كلمة «مجتهدًا» في جملة: كان الطالبُ مجتهدًا؟', options: ['خبر كان منصوب', 'حال منصوبة', 'مفعول به منصوب', 'نعت منصوب'], answer: 'خبر كان منصوب', why: '«كان» ترفع اسمها وتنصب خبرها، و«مجتهدًا» خبرها.' },
+    { q: 'ما علامة رفع جمع المذكر السالم؟', options: ['الواو', 'الألف', 'الضمة', 'ثبوت النون'], answer: 'الواو', why: 'جمع المذكر السالم يُرفع بالواو ويُنصب ويُجر بالياء.' },
+    { q: 'ما علامة نصب المثنى؟', options: ['الياء', 'الألف', 'الفتحة', 'الكسرة'], answer: 'الياء', why: 'المثنى يُرفع بالألف ويُنصب ويُجر بالياء.' },
+    { q: 'ما إعراب كلمة «المدرسةِ» في جملة: ذهبتُ إلى المدرسةِ؟', options: ['اسم مجرور بحرف الجر', 'مفعول به منصوب', 'مضاف إليه مجرور', 'فاعل مرفوع'], answer: 'اسم مجرور بحرف الجر', why: '«إلى» حرف جر، وما بعده اسم مجرور.' },
+    { q: 'ما إعراب كلمة «الكتابِ» في جملة: غلافُ الكتابِ جميلٌ؟', options: ['مضاف إليه مجرور', 'اسم مجرور بحرف الجر', 'نعت مجرور', 'خبر مرفوع'], answer: 'مضاف إليه مجرور', why: '«غلافُ» مضاف و«الكتابِ» مضاف إليه مجرور دائمًا.' },
+    { q: 'ما نوع الجملة: «الشمسُ مشرقةٌ»؟', options: ['جملة اسمية', 'جملة فعلية', 'جملة شرطية', 'جملة استفهامية'], answer: 'جملة اسمية', why: 'بدأت باسم، فهي جملة اسمية من مبتدأ وخبر.' },
+    { q: 'ما نوع الجملة: «شرقتِ الشمسُ»؟', options: ['جملة فعلية', 'جملة اسمية', 'جملة تعجبية', 'جملة نداء'], answer: 'جملة فعلية', why: 'بدأت بفعل، فهي جملة فعلية من فعل وفاعل.' },
+    { q: 'ما إعراب كلمة «مسرعًا» في جملة: جاء الطالبُ مسرعًا؟', options: ['حال منصوبة', 'مفعول به منصوب', 'خبر منصوب', 'تمييز منصوب'], answer: 'حال منصوبة', why: '«مسرعًا» بيّنت هيئة الطالب وقت المجيء، فهي حال منصوبة.' },
+    { q: 'ما إعراب كلمة «كتابًا» في جملة: قرأتُ عشرين كتابًا؟', options: ['تمييز منصوب', 'مفعول به منصوب', 'حال منصوبة', 'مفعول مطلق منصوب'], answer: 'تمييز منصوب', why: '«كتابًا» أزالت إبهام العدد «عشرين»، فهي تمييز منصوب.' },
+    { q: 'ما إعراب كلمة «اجتهادًا» في جملة: اجتهدتُ اجتهادًا كبيرًا؟', options: ['مفعول مطلق منصوب', 'حال منصوبة', 'مفعول به منصوب', 'نعت منصوب'], answer: 'مفعول مطلق منصوب', why: '«اجتهادًا» مصدر من جنس الفعل «اجتهدتُ»، فهو مفعول مطلق.' },
+    { q: 'ما إعراب كلمة «احترامًا» في جملة: وقفتُ احترامًا للمعلم؟', options: ['مفعول لأجله منصوب', 'حال منصوبة', 'مفعول مطلق منصوب', 'تمييز منصوب'], answer: 'مفعول لأجله منصوب', why: '«احترامًا» بيّنت سبب الوقوف، فهي مفعول لأجله.' },
+    { q: 'ما علامة جزم الفعل المضارع صحيح الآخر؟', options: ['السكون', 'حذف النون', 'حذف حرف العلة', 'الفتحة'], answer: 'السكون', why: 'المضارع صحيح الآخر يُجزم بالسكون، مثل: لم يكتبْ.' },
+    { q: 'ما إعراب الفعل «يكتبْ» في جملة: لم يكتبْ الطالبُ؟', options: ['فعل مضارع مجزوم بلم', 'فعل مضارع مرفوع', 'فعل مضارع منصوب', 'فعل أمر مبني'], answer: 'فعل مضارع مجزوم بلم', why: '«لم» حرف نفي وجزم، فيُجزم المضارع بعدها بالسكون.' },
+    { q: 'ما إعراب كلمة «يا» في جملة: يا طالبُ اجتهدْ؟', options: ['أداة نداء', 'حرف جر', 'أداة استفهام', 'حرف ناسخ'], answer: 'أداة نداء', why: '«يا» أشهر أدوات النداء، و«طالبُ» منادى.' },
+    { q: 'ما نوع كلمة «هو» في جملة: هو مجتهدٌ؟', options: ['ضمير منفصل', 'اسم إشارة', 'اسم موصول', 'حرف جر'], answer: 'ضمير منفصل', why: '«هو» ضمير منفصل للغائب، ويُعرب هنا مبتدأ.' },
+    { q: 'ما إعراب كلمة «هذا» في جملة: هذا كتابٌ مفيدٌ؟', options: ['اسم إشارة مبني في محل رفع مبتدأ', 'ضمير منفصل', 'اسم موصول', 'خبر مرفوع'], answer: 'اسم إشارة مبني في محل رفع مبتدأ', why: '«هذا» اسم إشارة للمفرد المذكر، ووقع مبتدأ.' },
+    { q: 'ما جمع كلمة «كتاب» جمع تكسير؟', options: ['كُتُب', 'كتابون', 'كتابات', 'كُتّاب'], answer: 'كُتُب', why: '«كُتُب» جمع تكسير لأن صورة المفرد تغيرت، أما «كُتّاب» فجمع «كاتب».' },
+    { q: 'ما ضد كلمة «واسع»؟', options: ['ضيّق', 'كبير', 'طويل', 'عميق'], answer: 'ضيّق', why: 'ضد «واسع» هو «ضيّق».' }
+  ];
+  function arabicGrammarQuizGenerate(count) {
+    var n = eduInt(count == null || String(count).trim() === '' ? 10 : count, 'عدد الأسئلة', 1, 30);
+    if (n > EDU_GRAMMAR_BANK.length) n = EDU_GRAMMAR_BANK.length;
+    var picked = eduShuffle(EDU_GRAMMAR_BANK).slice(0, n);
+    var questions = picked.map(function (item) {
+      return {
+        text: item.q, answer: item.answer, options: eduShuffle(item.options),
+        explanation: item.why
+      };
+    });
+    return { questions: questions, count: questions.length, bankSize: EDU_GRAMMAR_BANK.length };
+  }
+  function quizCheckAnswer(question, chosen) {
+    if (!question || typeof question.answer !== 'string') err('مفيش سؤال للتصحيح.');
+    var given = String(chosen == null ? '' : chosen).trim();
+    if (!given) err('اختر إجابة الأول.');
+    return { given: given, answer: question.answer, correct: given === question.answer };
+  }
+
+  /* ---- shared interactive MCQ runner for the quiz tools ---- */
+  function eduQuizCustomRun(ctx, v, config) {
+    var st = config.state;
+    var signature = config.signature(v);
+    if (st.signature !== signature) {
+      st.signature = signature; st.questions = null; st.index = 0;
+      st.correct = 0; st.answered = 0; st.phase = 'ready'; st.log = [];
+    }
+    if (st.cleanupFor !== ctx.previewEl) {
+      st.cleanupFor = ctx.previewEl;
+      ctx.onCleanup(function () { /* no timers; state stays for resume */ });
+    }
+    function summaryText() {
+      var lines = [config.title + ': ' + st.correct + ' صح من ' + st.answered +
+        (st.questions ? ' (من ' + st.questions.length + ' سؤال)' : ''), ''];
+      return lines.concat(st.log).join('\n');
+    }
+    var box = ctx.el('div', 'tools-interactive');
+    var hint = ctx.el('p', null, '');
+    var questionEl = ctx.el('p', null, '');
+    var optionsEl = ctx.el('div', 'row');
+    var statusEl = ctx.el('p', null, '');
+    var row = ctx.el('div', 'row');
+    var mainBtn = ctx.el('button', 'btn', ''); mainBtn.type = 'button';
+    function current() { return st.questions ? st.questions[st.index] : null; }
+    function renderOptions() {
+      optionsEl.replaceChildren();
+      if (st.phase !== 'asking' && st.phase !== 'feedback') return;
+      current().options.forEach(function (option) {
+        var btn = ctx.el('button', 'btn btn-ghost', option);
+        btn.type = 'button';
+        btn.disabled = st.phase !== 'asking';
+        btn.addEventListener('click', function () { answer(option); });
+        optionsEl.appendChild(btn);
+      });
+    }
+    function render() {
+      if (st.phase === 'ready') {
+        hint.textContent = 'اضغط «ابدأ الاختبار» وهتظهر الأسئلة واحد واحد مع تصحيح فوري.';
+        questionEl.textContent = '';
+        mainBtn.textContent = 'ابدأ الاختبار';
+        statusEl.textContent = 'لسه مبدأتش.';
+      } else if (st.phase === 'asking') {
+        hint.textContent = 'السؤال ' + (st.index + 1) + ' من ' + st.questions.length + ' — اختر إجابة.';
+        questionEl.textContent = current().text;
+        mainBtn.textContent = 'ابدأ من جديد';
+        statusEl.textContent = 'صح لحد دلوقتي: ' + st.correct + ' من ' + st.answered;
+      } else if (st.phase === 'feedback') {
+        hint.textContent = 'السؤال ' + (st.index + 1) + ' من ' + st.questions.length;
+        questionEl.textContent = current().text;
+        mainBtn.textContent = st.index + 1 >= st.questions.length ? 'شوف النتيجة' : 'السؤال اللي بعده';
+      } else {
+        hint.textContent = 'خلصت الاختبار — النتيجة تحت، وتقدر تبدأ من جديد بأسئلة مختلفة.';
+        questionEl.textContent = st.correct + ' / ' + st.questions.length;
+        mainBtn.textContent = 'ابدأ من جديد';
+        statusEl.textContent = 'تم.';
+      }
+      renderOptions();
+    }
+    function start() {
+      var quiz = config.generate(v);
+      st.questions = quiz.questions;
+      st.index = 0; st.correct = 0; st.answered = 0; st.log = [];
+      st.phase = 'asking';
+      statusEl.textContent = '';
+      render();
+      ctx.setResult({ text: config.title + ' شغال — جاوب سؤال سؤال فوق والتصحيح فوري.', filename: config.filename });
+    }
+    function answer(option) {
+      try {
+        ctx.clearError();
+        var q = current();
+        var check = quizCheckAnswer(q, option);
+        st.answered += 1;
+        if (check.correct) st.correct += 1;
+        st.log.push((st.index + 1) + ') ' + q.text + ' — الإجابة الصحيحة: ' + q.answer +
+          (check.correct ? ' ✓' : ' ✗ — إجابتك: ' + check.given) +
+          (q.explanation ? '\n   ' + q.explanation : ''));
+        st.phase = 'feedback';
+        render();
+        statusEl.textContent = check.correct
+          ? 'صح! أحسنت.' + (q.explanation ? ' ' + q.explanation : '')
+          : 'مش صح — الإجابة الصحيحة: ' + q.answer + '.' + (q.explanation ? ' ' + q.explanation : '');
+        ctx.setResult({ text: summaryText(), filename: config.filename });
+      } catch (e) { ctx.showError(e.message); }
+    }
+    mainBtn.addEventListener('click', function () {
+      try {
+        ctx.clearError();
+        if (st.phase === 'feedback') {
+          if (st.index + 1 >= st.questions.length) {
+            st.phase = 'done';
+            render();
+            ctx.setResult({ text: summaryText(), filename: config.filename });
+          } else {
+            st.index += 1;
+            st.phase = 'asking';
+            render();
+          }
+          return;
+        }
+        start();
+      } catch (e) { ctx.showError(e.message); }
+    });
+    row.appendChild(mainBtn);
+    box.appendChild(hint); box.appendChild(questionEl); box.appendChild(optionsEl);
+    box.appendChild(statusEl); box.appendChild(row);
+    ctx.previewEl.replaceChildren(box);
+    render();
+    if (st.phase === 'ready') {
+      ctx.setResult({ text: config.title + ': اضغط «ابدأ الاختبار» فوق وابدأ الحل.', filename: config.filename });
+    }
+  }
+  var vocabQuizState = { signature: null, cleanupFor: null };
+  var grammarQuizState = { signature: null, cleanupFor: null };
+  var fractionsQuizState = { signature: null, cleanupFor: null };
+
+  /* ---- university admission estimate (manual inputs only) ---- */
+  function admissionChanceEstimate(myPercent, cutoffPercent, seats, myRank) {
+    var mine = eduRange(myPercent, 'نسبتك', 0, 100);
+    var cutoff = eduRange(cutoffPercent, 'الحد الأدنى اللي بتدخله بنفسك', 0, 100);
+    var seatCount = (seats == null || String(seats).trim() === '') ? null
+      : eduInt(seats, 'عدد المقاعد', 1, 10000000);
+    var rank = (myRank == null || String(myRank).trim() === '') ? null
+      : eduInt(myRank, 'ترتيبك', 1, 10000000);
+    var gap = mine - cutoff;
+    var status = gap >= 2 ? 'above' : gap >= 0 ? 'close-above' : gap >= -2 ? 'close-below' : 'below';
+    var statusText = {
+      'above': 'نسبتك أعلى من الحد اللي دخلته بهامش مريح نسبيًا.',
+      'close-above': 'نسبتك أعلى من الحد اللي دخلته بس بهامش صغير — المنافسة ممكن تحرك الحد.',
+      'close-below': 'نسبتك أقل من الحد اللي دخلته بحاجة بسيطة — قريب، بس مش مضمون.',
+      'below': 'نسبتك أقل من الحد اللي دخلته بفرق واضح — فكّر في بدائل أو تحسين النسبة.'
+    }[status];
+    var rankStatus = null;
+    if (seatCount != null && rank != null) {
+      rankStatus = rank <= seatCount
+        ? 'ترتيبك (' + fmt(rank, 0) + ') جوه عدد المقاعد اللي دخلته (' + fmt(seatCount, 0) + ').'
+        : 'ترتيبك (' + fmt(rank, 0) + ') بره عدد المقاعد اللي دخلته (' + fmt(seatCount, 0) + ') بفرق ' + fmt(rank - seatCount, 0) + '.';
+    }
+    return {
+      myPercent: mine, cutoffPercent: cutoff, gap: gap, status: status,
+      statusText: statusText, seats: seatCount, rank: rank, rankStatus: rankStatus,
+      neededImprovement: gap < 0 ? -gap : 0
+    };
+  }
+
+  /* ---- graduation project plan template ---- */
+  function graduationProjectPlanTemplate(title, teamText, supervisor, weeks, field) {
+    var projectTitle = edu400Text(title, 'عنوان المشروع', 200, true);
+    var team = edu400Lines(teamText, 'أعضاء الفريق', 20);
+    var sup = edu400Text(supervisor, 'المشرف', 120, false);
+    var fieldText = edu400Text(field, 'مجال المشروع', 120, false);
+    var totalWeeks = eduInt(weeks, 'مدة المشروع بالأسابيع', 2, 52);
+    var phases = [
+      { share: 0.15, title: 'اختيار الفكرة وتحديد المشكلة', tasks: [
+        'صياغة المشكلة في فقرة واحدة واضحة', 'تحديد أهداف المشروع وحدوده (إيه داخل وإيه بره)',
+        'اعتماد الفكرة من المشرف'] },
+      { share: 0.20, title: 'الدراسات السابقة والبحث', tasks: [
+        'جمع مراجع ومشاريع مشابهة وتوثيقها', 'مقارنة الحلول الموجودة ونقاط قوتها وضعفها',
+        'تحديد الأدوات والتقنيات المستخدمة'] },
+      { share: 0.15, title: 'التحليل والتصميم', tasks: [
+        'كتابة المتطلبات الوظيفية وغير الوظيفية', 'تصميم الهيكل العام والواجهات أو النموذج',
+        'تقسيم الشغل على الفريق بمسؤوليات واضحة'] },
+      { share: 0.30, title: 'التنفيذ', tasks: [
+        'بناء الأجزاء الأساسية أولًا ثم الإضافات', 'اجتماع أسبوعي قصير لمتابعة التقدم والمشاكل',
+        'نسخ احتياطي مستمر للشغل'] },
+      { share: 0.10, title: 'الاختبار والتحسين', tasks: [
+        'اختبار كل جزء والسيناريوهات الأساسية', 'إصلاح الأخطاء وتجربة الاستخدام على مستخدم حقيقي',
+        'قياس النتائج مقابل الأهداف'] },
+      { share: 0.10, title: 'التوثيق والعرض', tasks: [
+        'كتابة التقرير النهائي وتنسيقه', 'تجهيز العرض التقديمي والتدرب عليه',
+        'تجهيز نسخة احتياطية وخطة بديلة ليوم المناقشة'] }
+    ];
+    var week = 1, plan = [];
+    phases.forEach(function (phase, idx) {
+      var span = idx === phases.length - 1 ? totalWeeks - week + 1
+        : Math.max(1, Math.round(totalWeeks * phase.share));
+      if (week + span - 1 > totalWeeks) span = totalWeeks - week + 1;
+      if (span < 1) span = 1;
+      plan.push({ title: phase.title, tasks: phase.tasks, fromWeek: week, toWeek: week + span - 1 });
+      week += span;
+    });
+    var lines = ['مخطط مشروع تخرج (قالب) — ' + projectTitle, ''];
+    if (fieldText) lines.push('المجال: ' + fieldText);
+    lines.push('الفريق: ' + team.join('، '));
+    if (sup) lines.push('المشرف: ' + sup);
+    lines.push('المدة الكلية: ' + totalWeeks + ' أسبوع');
+    plan.forEach(function (phase) {
+      lines.push('', '## ' + phase.title + ' (أسبوع ' + phase.fromWeek +
+        (phase.toWeek > phase.fromWeek ? '–' + phase.toWeek : '') + ')');
+      phase.tasks.forEach(function (task) { lines.push('- [ ] ' + task); });
+    });
+    return {
+      title: projectTitle, team: team, supervisor: sup, weeks: totalWeeks,
+      phases: plan, text: lines.join('\n')
+    };
+  }
+
+  /* ---- certificate + student card (canvas) ---- */
+  function certificateData(name, achievement, issuer, dateText, style) {
+    var person = edu400Text(name, 'اسم صاحب الشهادة', 80, true);
+    var ach = edu400Text(achievement, 'الإنجاز أو الدورة', 200, true);
+    var iss = edu400Text(issuer, 'الجهة المانحة', 100, false);
+    var when = edu400Text(dateText, 'التاريخ', 60, false);
+    var styleKey = String(style || 'navy');
+    if (['navy', 'burgundy', 'green'].indexOf(styleKey) < 0) err('اختر قالب الشهادة من القائمة.');
+    return { name: person, achievement: ach, issuer: iss, dateText: when, style: styleKey };
+  }
+  var EDU_CERT_STYLES = {
+    navy: { frame: '#142B3A', accent: '#E9B85B', bg: '#FDFBF5', text: '#142B3A' },
+    burgundy: { frame: '#701F3D', accent: '#C5A46D', bg: '#FAF7F3', text: '#481329' },
+    green: { frame: '#14532D', accent: '#D9A441', bg: '#FDFBF5', text: '#14532D' }
+  };
+  function eduCanvasText(c, text, x, y, font, color, maxWidth) {
+    c.font = font; c.fillStyle = color; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(text, x, y, maxWidth);
+  }
+  function certificateCustomRun(ctx, v) {
+    var data = certificateData(v.name, v.achievement, v.issuer, v.dateText, v.style);
+    var palette = EDU_CERT_STYLES[data.style];
+    var canvas = document.createElement('canvas');
+    canvas.width = 1600; canvas.height = 1131; /* A4 landscape ratio */
+    var c = canvas.getContext('2d');
+    c.fillStyle = palette.bg; c.fillRect(0, 0, canvas.width, canvas.height);
+    c.strokeStyle = palette.frame; c.lineWidth = 10;
+    c.strokeRect(40, 40, canvas.width - 80, canvas.height - 80);
+    c.strokeStyle = palette.accent; c.lineWidth = 3;
+    c.strokeRect(64, 64, canvas.width - 128, canvas.height - 128);
+    c.fillStyle = palette.accent;
+    [[64, 64], [canvas.width - 64, 64], [64, canvas.height - 64], [canvas.width - 64, canvas.height - 64]]
+      .forEach(function (corner) {
+        c.beginPath(); c.arc(corner[0], corner[1], 14, 0, Math.PI * 2); c.fill();
+      });
+    var cx = canvas.width / 2;
+    eduCanvasText(c, 'شهادة تقدير', cx, 230, '800 92px Cairo, Tahoma, sans-serif', palette.frame, 1300);
+    c.fillStyle = palette.accent; c.fillRect(cx - 160, 300, 320, 5);
+    eduCanvasText(c, 'تُمنح هذه الشهادة إلى', cx, 390, '400 40px Cairo, Tahoma, sans-serif', palette.text, 1300);
+    eduCanvasText(c, data.name, cx, 500, '800 84px Cairo, Tahoma, sans-serif', palette.frame, 1350);
+    eduCanvasText(c, 'تقديرًا لـ' + data.achievement, cx, 620, '400 44px Cairo, Tahoma, sans-serif', palette.text, 1350);
+    if (data.issuer) eduCanvasText(c, data.issuer, cx, 760, '700 42px Cairo, Tahoma, sans-serif', palette.text, 1300);
+    if (data.dateText) eduCanvasText(c, data.dateText, cx, 850, '400 36px Cairo, Tahoma, sans-serif', palette.text, 1300);
+    ctx.canvasToResult(canvas, 'image/png', '-certificate', null,
+      'شهادة تقدير بقالب — راجع الاسم والإنجاز قبل الطباعة أو الإرسال. دي شهادة تقديرية من قالب، مش مستند رسمي معتمد.');
+  }
+  function studentIdCardData(name, school, grade, studentId, year) {
+    var person = edu400Text(name, 'اسم الطالب', 80, true);
+    var sch = edu400Text(school, 'اسم المدرسة أو الجهة', 100, true);
+    var gr = edu400Text(grade, 'الصف أو المرحلة', 60, false);
+    var sid = edu400Text(studentId, 'رقم الطالب', 40, false);
+    var yr = edu400Text(year, 'العام الدراسي', 40, false);
+    return { name: person, school: sch, grade: gr, studentId: sid, year: yr };
+  }
+  function studentIdCardCustomRun(ctx, v) {
+    var data = studentIdCardData(v.name, v.school, v.grade, v.studentId, v.year);
+    var canvas = document.createElement('canvas');
+    canvas.width = 1012; canvas.height = 638; /* CR80 card ratio */
+    var c = canvas.getContext('2d');
+    c.fillStyle = '#FDFBF5'; c.fillRect(0, 0, canvas.width, canvas.height);
+    c.fillStyle = '#142B3A'; c.fillRect(0, 0, canvas.width, 150);
+    c.fillStyle = '#E9B85B'; c.fillRect(0, 150, canvas.width, 8);
+    eduCanvasText(c, data.school, canvas.width / 2, 60, '800 48px Cairo, Tahoma, sans-serif', '#FFFFFF', 920);
+    eduCanvasText(c, 'بطاقة تعريف طالب', canvas.width / 2, 112, '400 34px Cairo, Tahoma, sans-serif', '#E9B85B', 920);
+    c.strokeStyle = '#142B3A'; c.lineWidth = 3;
+    c.strokeRect(canvas.width - 300, 200, 220, 260);
+    eduCanvasText(c, 'صورة', canvas.width - 190, 320, '400 36px Cairo, Tahoma, sans-serif', '#88847D', 200);
+    eduCanvasText(c, 'الطالب', canvas.width - 190, 368, '400 36px Cairo, Tahoma, sans-serif', '#88847D', 200);
+    c.textAlign = 'right'; c.textBaseline = 'middle';
+    function field(label, value, y) {
+      if (!value) return;
+      c.font = '400 34px Cairo, Tahoma, sans-serif'; c.fillStyle = '#88847D';
+      c.fillText(label, 640, y, 200);
+      c.font = '700 42px Cairo, Tahoma, sans-serif'; c.fillStyle = '#142B3A';
+      c.fillText(value, 430, y, 400);
+    }
+    field('الاسم:', data.name, 260);
+    field('الصف:', data.grade, 350);
+    field('الرقم:', data.studentId, 440);
+    field('العام:', data.year, 530);
+    ctx.canvasToResult(canvas, 'image/png', '-student-card', null,
+      'بطاقة تعريف من قالب — مش بطاقة رسمية صادرة عن جهة، ومكان الصورة فاضي للصقها بعد الطباعة.');
+  }
+
+  /* ---- high-school total with manual weights ---- */
+  function highSchoolTotalCalc(subjectsText) {
+    var lines = eduLines(subjectsText, 'مواد الثانوية', 30);
+    var subjects = lines.map(function (line, idx) {
+      var parts = eduSplit(line);
+      if (parts.length < 3 || parts.length > 4) {
+        err('السطر ' + (idx + 1) + ': الصيغة «المادة، الدرجة، الدرجة الكاملة، الوزن (اختياري)». مثال: رياضيات، 55، 60، 2');
+      }
+      var name = eduName(parts[0], 'اسم المادة', idx + 1);
+      var score = eduNum(parts[1], 'درجة «' + name + '»');
+      var max = eduNum(parts[2], 'الدرجة الكاملة لـ«' + name + '»');
+      var weight = parts.length === 4 && String(parts[3]).trim() !== ''
+        ? eduNum(parts[3], 'وزن «' + name + '»') : 1;
+      if (max <= 0 || max > 100000) err('السطر ' + (idx + 1) + ': الدرجة الكاملة لـ«' + name + '» لازم تكون أكبر من صفر.');
+      if (score < 0 || score > max) err('السطر ' + (idx + 1) + ': درجة «' + name + '» لازم تكون بين صفر و' + fmt(max) + '.');
+      if (weight <= 0 || weight > 100) err('السطر ' + (idx + 1) + ': وزن «' + name + '» لازم يكون أكبر من صفر ولحد 100.');
+      return { name: name, score: score, max: max, weight: weight, percent: score / max * 100 };
+    });
+    var totalScore = 0, totalMax = 0, weightSum = 0, weightedSum = 0;
+    subjects.forEach(function (s) {
+      totalScore += s.score; totalMax += s.max;
+      weightSum += s.weight; weightedSum += s.percent * s.weight;
+    });
+    return {
+      subjects: subjects, totalScore: totalScore, totalMax: totalMax,
+      rawPercent: totalScore / totalMax * 100,
+      weightedPercent: weightedSum / weightSum, weightSum: weightSum
+    };
+  }
+
+  /* ---- book reading planner ---- */
+  function bookReadingPlan(totalPages, pagesPerDay, daysPerWeek, startDateIso, targetDateIso) {
+    var pages = eduInt(totalPages, 'عدد صفحات الكتاب', 1, 100000);
+    var perDay = eduNum(pagesPerDay, 'صفحات القراءة في اليوم');
+    if (perDay <= 0 || perDay > pages) err('صفحات القراءة في اليوم لازم تكون أكبر من صفر ومتزيدش عن صفحات الكتاب.');
+    var dpw = eduInt(daysPerWeek == null || String(daysPerWeek).trim() === '' ? 7 : daysPerWeek,
+      'أيام القراءة في الأسبوع', 1, 7);
+    var start = eduParseDate(startDateIso, 'تاريخ بداية القراءة');
+    var readingDays = Math.ceil(pages / perDay);
+    if (readingDays > 365 * 20) err('الخطة دي أطول من 20 سنة بالمعدل ده — زوّد صفحات اليوم.');
+    var date = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    var done = 0, calendarDays = 0, finish = null;
+    var milestones = [], nextAt = Math.ceil(pages / 4);
+    while (done < readingDays) {
+      if (calendarDays % 7 < dpw) {
+        done += 1;
+        var cumulative = Math.min(pages, Math.round(done * perDay));
+        if (cumulative >= nextAt && done < readingDays) {
+          milestones.push({ percent: Math.round(cumulative / pages * 100), page: cumulative,
+            iso: eduIsoDate(date), dateText: eduDateText(date) });
+          nextAt += Math.ceil(pages / 4);
+        }
+        if (done >= readingDays) finish = new Date(date);
+      }
+      calendarDays += 1;
+      date = eduAddDays(date, 1);
+    }
+    var target = null;
+    if (String(targetDateIso || '').trim()) {
+      var targetDate = eduParseDate(targetDateIso, 'تاريخ الانتهاء المستهدف');
+      var daysAvailable = Math.round((targetDate - start) / 86400000) + 1;
+      if (daysAvailable < 1) err('تاريخ الانتهاء المستهدف قبل تاريخ البداية — راجع التواريخ.');
+      var readingDaysAvailable = Math.floor(daysAvailable / 7) * dpw +
+        Math.min(daysAvailable % 7, dpw);
+      target = {
+        iso: eduIsoDate(targetDate), dateText: eduDateText(targetDate),
+        daysAvailable: daysAvailable, readingDaysAvailable: readingDaysAvailable,
+        pagesPerDayNeeded: readingDaysAvailable > 0 ? Math.ceil(pages / readingDaysAvailable) : null,
+        feasibleAtCurrentPace: finish <= targetDate
+      };
+    }
+    return {
+      totalPages: pages, pagesPerDay: perDay, daysPerWeek: dpw,
+      startIso: eduIsoDate(start), startText: eduDateText(start),
+      readingDays: readingDays, calendarDays: calendarDays,
+      finishIso: eduIsoDate(finish), finishText: eduDateText(finish),
+      milestones: milestones, target: target
+    };
+  }
+
+  /* ---- fractions & percent drill ---- */
+  function eduGcd(a, b) { return b === 0 ? a : eduGcd(b, a % b); }
+  function fractionsPercentDrillGenerate(level, count) {
+    if (['easy', 'medium', 'hard'].indexOf(level) < 0) err('اختر مستوى التدريب من القائمة.');
+    var n = eduInt(count == null || String(count).trim() === '' ? 10 : count, 'عدد الأسئلة', 1, 30);
+    function rand(min, max) { return min + secureRandomInt(max - min + 1); }
+    function fracText(num, den) { return num + '/' + den; }
+    function makeOptions(answerText, wrongPool) {
+      var seen = {}, wrong = [];
+      eduShuffle(wrongPool).forEach(function (w) {
+        if (w !== answerText && !seen[w] && wrong.length < 3) { seen[w] = true; wrong.push(w); }
+      });
+      var guard = 0;
+      while (wrong.length < 3 && guard++ < 50) {
+        var candidate = String(rand(1, 99)) + '%';
+        if (candidate !== answerText && !seen[candidate]) { seen[candidate] = true; wrong.push(candidate); }
+      }
+      return eduShuffle([answerText].concat(wrong));
+    }
+    var questions = [], guard = 0;
+    while (questions.length < n && guard++ < n * 60) {
+      var type = ['simplify', 'percentOf', 'fracToPercent', 'addFractions'][secureRandomInt(4)];
+      var q = null;
+      if (type === 'simplify') {
+        var den0 = rand(2, level === 'easy' ? 6 : 12);
+        var num0 = rand(1, den0 - 1);
+        if (eduGcd(num0, den0) !== 1) continue;
+        var factor = rand(2, level === 'hard' ? 9 : 5);
+        var bigNum = num0 * factor, bigDen = den0 * factor;
+        var ans = fracText(num0, den0);
+        q = { text: 'بسّط الكسر ' + fracText(bigNum, bigDen) + ' لأبسط صورة.',
+          answer: ans,
+          options: makeOptions(ans, [fracText(num0 + 1, den0), fracText(num0, den0 + 1),
+            fracText(bigNum, den0), fracText(num0, bigDen)]),
+          explanation: 'قسمنا البسط والمقام على ' + factor + ' فبقى ' + ans + '.' };
+      } else if (type === 'percentOf') {
+        var pct = [10, 20, 25, 40, 50, 60, 75, 80, 90][secureRandomInt(9)];
+        var base = rand(2, level === 'easy' ? 10 : 40) * 10;
+        var value = base * pct / 100;
+        if (Math.floor(value) !== value) continue;
+        var ans2 = String(value);
+        q = { text: 'كام ' + pct + '% من ' + base + '؟',
+          answer: ans2,
+          options: makeOptions(ans2, [String(value + 10), String(Math.max(0, value - 10)),
+            String(base - value), String(pct)]),
+          explanation: pct + '% من ' + base + ' = ' + base + ' × ' + pct + ' ÷ 100 = ' + value + '.' };
+      } else if (type === 'fracToPercent') {
+        var den1 = [2, 4, 5, 10, 20, 25, 50][secureRandomInt(7)];
+        var num1 = rand(1, den1 - 1);
+        var pctValue = num1 / den1 * 100;
+        if (Math.floor(pctValue) !== pctValue) continue;
+        var ans3 = pctValue + '%';
+        q = { text: 'الكسر ' + fracText(num1, den1) + ' يساوي كام في المية؟',
+          answer: ans3,
+          options: makeOptions(ans3, [(pctValue + 5) + '%', Math.max(0, pctValue - 5) + '%',
+            (100 - pctValue) + '%', num1 + '%']),
+          explanation: fracText(num1, den1) + ' × 100 = ' + pctValue + '%.' };
+      } else {
+        var den2 = rand(2, level === 'easy' ? 5 : 9);
+        var a = rand(1, den2 - 1), b = rand(1, den2 - 1);
+        var sumNum = a + b;
+        var g = eduGcd(sumNum, den2);
+        var ans4 = fracText(sumNum / g, den2 / g);
+        q = { text: 'اجمع: ' + fracText(a, den2) + ' + ' + fracText(b, den2) + ' = ؟ (في أبسط صورة)',
+          answer: ans4,
+          options: makeOptions(ans4, [fracText(sumNum, den2 * 2), fracText(Math.abs(a - b) || 1, den2),
+            fracText(sumNum + 1, den2), fracText(a * b, den2)]),
+          explanation: 'المقام واحد، فجمعنا البسطين: ' + fracText(sumNum, den2) +
+            (g > 1 ? ' وبسّطناها لـ' + ans4 : '') + '.' };
+      }
+      if (q && !questions.some(function (x) { return x.text === q.text; })) questions.push(q);
+    }
+    return { level: level, questions: questions, count: questions.length };
+  }
+
+  /* ---- study days remaining + daily goal ---- */
+  function studyDaysRemainingPlan(examDateIso, todayIso, totalUnits, doneUnits, hoursPerDay, daysPerWeek) {
+    var exam = eduParseDate(examDateIso, 'تاريخ الامتحان أو الهدف');
+    var today = eduParseDate(todayIso, 'تاريخ النهاردة');
+    var total = eduNum(totalUnits, 'إجمالي الدروس أو الصفحات');
+    if (total <= 0 || total > 1000000) err('إجمالي الدروس أو الصفحات لازم يكون أكبر من صفر.');
+    var done = eduRange(doneUnits == null || String(doneUnits).trim() === '' ? 0 : doneUnits,
+      'اللي خلصته فعلًا', 0, total);
+    var hours = eduNum(hoursPerDay, 'ساعات المذاكرة في اليوم');
+    if (hours <= 0 || hours > 16) err('ساعات المذاكرة في اليوم لازم تكون أكبر من صفر ولحد 16 ساعة.');
+    var dpw = eduInt(daysPerWeek == null || String(daysPerWeek).trim() === '' ? 6 : daysPerWeek,
+      'أيام المذاكرة في الأسبوع', 1, 7);
+    var daysLeft = Math.round((exam - today) / 86400000);
+    if (daysLeft < 0) err('تاريخ الامتحان عدى خلاص — اختر تاريخ جاي.');
+    var remaining = total - done;
+    var studyDays = Math.floor(daysLeft / 7) * dpw + Math.min(daysLeft % 7, dpw);
+    return {
+      examIso: eduIsoDate(exam), examText: eduDateText(exam),
+      todayIso: eduIsoDate(today), daysLeft: daysLeft, studyDays: studyDays,
+      totalUnits: total, doneUnits: done, remainingUnits: remaining,
+      donePercent: done / total * 100, hoursPerDay: hours, daysPerWeek: dpw,
+      unitsPerStudyDay: studyDays > 0 ? remaining / studyDays : null,
+      unitsPerHour: studyDays > 0 ? remaining / studyDays / hours : null,
+      totalHours: studyDays * hours,
+      alreadyDone: remaining === 0
+    };
+  }
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -1779,12 +2400,186 @@
         return { text: lines.join('\n'), filename: 'quran-memorization-plan.txt',
           note: 'دي خطة مواعيد بس من أرقامك — مفيهاش أي نص قرآني. الإجمالي الافتراضي قابل للتعديل حسب مصحفك، وتاريخ الإتمام بيفترض الالتزام من غير انقطاع.' };
       } },
+    { id: 'international-grade-converter', cat: 'edu', name: 'محوّل درجات دولي (تقريبي)', desc: 'حوّل درجتك تقريبيًا بين النسبة وGPA والفرنسي من 20 والألماني والشرف البريطاني — تحويل تقريبي معلن، مش معادلة رسمية.',
+      keywords: 'international grade converter gpa french german uk honours تحويل درجات دولي تقريبي فرنسي ألماني بريطاني معادلة',
+      fields: [SEL('system', 'نظام درجتك الحالي', [OPT('percent', 'نسبة مئوية %'), OPT('gpa4', 'GPA من 4'),
+          OPT('french20', 'فرنسي من 20'), OPT('german6', 'ألماني من 1 لـ6'), OPT('uk', 'شرف بريطاني')], 'percent'),
+        F('value', 'الدرجة (للبريطاني اكتب First أو 2:1 أو 2:2 أو Third)', 'text', { value: '85' })],
+      run: function (v) {
+        var r = internationalGradeConvert(v.system, v.value);
+        var lines = [
+          'من نظام: ' + r.sourceLabel,
+          'النسبة المئوية التقريبية: ' + fmt(r.percent, 1) + '% (' + r.arabicBand + ' ' + r.letter + ')',
+          'GPA من 4 تقريبيًا: ' + fmt(r.gpa4, 2),
+          'فرنسي من 20 تقريبيًا: ' + fmt(r.french20, 1),
+          'ألماني تقريبيًا: ' + fmt(r.german6, 1) + ' (1 هي الأفضل)',
+          'شرف بريطاني تقريبيًا: ' + r.ukBand];
+        return { text: lines.join('\n'), filename: 'international-grade.txt',
+          note: 'كل التحويلات دي تقريبية بخطوط مستقيمة بين الأنظمة — المعادلة الرسمية بتختلف حسب الجامعة والبلد وجهة الاعتماد، فاعتمد الجهة الرسمية لأي تقديم.' };
+      } },
+    { id: 'english-vocabulary-quiz', cat: 'edu', name: 'اختبار مفردات إنجليزية تفاعلي', desc: 'اختبار مفردات إنجليزية تفاعلي بثلاث مستويات وتصحيح فوري — أسئلة مدمجة في الأداة.',
+      keywords: 'english vocabulary quiz words test مفردات إنجليزية اختبار كلمات معاني مستوى',
+      fields: [SEL('level', 'المستوى', [OPT('easy', 'سهل'), OPT('medium', 'متوسط'), OPT('hard', 'صعب')], 'medium'),
+        F('count', 'عدد الأسئلة', 'number', { value: 10, min: 1, max: 30, step: 1 })],
+      customRun: function (ctx, v) {
+        eduQuizCustomRun(ctx, v, {
+          state: vocabQuizState, title: 'اختبار المفردات الإنجليزية', filename: 'english-vocabulary-quiz.txt',
+          signature: function (val) { return [val.level, val.count].join('|'); },
+          generate: function (val) { return englishVocabQuizGenerate(val.level, val.count); }
+        });
+      } },
+    { id: 'arabic-grammar-quiz', cat: 'edu', name: 'تدريب نحو عربي تفاعلي', desc: 'تدريب نحو عربي تفاعلي بأسئلة إعراب مدمجة وتصحيح فوري مع شرح الإجابة.',
+      keywords: 'arabic grammar quiz nahw irab نحو عربي إعراب تدريب اختبار قواعد شرح',
+      fields: [F('count', 'عدد الأسئلة', 'number', { value: 10, min: 1, max: 30, step: 1 })],
+      customRun: function (ctx, v) {
+        eduQuizCustomRun(ctx, v, {
+          state: grammarQuizState, title: 'تدريب النحو العربي', filename: 'arabic-grammar-quiz.txt',
+          signature: function (val) { return String(val.count); },
+          generate: function (val) { return arabicGrammarQuizGenerate(val.count); }
+        });
+      } },
+    { id: 'university-admission-estimator', cat: 'edu', name: 'تقدير قبول جامعي بإدخال يدوي', desc: 'قارن نسبتك بحد أدنى انت بتدخله بنفسك ومقاعد وترتيب اختياريين — من غير أي ادعاء بحدود رسمية.',
+      keywords: 'university admission chance cutoff seats rank قبول جامعة تنسيق حد أدنى مقاعد ترتيب تقدير',
+      fields: [F('myPercent', 'نسبتك %', 'number', { value: 92, min: 0, max: 100, step: 'any' }),
+        F('cutoff', 'الحد الأدنى اللي بتقارن بيه % (من إدخالك)', 'number', { value: 90, min: 0, max: 100, step: 'any',
+          hint: 'اكتب حد سنة فاتت أو حد متوقع من مصدرك انت — الأداة مفيهاش حدود رسمية' }),
+        F('seats', 'عدد المقاعد (اختياري)', 'number', { value: '', min: 0, step: 1 }),
+        F('rank', 'ترتيبك (اختياري)', 'number', { value: '', min: 0, step: 1 })],
+      run: function (v) {
+        var r = admissionChanceEstimate(v.myPercent, v.cutoff, v.seats, v.rank);
+        var lines = [
+          'نسبتك: ' + fmt(r.myPercent, 2) + '% · الحد اللي دخلته: ' + fmt(r.cutoffPercent, 2) + '%',
+          'الفرق: ' + (r.gap >= 0 ? '+' : '') + fmt(r.gap, 2) + ' نقطة',
+          r.statusText];
+        if (r.neededImprovement > 0) lines.push('محتاج تحسين حوالي ' + fmt(r.neededImprovement, 2) + ' نقطة عشان توصل للحد اللي دخلته.');
+        if (r.rankStatus) lines.push(r.rankStatus);
+        return { text: lines.join('\n'), filename: 'admission-estimate.txt',
+          note: 'ده تقدير مقارن بأرقامك انت بس — مش نتيجة تنسيق ولا حد رسمي. الحدود الفعلية بتتغير كل سنة حسب عدد المتقدمين والمقاعد، فتابع الجهة الرسمية.' };
+      } },
+    { id: 'graduation-project-plan-template', cat: 'edu', name: 'قالب مخطط مشروع تخرج', desc: 'قالب مخطط مشروع تخرج بمراحل ومهام موزعة على أسابيع مدة مشروعك.',
+      keywords: 'graduation project plan template phases مشروع تخرج مخطط قالب مراحل خطة فريق',
+      fields: [F('title', 'عنوان المشروع', 'text', { wide: true, value: 'نظام إدارة مكتبة جامعية' }),
+        F('team', 'أعضاء الفريق — كل عضو في سطر', 'textarea', { wide: true, value: 'أحمد\nسارة\nمحمد' }),
+        F('supervisor', 'المشرف (اختياري)', 'text', { value: '' }),
+        F('field', 'مجال المشروع (اختياري)', 'text', { value: 'نظم معلومات' }),
+        F('weeks', 'مدة المشروع بالأسابيع', 'number', { value: 14, min: 2, max: 52, step: 1 })],
+      run: function (v) {
+        var r = graduationProjectPlanTemplate(v.title, v.team, v.supervisor, v.weeks, v.field);
+        return { text: r.text, filename: 'graduation-project-plan.txt',
+          note: 'قالب توزيع مراحل عام — عدّل النسب والمهام على متطلبات كليتك ومشرفك ومواعيد التسليم الرسمية.' };
+      } },
+    { id: 'certificate-generator', cat: 'edu', name: 'مولّد شهادة تقدير (قالب)', desc: 'شهادة تقدير بقالب جاهز على كانفس وتحميل PNG — قالب تقديري، مش مستند رسمي معتمد.',
+      keywords: 'certificate generator template appreciation award شهادة تقدير قالب تحميل png تكريم',
+      fields: [F('name', 'اسم صاحب الشهادة', 'text', { wide: true, value: 'أحمد محمد' }),
+        F('achievement', 'الإنجاز أو الدورة', 'text', { wide: true, value: 'إتمام دورة أساسيات البرمجة بنجاح' }),
+        F('issuer', 'الجهة المانحة (اختياري)', 'text', { wide: true, value: 'أكاديمية التدريب' }),
+        F('dateText', 'التاريخ كنص (اختياري)', 'text', { value: '' }),
+        SEL('style', 'قالب الشهادة', [OPT('navy', 'كحلي ودهبي'), OPT('burgundy', 'عنابي ودهبي'), OPT('green', 'أخضر ودهبي')], 'navy')],
+      customRun: certificateCustomRun },
+    { id: 'high-school-total-calculator', cat: 'edu', name: 'حاسبة مجموع ثانوية بأوزان يدوية', desc: 'مجموع ونسبة ثانوية بمواد وأوزان انت بتدخلها بنفسك — من غير افتراض نظام رسمي معين.',
+      keywords: 'high school total weighted percent subjects مجموع ثانوية أوزان مواد نسبة تنسيق',
+      fields: [F('subjects', 'المواد — كل مادة في سطر: المادة، الدرجة، الدرجة الكاملة، الوزن (اختياري)', 'textarea',
+          { wide: true, value: 'عربي، 72، 80، 1\nرياضيات، 55، 60، 2\nإنجليزي، 45، 50، 1\nفيزياء، 52، 60، 1',
+            hint: 'الوزن اختياري وافتراضيًا 1 — زوّده للمواد اللي نظامك بيحسبها بوزن أكبر' })],
+      run: function (v) {
+        var r = highSchoolTotalCalc(v.subjects);
+        var lines = r.subjects.map(function (s) {
+          return s.name + ': ' + fmt(s.score) + ' من ' + fmt(s.max) + ' = ' + fmt(s.percent, 1) + '%' +
+            (s.weight !== 1 ? ' (وزن ' + fmt(s.weight) + ')' : '');
+        });
+        lines.push('------------------------',
+          'المجموع الخام: ' + fmt(r.totalScore) + ' من ' + fmt(r.totalMax) + ' = ' + fmt(r.rawPercent, 2) + '%',
+          'النسبة الموزونة بالأوزان اللي دخلتها: ' + fmt(r.weightedPercent, 2) + '%');
+        return { text: lines.join('\n'), filename: 'high-school-total.txt',
+          note: 'الأوزان والدرجات الكاملة من إدخالك انت — أنظمة حساب المجموع والمواد المضافة بتختلف حسب البلد والسنة، فاعتمد نظامك الرسمي.' };
+      } },
+    { id: 'book-reading-planner', cat: 'edu', name: 'مخطط قراءة كتاب', desc: 'خطة قراءة كتاب بصفحات يومية وأيام قراءة أسبوعية وتاريخ انتهاء ومحطات، وهدف تاريخ اختياري.',
+      keywords: 'book reading planner pages finish date plan قراءة كتاب صفحات خطة انتهاء هدف',
+      fields: [F('pages', 'عدد صفحات الكتاب', 'number', { value: 320, min: 1, step: 1 }),
+        F('perDay', 'صفحات في يوم القراءة', 'number', { value: 20, min: 0, step: 'any' }),
+        F('daysPerWeek', 'أيام قراءة في الأسبوع', 'number', { value: 6, min: 1, max: 7, step: 1 }),
+        F('startDate', 'تاريخ البداية (فاضي يعني النهاردة)', 'date'),
+        F('targetDate', 'تاريخ انتهاء مستهدف (اختياري)', 'date')],
+      run: function (v) {
+        var startIso = String(v.startDate || '').trim() || eduIsoDate(new Date());
+        var r = bookReadingPlan(v.pages, v.perDay, v.daysPerWeek, startIso, v.targetDate);
+        var lines = [
+          'كتاب ' + fmt(r.totalPages, 0) + ' صفحة بمعدل ' + fmt(r.pagesPerDay) + ' صفحة في يوم القراءة، ' +
+            r.daysPerWeek + ' أيام أسبوعيًا',
+          'البداية: ' + r.startText,
+          'أيام قراءة لازمة: ' + fmt(r.readingDays, 0) + ' يوم (' + fmt(r.calendarDays, 0) + ' يوم على التقويم مع أيام الراحة)',
+          'تاريخ الانتهاء المتوقع: ' + r.finishText];
+        if (r.milestones.length) {
+          lines.push('', 'محطات على الطريق:');
+          r.milestones.forEach(function (m) {
+            lines.push('- حوالي ' + m.percent + '% (صفحة ' + fmt(m.page, 0) + ') بحلول ' + m.dateText);
+          });
+        }
+        if (r.target) {
+          lines.push('', 'هدفك تنتهي بحلول ' + r.target.dateText + ': ' +
+            (r.target.feasibleAtCurrentPace
+              ? 'المعدل الحالي يكفي ويخلص قبل الهدف.'
+              : 'المعدل الحالي مش هيكفي — محتاج حوالي ' + fmt(r.target.pagesPerDayNeeded, 0) +
+                ' صفحة في يوم القراءة عشان تلحق الهدف.'));
+        }
+        return { text: lines.join('\n'), filename: 'book-reading-plan.txt',
+          note: 'الخطة بافتراض الالتزام بالمعدل من غير انقطاع — يوم فاتك مش نهاية العالم، كمّل من مكانك.' };
+      } },
+    { id: 'fractions-percent-drill', cat: 'edu', name: 'تدريب كسور ونسب مئوية تفاعلي', desc: 'تدريب تفاعلي على تبسيط الكسور وجمعها وتحويلها لنسب مئوية وحساب نسبة من عدد، بتصحيح فوري وشرح.',
+      keywords: 'fractions percent drill simplify practice كسور نسب مئوية تدريب تبسيط جمع تحويل',
+      fields: [SEL('level', 'المستوى', [OPT('easy', 'سهل'), OPT('medium', 'متوسط'), OPT('hard', 'صعب')], 'medium'),
+        F('count', 'عدد الأسئلة', 'number', { value: 10, min: 1, max: 30, step: 1 })],
+      customRun: function (ctx, v) {
+        eduQuizCustomRun(ctx, v, {
+          state: fractionsQuizState, title: 'تدريب الكسور والنسب المئوية', filename: 'fractions-percent-drill.txt',
+          signature: function (val) { return [val.level, val.count].join('|'); },
+          generate: function (val) { return fractionsPercentDrillGenerate(val.level, val.count); }
+        });
+      } },
+    { id: 'student-id-card-template', cat: 'edu', name: 'مولّد بطاقة تعريف طالب (قالب)', desc: 'بطاقة تعريف طالب بقالب كانفس وتحميل PNG ومكان فاضي للصورة — قالب، مش بطاقة رسمية.',
+      keywords: 'student id card template generator بطاقة تعريف طالب قالب مدرسة تحميل',
+      fields: [F('name', 'اسم الطالب', 'text', { wide: true, value: 'أحمد محمد' }),
+        F('school', 'اسم المدرسة أو الجهة', 'text', { wide: true, value: 'مدرسة النور' }),
+        F('grade', 'الصف أو المرحلة (اختياري)', 'text', { value: 'الصف الثالث الثانوي' }),
+        F('studentId', 'رقم الطالب (اختياري)', 'text', { value: '' }),
+        F('year', 'العام الدراسي (اختياري)', 'text', { value: '' })],
+      customRun: studentIdCardCustomRun },
+    { id: 'study-days-remaining-planner', cat: 'edu', name: 'حاسبة أيام دراسة متبقية وهدف يومي', desc: 'كام يوم فاضل على الامتحان وكام درس أو صفحة لازم تخلصها في يوم المذاكرة والساعة.',
+      keywords: 'study days remaining daily goal exam countdown plan أيام متبقية هدف يومي مذاكرة امتحان خطة',
+      fields: [F('examDate', 'تاريخ الامتحان أو الهدف', 'date'),
+        F('totalUnits', 'إجمالي الدروس أو الصفحات', 'number', { value: 120, min: 0, step: 'any' }),
+        F('doneUnits', 'اللي خلصته فعلًا', 'number', { value: 30, min: 0, step: 'any' }),
+        F('hoursPerDay', 'ساعات مذاكرة في اليوم', 'number', { value: 3, min: 0, step: 'any' }),
+        F('daysPerWeek', 'أيام مذاكرة في الأسبوع', 'number', { value: 6, min: 1, max: 7, step: 1 })],
+      run: function (v) {
+        if (!String(v.examDate || '').trim()) err('اختر تاريخ الامتحان أو الهدف الأول.');
+        var r = studyDaysRemainingPlan(v.examDate, eduIsoDate(new Date()),
+          v.totalUnits, v.doneUnits, v.hoursPerDay, v.daysPerWeek);
+        var lines = [
+          'الهدف: ' + r.examText + ' — فاضل ' + fmt(r.daysLeft, 0) + ' يوم على التقويم',
+          'أيام مذاكرة فعلية بمعدل ' + r.daysPerWeek + ' أيام أسبوعيًا: ' + fmt(r.studyDays, 0) + ' يوم',
+          'خلصت ' + fmt(r.doneUnits) + ' من ' + fmt(r.totalUnits) + ' (' + fmt(r.donePercent, 1) + '%) — الباقي ' + fmt(r.remainingUnits)];
+        if (r.alreadyDone) {
+          lines.push('خلصت كل اللي خططت له — وقت المراجعة والحل بامتحانات سابقة.');
+        } else if (r.unitsPerStudyDay != null && r.studyDays > 0) {
+          lines.push('هدفك اليومي: حوالي ' + fmt(Math.ceil(r.unitsPerStudyDay * 10) / 10, 1) +
+            ' درس/صفحة في يوم المذاكرة (حوالي ' + fmt(r.unitsPerHour, 1) + ' في الساعة)',
+            'إجمالي ساعات مذاكرة متاحة: حوالي ' + fmt(r.totalHours, 0) + ' ساعة');
+        } else {
+          lines.push('مفيش أيام مذاكرة فاضلة قبل الهدف بالمعدل ده — راجع التاريخ أو زوّد أيام الأسبوع.');
+        }
+        return { text: lines.join('\n'), filename: 'study-days-remaining.txt',
+          note: 'الحساب بيعتبر أيام المذاكرة من بكرة لحد يوم الامتحان، وبيوزع الباقي بالتساوي — سيب آخر أيام للمراجعة مش للدروس الجديدة.' };
+      } },
     /*__MORE_TOOLS__*/
   ];
 
   return { cat: 'edu', TOOLS: TOOLS, logic: {
     eduNum, eduRange, eduInt, eduLines, eduSplit, eduShuffle, eduClock, eduParseDate, eduIsoDate, eduDateText, eduGradeBand, eduMinutesText, gradePercentage, gpaCalculator, studySchedule, pomodoroPlan, flashcardsGenerate, arabicTypingText, arabicTypingScore, multiplicationTrainer, gradeConverter, examRevisionPlan, examCountdown, mcqGenerator, absenceAllowance,
     gpaScaleConvert, classTimetableGenerate, dictationPick, dictationScore, arithmeticDrillGenerate, arithmeticCheck, cumulativeGradeEstimate, spacedRepetitionSchedule, englishVerbForms, multiplicationTableGenerate, fractionVisualize, examScoreNeeded, quranMemorizationSchedule,
+    internationalGradeConvert, englishVocabQuizGenerate, arabicGrammarQuizGenerate, quizCheckAnswer,
+    admissionChanceEstimate, graduationProjectPlanTemplate, certificateData, studentIdCardData,
+    highSchoolTotalCalc, bookReadingPlan, fractionsPercentDrillGenerate, studyDaysRemainingPlan,
     /*__MORE_LOGIC_EXPORT__*/
   } };
 });

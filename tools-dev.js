@@ -3714,6 +3714,1192 @@
     var results = selectors.map(computeOne);
     return { results: results, a: results[0].a, b: results[0].b, c: results[0].c };
   }
+  /* ---- batch 400: dev tools (19) ---- */
+  function dev400ParseHeaders(text) {
+    var s = capText(text, 'الهيدرز', 100000).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    var headers = [], byName = {}, statusLine = null;
+    s.split('\n').forEach(function (line, idx) {
+      if (!line.trim()) return;
+      if (statusLine === null && !headers.length &&
+          /^(HTTP\/[\d.]+\s+\d{3}\b|[A-Z]+\s+\S+\s+HTTP\/[\d.]+)/.test(line.trim())) {
+        statusLine = line.trim(); return;
+      }
+      var m = /^([!#$%&'*+\-.^_`|~0-9A-Za-z]+)\s*:\s*(.*)$/.exec(line);
+      if (!m) err('السطر ' + (idx + 1) + ' مش هيدر صالح: «' + line.trim().slice(0, 60) + '» — الصيغة: Name: value');
+      var name = m[1].toLowerCase(), value = m[2].trim();
+      headers.push({ name: name, value: value });
+      if (!byName[name]) byName[name] = [];
+      byName[name].push(value);
+    });
+    if (!headers.length) err('ملقيتش هيدرز — الصق هيدرز بصيغة Name: value، كل هيدر في سطر.');
+    if (headers.length > 200) err('الهيدرز كتير زيادة — الحد الأقصى 200 هيدر للأداة دي.');
+    return { headers: headers, byName: byName, statusLine: statusLine,
+      first: function (n) { return byName[n] ? byName[n][0] : null; } };
+  }
+  function dev400Pascal(s) {
+    var parts = String(s || '').replace(/[^A-Za-z0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+    var out = parts.map(function (p) { return p.charAt(0).toUpperCase() + p.slice(1); }).join('');
+    if (!out) out = 'Root';
+    if (/^\d/.test(out)) out = 'T' + out;
+    return out;
+  }
+  function dev400Camel(s) {
+    var p = dev400Pascal(s);
+    return p.charAt(0).toLowerCase() + p.slice(1);
+  }
+
+  /* ---- DNS records (SPF / DMARC / DKIM template) ---- */
+  function dnsRecordGenerate(domain, spfIncludes, dmarcEmail, policy, spfAll) {
+    var d = needText(domain, 'الدومين').trim().toLowerCase()
+      .replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.$/, '');
+    if (!/^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(d)) {
+      err('الدومين غير صالح: «' + domain + '» — مثال: example.com من غير https:// ومن غير مسار.');
+    }
+    var pol = String(policy || 'none').toLowerCase();
+    if (['none', 'quarantine', 'reject'].indexOf(pol) < 0) err('سياسة DMARC لازم تكون none أو quarantine أو reject.');
+    var all = String(spfAll || '-all');
+    if (['-all', '~all'].indexOf(all) < 0) err('نهاية SPF لازم تكون -all (صارمة) أو ~all (متساهلة).');
+    var includes = String(spfIncludes || '').split(/[\s,]+/).filter(Boolean);
+    if (includes.length > 10) err('آليات include كتير زيادة — SPF ليه حد 10 عمليات بحث DNS إجمالًا، خليك في 10 أو أقل.');
+    includes.forEach(function (inc) {
+      if (!/^(_?[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i.test(inc)) {
+        err('دومين include غير صالح في SPF: «' + inc + '» — اكتب دومينات بس مفصولة بمسافة، زي _spf.google.com');
+      }
+    });
+    var email = String(dmarcEmail || '').trim();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) err('إيميل تقارير DMARC غير صالح: «' + email + '»');
+    var spf = 'v=spf1' + (includes.length ? ' ' + includes.map(function (i) { return 'include:' + i.toLowerCase(); }).join(' ') : '') + ' ' + all;
+    var dmarc = 'v=DMARC1; p=' + pol + (email ? '; rua=mailto:' + email : '') + '; adkim=s; aspf=s';
+    var records = [
+      { type: 'TXT', host: '@', value: spf, purpose: 'SPF — بيعلن مين مسموح له يبعت إيميل باسم الدومين.' },
+      { type: 'TXT', host: '_dmarc', value: dmarc, purpose: 'DMARC — سياسة التعامل مع الإيميلات اللي بتفشل SPF/DKIM.' },
+      { type: 'TXT', host: 'default._domainkey', value: 'v=DKIM1; k=rsa; p=YOUR_PUBLIC_KEY_HERE',
+        purpose: 'DKIM (قالب بس) — استبدل YOUR_PUBLIC_KEY_HERE بالمفتاح العام اللي خدمة الإيميل بتديهولك، وغيّر default لاسم الـSelector بتاعها.' }
+    ];
+    var warnings = [];
+    if (!includes.length) warnings.push('SPF من غير أي include معناه إن مفيش خدمة خارجية مسموح لها تبعت — لو بتستخدم Google/Microsoft ضيف دومين الـinclude بتاعهم.');
+    if (pol === 'none') warnings.push('سياسة DMARC على none للمراقبة بس — بعد ما تتأكد من التقارير، شدّدها لـquarantine وبعدين reject.');
+    if (!email) warnings.push('من غير rua مش هتوصلك تقارير DMARC — يُفضّل إيميل مخصص للتقارير.');
+    return { domain: d, records: records, warnings: warnings };
+  }
+
+  /* ---- CSP header generator ---- */
+  function cspHeaderGenerate(preset, scriptSrc, imgSrc, connectSrc, frameAncestors) {
+    var p = String(preset || 'balanced').toLowerCase();
+    if (['strict', 'balanced'].indexOf(p) < 0) err('اختر قالب CSP: strict أو balanced.');
+    var warnings = [];
+    function sources(input, label) {
+      var tokens = String(input || '').split(/[\s,]+/).filter(Boolean);
+      if (tokens.length > 20) err('مصادر ' + label + ' كتير زيادة — الحد الأقصى 20 مصدر.');
+      tokens.forEach(function (t) {
+        if (/[;'"<>]/.test(t) && !/^'(self|unsafe-inline|unsafe-eval|none|strict-dynamic|nonce-[A-Za-z0-9+/=_-]+|sha(256|384|512)-[A-Za-z0-9+/=_-]+)'$/.test(t)) {
+          err('مصدر غير صالح في ' + label + ': «' + t + '» — اكتب أصول زي https://cdn.example.com أو كلمات مفتاحية بين علامات تنصيص مفردة زي \'self\'');
+        }
+        if (!/^('[^']+'|https?:\/\/[^\s/]+(\/[^\s]*)?|\*\.[a-z0-9.-]+|[a-z0-9.-]+\.[a-z]{2,}|data:|blob:)$/i.test(t)) {
+          err('مصدر غير صالح في ' + label + ': «' + t + '» — مثال: https://cdn.example.com');
+        }
+        if (t === "'unsafe-inline'" || t === "'unsafe-eval'") {
+          warnings.push(label + ' فيها ' + t + ' — دي بتضعف حماية CSP جدًا، استخدمها مؤقتًا بس لو مضطر.');
+        }
+        if (t === '*') warnings.push(label + ' فيها * — أي مصدر مسموح، وده بيلغي فايدة التوجيه تقريبًا.');
+      });
+      return tokens;
+    }
+    var script = sources(scriptSrc, 'script-src');
+    var img = sources(imgSrc, 'img-src');
+    var connect = sources(connectSrc, 'connect-src');
+    var fa = String(frameAncestors || 'none').toLowerCase();
+    if (['none', 'self'].indexOf(fa) < 0) err('frame-ancestors لازم تكون none أو self في الأداة دي.');
+    var directives = [];
+    directives.push("default-src 'self'");
+    directives.push("script-src 'self'" + (script.length ? ' ' + script.join(' ') : ''));
+    directives.push("style-src 'self'" + (p === 'balanced' ? " 'unsafe-inline'" : ''));
+    directives.push("img-src 'self' data:" + (img.length ? ' ' + img.join(' ') : ''));
+    directives.push("font-src 'self' data:");
+    directives.push("connect-src 'self'" + (connect.length ? ' ' + connect.join(' ') : ''));
+    directives.push("object-src 'none'");
+    directives.push("base-uri 'self'");
+    directives.push("form-action 'self'");
+    directives.push('frame-ancestors ' + (fa === 'none' ? "'none'" : "'self'"));
+    if (p === 'strict') directives.push('upgrade-insecure-requests');
+    if (p === 'balanced') warnings.push('القالب المتوازن بيضيف \'unsafe-inline\' للستايلات بس عشان الستايلات المباشرة تشتغل — القالب الصارم بيشيلها وممكن يكسر ستايلات inline.');
+    return { header: 'Content-Security-Policy: ' + directives.join('; '),
+      value: directives.join('; '), directives: directives, warnings: warnings };
+  }
+
+  /* ---- CORS headers checker (textual) ---- */
+  function corsHeadersCheck(text, origin, method, credentials) {
+    var parsed = dev400ParseHeaders(text);
+    var o = needText(origin, 'أصل الطلب (Origin)').trim().replace(/\/$/, '');
+    if (!/^https?:\/\/[^\s/]+$/.test(o)) err('الـOrigin لازم يكون أصل كامل من غير مسار، مثال: https://app.example.com');
+    var m = String(method || 'GET').toUpperCase();
+    if (!/^[A-Z]{3,10}$/.test(m)) err('طريقة HTTP غير صالحة: «' + method + '» — مثال: GET أو POST أو PUT.');
+    var cred = credentials === true || credentials === 'yes' || credentials === 'true';
+    var acao = parsed.first('access-control-allow-origin');
+    var acam = parsed.first('access-control-allow-methods');
+    var acah = parsed.first('access-control-allow-headers');
+    var acac = parsed.first('access-control-allow-credentials');
+    var vary = parsed.first('vary');
+    var checks = [], warnings = [];
+    var originOk = false;
+    if (!acao) checks.push({ name: 'Access-Control-Allow-Origin', ok: false, detail: 'مش موجود — المتصفح هيرفض قراءة الرد من أصل مختلف.' });
+    else if (acao === '*') {
+      originOk = !cred;
+      checks.push({ name: 'Access-Control-Allow-Origin', ok: originOk,
+        detail: cred ? 'قيمته * مع طلب فيه بيانات اعتماد (Credentials) — المتصفح بيرفض التركيبة دي، لازم الأصل يتكتب صراحة.'
+                     : 'قيمته * — أي موقع يقدر يقرأ الرد (مناسب للبيانات العامة بس).' });
+    } else if (acao.replace(/\/$/, '') === o) {
+      originOk = true;
+      checks.push({ name: 'Access-Control-Allow-Origin', ok: true, detail: 'بيطابق الـOrigin بتاعك بالظبط: ' + o });
+    } else {
+      checks.push({ name: 'Access-Control-Allow-Origin', ok: false,
+        detail: 'قيمته «' + acao + '» ومش بيطابق «' + o + '» — المتصفح هيرفض.' });
+    }
+    var simple = ['GET', 'HEAD', 'POST'].indexOf(m) >= 0;
+    var methodOk = true;
+    if (acam) {
+      var methods = acam.split(',').map(function (x) { return x.trim().toUpperCase(); });
+      methodOk = methods.indexOf(m) >= 0 || methods.indexOf('*') >= 0;
+      checks.push({ name: 'Access-Control-Allow-Methods', ok: methodOk,
+        detail: methodOk ? 'الطريقة ' + m + ' مسموحة ضمن: ' + acam
+                         : 'الطريقة ' + m + ' مش ضمن المسموح: ' + acam });
+    } else if (!simple) {
+      methodOk = false;
+      checks.push({ name: 'Access-Control-Allow-Methods', ok: false,
+        detail: 'مش موجود، والطريقة ' + m + ' محتاجة Preflight — الطلب هيترفض.' });
+    } else {
+      checks.push({ name: 'Access-Control-Allow-Methods', ok: true,
+        detail: 'مش موجود، بس ' + m + ' طريقة بسيطة ومش محتاجة Preflight لو الهيدرز بسيطة.' });
+    }
+    if (cred) {
+      var credOk = !!acac && acac.toLowerCase() === 'true';
+      checks.push({ name: 'Access-Control-Allow-Credentials', ok: credOk,
+        detail: credOk ? 'true — الكوكيز/بيانات الاعتماد مسموحة مع أصل صريح.'
+                       : 'طلبك فيه Credentials بس الهيدر ' + (acac ? 'قيمته «' + acac + '»' : 'مش موجود') + ' — المتصفح هيرفض.' });
+      if (!credOk) originOk = false;
+    }
+    if (acao && acao !== '*' && (!vary || !/origin/i.test(vary))) {
+      warnings.push('مفيش Vary: Origin — كاش وسيط ممكن يقدّم رد CORS بتاع أصل لأصل تاني.');
+    }
+    if (acah) checks.push({ name: 'Access-Control-Allow-Headers', ok: true, detail: 'الهيدرز المسموحة في الطلب: ' + acah });
+    var maxAge = parsed.first('access-control-max-age');
+    if (maxAge) checks.push({ name: 'Access-Control-Max-Age', ok: /^\d+$/.test(maxAge),
+      detail: /^\d+$/.test(maxAge) ? 'نتيجة الـPreflight بتتكاش ' + fmt(Number(maxAge), 0) + ' ثانية.' : 'قيمته «' + maxAge + '» مش رقم ثواني صالح.' });
+    return { allowed: originOk && methodOk, checks: checks, warnings: warnings, origin: o, method: m };
+  }
+
+  /* ---- OpenAPI endpoints list (simplified, JSON only) ---- */
+  function openApiEndpoints(text) {
+    var data = jsonParseFriendly(capText(text, 'مستند OpenAPI (JSON)', 500000));
+    if (!data || typeof data !== 'object' || Array.isArray(data)) err('مستند OpenAPI لازم يكون كائن JSON فيه paths.');
+    if (!data.openapi && !data.swagger) err('ملقيتش حقل openapi أو swagger — دي مش مواصفة OpenAPI/Swagger معروفة (الأداة بتقرأ JSON بس، مش YAML).');
+    if (!data.paths || typeof data.paths !== 'object' || Array.isArray(data.paths)) err('ملقيتش كائن paths في المواصفة.');
+    var METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace'];
+    var endpoints = [], warnings = [];
+    Object.keys(data.paths).forEach(function (path) {
+      var item = data.paths[path];
+      if (!item || typeof item !== 'object') { warnings.push('المسار «' + path + '» مش كائن — اتجاهل.'); return; }
+      METHODS.forEach(function (method) {
+        var op = item[method];
+        if (!op || typeof op !== 'object') return;
+        var params = [];
+        [item.parameters, op.parameters].forEach(function (list) {
+          if (Array.isArray(list)) list.forEach(function (prm) {
+            if (prm && prm.name) params.push(prm.name + ' (' + (prm.in || '?') + (prm.required ? '، مطلوب' : '') + ')');
+            else if (prm && prm.$ref) params.push('$ref: ' + prm.$ref);
+          });
+        });
+        endpoints.push({ method: method.toUpperCase(), path: path,
+          operationId: op.operationId || '', summary: op.summary || op.description || '',
+          tags: Array.isArray(op.tags) ? op.tags.join('، ') : '',
+          parameters: params,
+          responses: op.responses && typeof op.responses === 'object' ? Object.keys(op.responses).join('، ') : '' });
+      });
+    });
+    if (!endpoints.length) err('ملقيتش أي عمليات (GET/POST/…) جوه paths — راجع المواصفة.');
+    if (endpoints.length > 500) err('نقاط النهاية كتير زيادة — الحد الأقصى 500 عملية للأداة دي.');
+    var byMethod = {};
+    endpoints.forEach(function (e) { byMethod[e.method] = (byMethod[e.method] || 0) + 1; });
+    return { title: (data.info && data.info.title) || '', version: (data.info && data.info.version) || '',
+      spec: data.openapi ? 'OpenAPI ' + data.openapi : 'Swagger ' + data.swagger,
+      endpoints: endpoints, count: endpoints.length, byMethod: byMethod, warnings: warnings };
+  }
+
+  /* ---- JSON structure / size analyzer ---- */
+  function jsonStructureAnalyze(text) {
+    var s = capText(text, 'JSON', 1000000);
+    var data = jsonParseFriendly(s);
+    var stats = { objects: 0, arrays: 0, keys: 0, strings: 0, numbers: 0, booleans: 0, nulls: 0,
+      maxDepth: 0, maxArrayLength: 0, maxStringLength: 0, totalStringChars: 0, emptyObjects: 0, emptyArrays: 0 };
+    var keyCounts = {};
+    function walk(v, depth) {
+      if (depth > stats.maxDepth) stats.maxDepth = depth;
+      if (depth > 200) err('الـJSON متداخل بعمق زيادة عن 200 مستوى — الأداة بتوقف هنا حمايةً من مدخلات متطرفة.');
+      if (Array.isArray(v)) {
+        stats.arrays++;
+        if (!v.length) stats.emptyArrays++;
+        if (v.length > stats.maxArrayLength) stats.maxArrayLength = v.length;
+        v.forEach(function (item) { walk(item, depth + 1); });
+      } else if (v && typeof v === 'object') {
+        stats.objects++;
+        var keys = Object.keys(v);
+        if (!keys.length) stats.emptyObjects++;
+        stats.keys += keys.length;
+        keys.forEach(function (k) {
+          keyCounts[k] = (keyCounts[k] || 0) + 1;
+          walk(v[k], depth + 1);
+        });
+      } else if (typeof v === 'string') {
+        stats.strings++; stats.totalStringChars += v.length;
+        if (v.length > stats.maxStringLength) stats.maxStringLength = v.length;
+      } else if (typeof v === 'number') stats.numbers++;
+      else if (typeof v === 'boolean') stats.booleans++;
+      else if (v === null) stats.nulls++;
+    }
+    walk(data, 1);
+    var bytes = new TextEncoder().encode(s).length;
+    var minified = JSON.stringify(data);
+    var minBytes = new TextEncoder().encode(minified).length;
+    var topKeys = Object.keys(keyCounts).sort(function (a, b) { return keyCounts[b] - keyCounts[a]; })
+      .slice(0, 10).map(function (k) { return { key: k, count: keyCounts[k] }; });
+    var warnings = [];
+    if (stats.maxDepth > 10) warnings.push('العمق ' + stats.maxDepth + ' مستوى — التداخل العميق بيصعّب القراءة والاستعلام، فكّر في التسطيح.');
+    if (minBytes > 100000) warnings.push('الحجم المصغّر فوق 100KB — فكّر في تقسيم الرد (Pagination) أو ضغط gzip/brotli على الخادم.');
+    if (stats.nulls > 0 && stats.nulls > stats.strings) warnings.push('قيم null أكتر من النصوص — راجع إن الحقول الفاضية مقصودة ومش غياب بيانات.');
+    return { bytes: bytes, minifiedBytes: minBytes, gzipEstimateNote: 'الحجم بعد الضغط بيختلف حسب المحتوى — الأرقام هنا قبل أي ضغط.',
+      rootType: Array.isArray(data) ? 'مصفوفة' : (data && typeof data === 'object' ? 'كائن' : typeof data),
+      stats: stats, topKeys: topKeys, warnings: warnings };
+  }
+
+  /* ---- Protobuf schema -> TypeScript (simplified) ---- */
+  function protobufToTypescript(text) {
+    var s = capText(text, 'مخطط Protobuf', 200000)
+      .replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+    var TYPE_MAP = { double: 'number', float: 'number', int32: 'number', sint32: 'number',
+      sfixed32: 'number', uint32: 'number', fixed32: 'number', int64: 'string', sint64: 'string',
+      sfixed64: 'string', uint64: 'string', fixed64: 'string', bool: 'boolean',
+      string: 'string', bytes: 'Uint8Array' };
+    var warnings = [], blocks = [];
+    function extractBlocks(keyword) {
+      var out = [], re = new RegExp('\\b' + keyword + '\\s+([A-Za-z_][\\w]*)\\s*\\{', 'g'), m;
+      while ((m = re.exec(s)) !== null) {
+        var depth = 1, i = re.lastIndex;
+        while (i < s.length && depth > 0) {
+          if (s[i] === '{') depth++; else if (s[i] === '}') depth--;
+          i++;
+        }
+        if (depth !== 0) err('أقواس ' + keyword + ' «' + m[1] + '» مش متوازنة.');
+        out.push({ name: m[1], body: s.slice(re.lastIndex, i - 1) });
+        re.lastIndex = i;
+      }
+      return out;
+    }
+    var enums = extractBlocks('enum');
+    enums.forEach(function (en) {
+      var values = [];
+      en.body.split(';').forEach(function (part) {
+        var vm = /^\s*([A-Za-z_][\w]*)\s*=\s*-?\d+/.exec(part);
+        if (vm && vm[1] !== 'option' && vm[1] !== 'reserved') values.push(vm[1]);
+      });
+      if (!values.length) { warnings.push('الـenum «' + en.name + '» من غير قيم مفهومة — اتجاهل.'); return; }
+      blocks.push('export type ' + en.name + ' =\n  | ' +
+        values.map(function (v) { return "'" + v + "'"; }).join('\n  | ') + ';');
+    });
+    var messages = extractBlocks('message');
+    if (!messages.length && !blocks.length) {
+      err('ملقيتش أي message أو enum — الصق مخطط .proto زي: message User { string name = 1; int32 age = 2; }');
+    }
+    if (messages.length > 100) err('الرسائل كتير زيادة — الحد الأقصى 100 message للأداة دي.');
+    messages.forEach(function (msg) {
+      var body = msg.body;
+      /* strip nested message/enum/oneof blocks from the field scan */
+      body = body.replace(/\b(message|enum|oneof)\s+[A-Za-z_][\w]*\s*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/g, function (whole, kind) {
+        warnings.push('جوه «' + msg.name + '» فيه ' + kind + ' متداخل — التحويل المبسّط بيطلّعه لوحده لو كان message/enum، وحقول oneof محتاجة مراجعة يدوية.');
+        return '';
+      });
+      var fields = [];
+      body.split(';').forEach(function (part) {
+        var line = part.trim();
+        if (!line) return;
+        if (/^(option|reserved|extensions|extend)\b/.test(line)) return;
+        var fm = /^(repeated\s+|optional\s+|required\s+)?(map\s*<\s*([\w.]+)\s*,\s*([\w.]+)\s*>|[\w.]+)\s+([A-Za-z_][\w]*)\s*=\s*\d+/.exec(line);
+        if (!fm) { warnings.push('سطر مش مفهوم في «' + msg.name + '» واتجاهل: «' + line.slice(0, 60) + '»'); return; }
+        var label = (fm[1] || '').trim(), tsType;
+        if (fm[3]) {
+          tsType = 'Record<' + (TYPE_MAP[fm[3]] || fm[3].split('.').pop()) + ', ' +
+            (TYPE_MAP[fm[4]] || fm[4].split('.').pop()) + '>';
+        } else {
+          var base = fm[2].split('.').pop();
+          tsType = TYPE_MAP[base] || base;
+          if (['int64', 'uint64', 'sint64', 'fixed64', 'sfixed64'].indexOf(base) >= 0) {
+            warnings.push('الحقل «' + fm[5] + '» نوعه ' + base + ' واتحوّل لـstring عشان دقة JavaScript — لو مكتبتك بتستخدم bigint عدّله يدويًا.');
+          }
+        }
+        var optional = label === 'optional' ? '?' : '';
+        var arr = label === 'repeated' ? '[]' : '';
+        fields.push('  ' + fm[5] + optional + ': ' + tsType + arr + ';');
+      });
+      blocks.push('export interface ' + msg.name + ' {\n' +
+        (fields.length ? fields.join('\n') : '  /* مفيش حقول مفهومة */') + '\n}');
+    });
+    return { typescript: blocks.join('\n\n'), messages: messages.length, enums: enums.length, warnings: warnings };
+  }
+
+  /* ---- CSS compatibility checker (declared feature list) ---- */
+  function cssCompatibilityCheck(text) {
+    var s = capText(text, 'كود CSS', 200000);
+    if (!/[{};]/.test(s)) err('ده مش شكله كود CSS — الصق قواعد زي: .card { display: flex; }');
+    var FEATURES = [
+      { name: ':has()', re: /:has\s*\(/g, note: 'محدد الأب — دعم حديث نسبيًا في المتصفحات الكبيرة.', fallback: 'بديل: كلاس يتحط من JavaScript على الأب، أو إعادة هيكلة المحدد.' },
+      { name: '@container (Container Queries)', re: /@container\b/g, note: 'استعلامات حاوية — دعم حديث.', fallback: 'بديل: Media Queries على عرض الشاشة كحل أقدم.' },
+      { name: 'تداخل القواعد (Nesting &)', re: /(^|\n)\s*&[.:#\s{]/g, note: 'تداخل CSS الأصلي — دعم حديث.', fallback: 'بديل: فك التداخل لقواعد مسطحة أو استخدم معالج زي Sass.' },
+      { name: 'color-mix()', re: /color-mix\s*\(/g, note: 'خلط ألوان — دعم حديث.', fallback: 'بديل: قيمة لون محسوبة مسبقًا كـfallback قبل السطر.' },
+      { name: 'oklch()/lab() ألوان', re: /\b(oklch|oklab|lab|lch)\s*\(/g, note: 'مساحات لون واسعة — دعم حديث.', fallback: 'بديل: سطر hex/rgb قبلها كمتصفحات أقدم هتتجاهل اللي مش فاهماه.' },
+      { name: 'وحدات dvh/svh/lvh', re: /\b\d+(\.\d+)?(dvh|svh|lvh|dvw|svw|lvw)\b/g, note: 'وحدات شاشة ديناميكية للموبايل — دعم حديث.', fallback: 'بديل: سطر 100vh قبلها كـfallback.' },
+      { name: 'aspect-ratio', re: /aspect-ratio\s*:/g, note: 'نسبة أبعاد — دعم واسع حاليًا بس أحدث من حيل الـpadding.', fallback: 'بديل قديم: padding-top بالنسبة المئوية.' },
+      { name: 'subgrid', re: /subgrid/g, note: 'شبكة فرعية — دعم حديث ومش شامل.', fallback: 'بديل: إعادة تعريف أعمدة الشبكة في العنصر الابن.' },
+      { name: '@layer', re: /@layer\b/g, note: 'طبقات تتابع — دعم حديث.', fallback: 'بديل: ترتيب الملفات والخصوصية يدويًا.' },
+      { name: '@property', re: /@property\b/g, note: 'متغيرات مكتوبة النوع — دعم حديث وجزئي.', fallback: 'بديل: متغير CSS عادي من غير نوع، من غير تحريك سلس للقيمة.' },
+      { name: 'text-wrap: balance/pretty', re: /text-wrap\s*:\s*(balance|pretty)/g, note: 'توازن سطور العناوين — دعم حديث.', fallback: 'تدهور آمن: المتصفح القديم هيتجاهلها والنص هيتلف عادي.' },
+      { name: 'accent-color', re: /accent-color\s*:/g, note: 'تلوين عناصر النماذج الأصلية — دعم واسع حديث.', fallback: 'تدهور آمن: الشكل الافتراضي للمتصفح.' },
+      { name: 'backdrop-filter', re: /backdrop-filter\s*:/g, note: 'فلتر خلفية (زجاجي) — محتاج بادئة -webkit- في Safari أقدم.', fallback: 'بديل: خلفية شبه شفافة من غير blur، وضيف -webkit-backdrop-filter.' },
+      { name: 'خصائص منطقية (margin-inline…)', re: /\b(margin|padding|inset|border)-(inline|block)(-(start|end))?\s*:/g, note: 'خصائص اتجاه منطقية مفيدة للعربي/RTL — دعم واسع حديث.', fallback: 'بديل: left/right صريحة مع قواعد [dir=rtl].' },
+      { name: ':focus-visible', re: /:focus-visible/g, note: 'حلقة تركيز للكيبورد بس — دعم واسع حديث.', fallback: 'بديل: :focus عادية (هتظهر مع الماوس كمان).' },
+      { name: 'inset (اختصار)', re: /(^|[;{]\s*)inset\s*:/g, note: 'اختصار top/right/bottom/left — دعم واسع حديث.', fallback: 'بديل: الأربع خصائص منفصلة.' },
+      { name: 'gap (في Flex/Grid)', re: /(^|[;{]\s*)(row-gap|column-gap|gap)\s*:/g, note: 'مسافات بين العناصر — في Grid قديمة، في Flex أحدث.', fallback: 'بديل Flex قديم: هوامش على العناصر.' },
+      { name: 'clamp()/min()/max()', re: /\b(clamp|min|max)\s*\(/g, note: 'دوال قيم مرنة — دعم واسع حديث.', fallback: 'بديل: قيمة ثابتة + Media Queries.' },
+      { name: 'scroll-timeline / view-timeline', re: /(scroll|view)-timeline\s*:/g, note: 'تحريك مرتبط بالتمرير — دعم جزئي حديث.', fallback: 'بديل: IntersectionObserver من JavaScript.' },
+      { name: 'field-sizing', re: /field-sizing\s*:/g, note: 'حجم حقل تلقائي — دعم حديث جدًا وجزئي.', fallback: 'بديل: ضبط الحجم من JavaScript أو rows ثابتة.' }
+    ];
+    var findings = [];
+    FEATURES.forEach(function (f) {
+      var matches = s.match(f.re);
+      if (matches) findings.push({ feature: f.name, count: matches.length, note: f.note, fallback: f.fallback });
+    });
+    return { findings: findings, checkedFeatures: FEATURES.length };
+  }
+
+  /* ---- .htaccess redirect generator ---- */
+  function htaccessRedirectGenerate(text, forceHttps, forceWww) {
+    var s = capText(text, 'قائمة التحويلات', 100000);
+    var lines = s.split('\n').map(function (l) { return l.trim(); }).filter(function (l) { return l && l[0] !== '#'; });
+    if (!lines.length) err('اكتب تحويل واحد على الأقل — كل سطر: /old-path https://example.com/new-path 301');
+    if (lines.length > 500) err('التحويلات كتير زيادة — الحد الأقصى 500 تحويل للأداة دي.');
+    var rules = [], warnings = [], seen = {};
+    lines.forEach(function (line, idx) {
+      var parts = line.split(/[\s,]+/).filter(Boolean);
+      if (parts.length < 2 || parts.length > 3) {
+        err('السطر ' + (idx + 1) + ' مش مفهوم: «' + line.slice(0, 60) + '» — الصيغة: /old /new 301');
+      }
+      var from = parts[0], to = parts[1], code = parts[2] || '301';
+      if (['301', '302', '307', '308', '410'].indexOf(code) < 0) {
+        err('كود التحويل في السطر ' + (idx + 1) + ' لازم يكون 301 أو 302 أو 307 أو 308 أو 410 — مش «' + code + '».');
+      }
+      if (!/^\//.test(from)) {
+        try { from = new URL(from).pathname; }
+        catch (e) { err('المسار القديم في السطر ' + (idx + 1) + ' لازم يبدأ بـ/ أو يكون رابط كامل: «' + parts[0] + '»'); }
+      }
+      if (/[?#]/.test(from)) warnings.push('السطر ' + (idx + 1) + ': المسار القديم فيه ? أو # — قاعدة Redirect بتطابق المسار بس، مش الـQuery String.');
+      from = from.split(/[?#]/)[0];
+      if (!/^(\/|https?:\/\/)/.test(to) && code !== '410') {
+        err('الوجهة في السطر ' + (idx + 1) + ' لازم تبدأ بـ/ أو http(s):// — «' + to + '»');
+      }
+      if (seen[from]) warnings.push('المسار «' + from + '» متكرر — Apache بيطبّق أول قاعدة مطابقة، فاللي بعدها مش هيشتغل.');
+      seen[from] = true;
+      if (from === to) err('السطر ' + (idx + 1) + ': التحويل من «' + from + '» لنفسه هيعمل حلقة لا نهائية.');
+      var enc = function (p) { return p.replace(/ /g, '%20'); };
+      rules.push(code === '410' ? 'Redirect 410 ' + enc(from)
+        : 'Redirect ' + code + ' ' + enc(from) + ' ' + enc(to));
+    });
+    var out = ['# Redirects — generated by AI BOX (review before deploying)', 'RewriteEngine On'];
+    var fh = forceHttps === true || forceHttps === 'yes';
+    var fw = String(forceWww || 'keep');
+    if (fw !== 'keep' && fw !== 'www' && fw !== 'non-www') err('خيار www لازم يكون keep أو www أو non-www.');
+    if (fh) out.push('RewriteCond %{HTTPS} off', 'RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]');
+    if (fw === 'www') out.push('RewriteCond %{HTTP_HOST} !^www\\. [NC]', 'RewriteRule ^(.*)$ https://www.%{HTTP_HOST}%{REQUEST_URI} [L,R=301]');
+    if (fw === 'non-www') out.push('RewriteCond %{HTTP_HOST} ^www\\.(.+)$ [NC]', 'RewriteRule ^(.*)$ https://%1%{REQUEST_URI} [L,R=301]');
+    out.push.apply(out, rules);
+    return { htaccess: out.join('\n') + '\n', count: rules.length, warnings: warnings };
+  }
+
+  /* ---- YAML <-> TOML (simplified subsets) ---- */
+  function dev400YamlScalar(raw) {
+    var v = String(raw).trim();
+    if (v === '' || v === '~' || v === 'null') return null;
+    if (v === 'true') return true;
+    if (v === 'false') return false;
+    if (/^-?\d+$/.test(v)) return parseInt(v, 10);
+    if (/^-?\d+\.\d+([eE][+-]?\d+)?$/.test(v)) return parseFloat(v);
+    if ((v[0] === '"' && v[v.length - 1] === '"') || (v[0] === "'" && v[v.length - 1] === "'")) {
+      var inner = v.slice(1, -1);
+      return v[0] === '"' ? inner.replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+                          : inner.replace(/''/g, "'");
+    }
+    if (v[0] === '[' && v[v.length - 1] === ']') {
+      var innerList = v.slice(1, -1).trim();
+      return innerList ? innerList.split(',').map(function (x) { return dev400YamlScalar(x); }) : [];
+    }
+    if (/^[&*!|>]/.test(v)) err('قيمة YAML فيها مرساة/وسم/نص متعدد الأسطر («' + v.slice(0, 30) + '») — التحويل المبسّط مش بيدعمها.');
+    return v;
+  }
+  function dev400ParseYaml(text) {
+    var rawLines = String(text).replace(/\r\n/g, '\n').split('\n');
+    var lines = [];
+    rawLines.forEach(function (line, idx) {
+      if (/^\t/.test(line) || /^ +\t/.test(line)) err('السطر ' + (idx + 1) + ' فيه Tab — YAML بيستخدم مسافات بس للمسافة البادئة.');
+      var stripped = line.replace(/\s+#.*$/, '');
+      if (!stripped.trim() || stripped.trim() === '---') return;
+      var indent = /^ */.exec(stripped)[0].length;
+      lines.push({ indent: indent, content: stripped.trim(), no: idx + 1 });
+    });
+    if (!lines.length) err('ملقيتش محتوى YAML — مثال:\nname: app\nport: 3000');
+    var pos = 0;
+    function parseBlock(indent) {
+      if (pos >= lines.length) return null;
+      if (lines[pos].content.indexOf('- ') === 0 || lines[pos].content === '-') {
+        var arr = [];
+        while (pos < lines.length && lines[pos].indent === indent &&
+               (lines[pos].content.indexOf('- ') === 0 || lines[pos].content === '-')) {
+          var item = lines[pos].content.replace(/^-\s*/, '');
+          var no = lines[pos].no;
+          pos++;
+          if (item === '') {
+            arr.push(pos < lines.length && lines[pos].indent > indent ? parseBlock(lines[pos].indent) : null);
+          } else if (/^[^:\[\]{},]+:\s/.test(item) || /^[^:\[\]{},]+:$/.test(item)) {
+            err('السطر ' + no + ': قائمة كائنات YAML (‏- key: value) بره نطاق التحويل المبسّط — حوّلها يدويًا أو بسّط البنية.');
+          } else arr.push(dev400YamlScalar(item));
+        }
+        return arr;
+      }
+      var obj = {};
+      while (pos < lines.length && lines[pos].indent === indent) {
+        var line = lines[pos];
+        var m = /^([^:\n]+?):(?:\s+(.*))?$/.exec(line.content);
+        if (!m) err('السطر ' + line.no + ' مش مفهوم كـYAML مبسّط: «' + line.content.slice(0, 60) + '» — الصيغة: key: value');
+        var key = m[1].trim().replace(/^["']|["']$/g, '');
+        pos++;
+        if (m[2] != null && m[2] !== '') obj[key] = dev400YamlScalar(m[2]);
+        else if (pos < lines.length && lines[pos].indent > indent) obj[key] = parseBlock(lines[pos].indent);
+        else if (pos < lines.length && lines[pos].indent === indent &&
+                 (lines[pos].content.indexOf('- ') === 0)) obj[key] = parseBlock(indent);
+        else obj[key] = null;
+      }
+      return obj;
+    }
+    var result = parseBlock(lines[0].indent);
+    if (pos < lines.length) err('السطر ' + lines[pos].no + ' مسافته البادئة مش متسقة مع اللي قبله — راجع المحاذاة.');
+    return result;
+  }
+  function dev400TomlScalar(raw) {
+    var v = String(raw).trim();
+    if (v === 'true') return true;
+    if (v === 'false') return false;
+    if (/^-?\d[\d_]*$/.test(v)) return parseInt(v.replace(/_/g, ''), 10);
+    if (/^-?\d[\d_]*\.\d+([eE][+-]?\d+)?$/.test(v)) return parseFloat(v.replace(/_/g, ''));
+    if (v[0] === '"' && v[v.length - 1] === '"') {
+      try { return JSON.parse(v); } catch (e) { err('نص TOML غير صالح: «' + v.slice(0, 40) + '»'); }
+    }
+    if (v[0] === "'" && v[v.length - 1] === "'") return v.slice(1, -1);
+    if (v[0] === '[' && v[v.length - 1] === ']') {
+      var inner = v.slice(1, -1).trim();
+      if (!inner) return [];
+      var parts = [], cur = '', inStr = null;
+      for (var i = 0; i < inner.length; i++) {
+        var ch = inner[i];
+        if (inStr) { cur += ch; if (ch === inStr && inner[i - 1] !== '\\') inStr = null; }
+        else if (ch === '"' || ch === "'") { inStr = ch; cur += ch; }
+        else if (ch === ',') { parts.push(cur); cur = ''; }
+        else cur += ch;
+      }
+      if (cur.trim()) parts.push(cur);
+      return parts.map(function (p) { return dev400TomlScalar(p); });
+    }
+    if (v[0] === '{') err('جداول TOML المدمجة { } بره نطاق التحويل المبسّط — اكتبها كقسم [section].');
+    if (/^\d{4}-\d{2}-\d{2}/.test(v)) return v; /* date kept as string, noted by caller */
+    err('قيمة TOML غير مفهومة: «' + v.slice(0, 40) + '» — المدعوم: نصوص وأرقام وtrue/false ومصفوفات.');
+  }
+  function dev400ParseToml(text) {
+    var root = {}, current = root;
+    String(text).replace(/\r\n/g, '\n').split('\n').forEach(function (line, idx) {
+      var stripped = line.replace(/(^|\s)#.*$/, '').trim();
+      if (!stripped) return;
+      if (/^\[\[/.test(stripped)) err('السطر ' + (idx + 1) + ': جداول المصفوفات [[ ]] بره نطاق التحويل المبسّط.');
+      var sec = /^\[([A-Za-z0-9_.\-"']+)\]$/.exec(stripped);
+      if (sec) {
+        current = root;
+        sec[1].split('.').forEach(function (part) {
+          var key = part.trim().replace(/^["']|["']$/g, '');
+          if (!current[key] || typeof current[key] !== 'object' || Array.isArray(current[key])) current[key] = {};
+          current = current[key];
+        });
+        return;
+      }
+      var kv = /^([A-Za-z0-9_-]+|"[^"]+"|'[^']+')\s*=\s*(.+)$/.exec(stripped);
+      if (!kv) err('السطر ' + (idx + 1) + ' مش مفهوم كـTOML مبسّط: «' + stripped.slice(0, 60) + '» — الصيغة: key = value أو [section]');
+      var key = kv[1].replace(/^["']|["']$/g, '');
+      current[key] = dev400TomlScalar(kv[2]);
+    });
+    if (!Object.keys(root).length) err('ملقيتش محتوى TOML — مثال:\nname = "app"\nport = 3000');
+    return root;
+  }
+  function dev400EmitToml(obj, path, out, warnings) {
+    var scalars = [], tables = [];
+    Object.keys(obj).forEach(function (k) {
+      var v = obj[k];
+      if (v && typeof v === 'object' && !Array.isArray(v)) tables.push(k);
+      else scalars.push(k);
+    });
+    if (path.length && (scalars.length || !tables.length)) out.push('[' + path.join('.') + ']');
+    scalars.forEach(function (k) {
+      var v = obj[k];
+      var key = /^[A-Za-z0-9_-]+$/.test(k) ? k : JSON.stringify(k);
+      if (v === null) { warnings.push('المفتاح «' + k + '» قيمته null وTOML مفيهوش null — اتكتب كنص فاضي، راجعه.'); out.push(key + ' = ""'); }
+      else if (Array.isArray(v)) {
+        if (v.some(function (x) { return x && typeof x === 'object'; })) {
+          err('المفتاح «' + k + '» مصفوفة كائنات — تحويلها لـTOML محتاج [[جداول مصفوفات]] وده بره النطاق المبسّط.');
+        }
+        out.push(key + ' = [' + v.map(function (x) {
+          return typeof x === 'string' ? JSON.stringify(x) : String(x);
+        }).join(', ') + ']');
+      }
+      else if (typeof v === 'string') out.push(key + ' = ' + JSON.stringify(v));
+      else out.push(key + ' = ' + String(v));
+    });
+    if (scalars.length && tables.length) out.push('');
+    tables.forEach(function (k, i) {
+      dev400EmitToml(obj[k], path.concat([k]), out, warnings);
+      if (i < tables.length - 1) out.push('');
+    });
+  }
+  function dev400EmitYaml(obj, indent, out) {
+    Object.keys(obj).forEach(function (k) {
+      var v = obj[k], pad = indent;
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        out.push(pad + k + ':');
+        dev400EmitYaml(v, indent + '  ', out);
+      } else if (Array.isArray(v)) {
+        if (!v.length) out.push(pad + k + ': []');
+        else {
+          out.push(pad + k + ':');
+          v.forEach(function (item) {
+            if (item && typeof item === 'object') err('مصفوفة كائنات في «' + k + '» بره نطاق التحويل المبسّط.');
+            out.push(pad + '  - ' + dev400YamlOutScalar(item));
+          });
+        }
+      } else out.push(pad + k + ': ' + dev400YamlOutScalar(v));
+    });
+  }
+  function dev400YamlOutScalar(v) {
+    if (v === null) return 'null';
+    if (typeof v === 'string') {
+      return (/^[\w .\/@-]+$/.test(v) && !/^(true|false|null|\d)/.test(v)) ? v : JSON.stringify(v);
+    }
+    return String(v);
+  }
+  function yamlTomlConvert(text, direction) {
+    var dir = String(direction || 'yaml-to-toml');
+    if (['yaml-to-toml', 'toml-to-yaml'].indexOf(dir) < 0) err('اختر اتجاه التحويل: YAML إلى TOML أو العكس.');
+    var s = capText(text, dir === 'yaml-to-toml' ? 'YAML' : 'TOML', 200000);
+    var warnings = [], out = [];
+    if (dir === 'yaml-to-toml') {
+      var data = dev400ParseYaml(s);
+      if (!data || typeof data !== 'object' || Array.isArray(data)) err('جذر YAML لازم يكون كائن مفاتيح وقيم عشان يتحول لـTOML.');
+      dev400EmitToml(data, [], out, warnings);
+      return { output: out.join('\n') + '\n', warnings: warnings, direction: dir };
+    }
+    var tomlData = dev400ParseToml(s);
+    dev400EmitYaml(tomlData, '', out);
+    return { output: out.join('\n') + '\n', warnings: warnings, direction: dir };
+  }
+
+  /* ---- broken internal links checker (two lists) ---- */
+  function brokenInternalLinksCheck(pagesText, linksText) {
+    function normalize(raw) {
+      var p = String(raw).trim();
+      if (!p || p[0] === '#' || /^(mailto:|tel:|javascript:|data:)/i.test(p)) return null;
+      if (/^https?:\/\//i.test(p)) {
+        try { p = new URL(p).pathname; } catch (e) { return null; }
+      }
+      p = p.split(/[?#]/)[0];
+      if (!p) return '/';
+      if (p[0] !== '/') p = '/' + p;
+      try { p = decodeURIComponent(p); } catch (e) { /* keep as-is */ }
+      p = p.replace(/\/{2,}/g, '/');
+      if (p.length > 1) p = p.replace(/\/$/, '');
+      if (/\/index\.html?$/i.test(p)) p = p.replace(/\/index\.html?$/i, '') || '/';
+      return p;
+    }
+    var pageLines = capText(pagesText, 'قائمة الصفحات الموجودة', 200000)
+      .split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+    if (!pageLines.length) err('اكتب قائمة الصفحات الموجودة — كل مسار في سطر، زي /about');
+    if (pageLines.length > 5000) err('قائمة الصفحات طويلة زيادة — الحد الأقصى 5,000 سطر.');
+    var pages = {};
+    pageLines.forEach(function (l) { var n = normalize(l); if (n) pages[n] = true; });
+    if (!Object.keys(pages).length) err('ملقيتش مسارات صالحة في قائمة الصفحات.');
+    var linkRaw = capText(linksText, 'قائمة الروابط', 200000);
+    var candidates = [];
+    var hrefRe = /href\s*=\s*["']([^"']+)["']/gi, hm;
+    while ((hm = hrefRe.exec(linkRaw)) !== null) candidates.push(hm[1]);
+    if (!candidates.length) {
+      candidates = linkRaw.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+    }
+    if (!candidates.length) err('اكتب قائمة الروابط الداخلية — كل رابط في سطر، أو الصق HTML وهنطلع الـhref منه.');
+    if (candidates.length > 5000) err('قائمة الروابط طويلة زيادة — الحد الأقصى 5,000 رابط.');
+    var ok = [], broken = [], skipped = 0, seen = {}, duplicates = [];
+    candidates.forEach(function (raw) {
+      var n = normalize(raw);
+      if (n === null) { skipped++; return; }
+      if (seen[n]) { duplicates.push(n); return; }
+      seen[n] = true;
+      if (pages[n]) ok.push(n); else broken.push(n);
+    });
+    return { ok: ok, broken: broken, duplicates: duplicates, skipped: skipped,
+      pagesCount: Object.keys(pages).length, linksCount: ok.length + broken.length };
+  }
+
+  /* ---- UUID v5 (namespace + name, SHA-1 via Web Crypto) ---- */
+  function uuidV5Generate(namespace, name) {
+    try {
+      var PRESETS = {
+        dns: '6ba7b810-9dad-11d1-80b4-00c04fd430c8',
+        url: '6ba7b811-9dad-11d1-80b4-00c04fd430c8',
+        oid: '6ba7b812-9dad-11d1-80b4-00c04fd430c8',
+        x500: '6ba7b814-9dad-11d1-80b4-00c04fd430c8'
+      };
+      var nsRaw = String(namespace || 'dns').trim().toLowerCase();
+      var ns = PRESETS[nsRaw] || nsRaw;
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(ns)) {
+        err('النطاق (Namespace) لازم يكون dns أو url أو oid أو x500، أو UUID صالح بصيغة xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.');
+      }
+      var n = needText(name, 'الاسم اللي هيتولد منه الـUUID');
+      if (n.length > 1000) err('الاسم طويل زيادة — الحد الأقصى 1,000 حرف.');
+      var subtle = typeof crypto !== 'undefined' && crypto.subtle ? crypto.subtle : null;
+      if (!subtle) err('المتصفح مش موفّر Web Crypto هنا — جرّب الأداة من رابط HTTPS على متصفح حديث.');
+      var nsBytes = new Uint8Array(16);
+      ns.replace(/-/g, '').match(/.{2}/g).forEach(function (hex, i) { nsBytes[i] = parseInt(hex, 16); });
+      var nameBytes = new TextEncoder().encode(n);
+      var data = new Uint8Array(nsBytes.length + nameBytes.length);
+      data.set(nsBytes); data.set(nameBytes, nsBytes.length);
+      return subtle.digest('SHA-1', data).then(function (buffer) {
+        var b = new Uint8Array(buffer).slice(0, 16);
+        b[6] = (b[6] & 0x0f) | 0x50; /* version 5 */
+        b[8] = (b[8] & 0x3f) | 0x80; /* variant */
+        var hex = Array.prototype.map.call(b, function (x) {
+          return (x < 16 ? '0' : '') + x.toString(16);
+        }).join('');
+        return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' +
+          hex.slice(16, 20) + '-' + hex.slice(20);
+      });
+    } catch (e) {
+      return Promise.reject(e);
+    }
+  }
+
+  /* ---- ANSI terminal colors ---- */
+  function ansiColorConvert(input, mode) {
+    var m = String(mode || 'to-codes');
+    if (['to-codes', 'strip', 'parse'].indexOf(m) < 0) err('اختر وضع ANSI: توليد أكواد لون، أو إزالة الأكواد، أو تحليلها.');
+    var s = capText(input, m === 'to-codes' ? 'اللون' : 'النص', 100000);
+    var ESC = '\u001b';
+    if (m === 'strip') {
+      var stripped = s.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '')
+        .replace(/\\(x1b|e|033)\[[0-9;]*[A-Za-z]/gi, '');
+      return { output: stripped, removed: (s.match(/\u001b\[[0-9;]*[A-Za-z]/g) || []).length +
+        (s.match(/\\(x1b|e|033)\[[0-9;]*[A-Za-z]/gi) || []).length, details: [] };
+    }
+    if (m === 'parse') {
+      var found = [], re = /(?:\u001b|\\x1b|\\e|\\033)\[([0-9;]*)m/gi, mm;
+      var NAMES = { 0: 'إعادة تعيين (Reset)', 1: 'عريض (Bold)', 2: 'خافت (Dim)', 3: 'مائل (Italic)',
+        4: 'تحته خط (Underline)', 7: 'عكس الألوان (Reverse)', 30: 'أسود', 31: 'أحمر', 32: 'أخضر',
+        33: 'أصفر', 34: 'أزرق', 35: 'أرجواني', 36: 'سماوي', 37: 'أبيض', 39: 'لون افتراضي',
+        40: 'خلفية سوداء', 41: 'خلفية حمراء', 42: 'خلفية خضراء', 43: 'خلفية صفراء',
+        44: 'خلفية زرقاء', 45: 'خلفية أرجوانية', 46: 'خلفية سماوية', 47: 'خلفية بيضاء',
+        90: 'رمادي فاتح', 91: 'أحمر فاتح', 92: 'أخضر فاتح', 93: 'أصفر فاتح', 94: 'أزرق فاتح',
+        95: 'أرجواني فاتح', 96: 'سماوي فاتح', 97: 'أبيض ساطع' };
+      while ((mm = re.exec(s)) !== null && found.length < 100) {
+        var codes = mm[1] === '' ? [0] : mm[1].split(';').map(Number);
+        var meanings = [];
+        for (var i = 0; i < codes.length; i++) {
+          if ((codes[i] === 38 || codes[i] === 48) && codes[i + 1] === 2) {
+            meanings.push((codes[i] === 38 ? 'لون نص RGB' : 'لون خلفية RGB') +
+              ' (' + codes.slice(i + 2, i + 5).join(', ') + ')');
+            i += 4;
+          } else if ((codes[i] === 38 || codes[i] === 48) && codes[i + 1] === 5) {
+            meanings.push((codes[i] === 38 ? 'لون نص' : 'لون خلفية') + ' 256 رقم ' + codes[i + 2]);
+            i += 2;
+          } else meanings.push(NAMES[codes[i]] || ('كود ' + codes[i]));
+        }
+        found.push({ sequence: '\\x1b[' + mm[1] + 'm', meanings: meanings });
+      }
+      if (!found.length) err('ملقيتش أكواد ANSI لونية في النص — الصق نص فيه تسلسلات زي \\x1b[31m أو أكواد حقيقية من مخرجات الطرفية.');
+      return { output: found.map(function (f) { return f.sequence + '  ←  ' + f.meanings.join(' + '); }).join('\n'),
+        details: found };
+    }
+    /* to-codes */
+    var BASIC = { black: 30, red: 31, green: 32, yellow: 33, blue: 34, magenta: 35, cyan: 36, white: 37,
+      gray: 90, grey: 90, 'bright-red': 91, 'bright-green': 92, 'bright-yellow': 93,
+      'bright-blue': 94, 'bright-magenta': 95, 'bright-cyan': 96, 'bright-white': 97 };
+    var v = s.trim().toLowerCase();
+    var fg, bg, label;
+    if (BASIC[v] != null) {
+      fg = BASIC[v]; bg = fg + 10; label = v;
+    } else {
+      var hex = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/.exec(v);
+      var rgb = /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/.exec(v);
+      var r, g, b;
+      if (hex) {
+        var h = hex[1].length === 3 ? hex[1].split('').map(function (c) { return c + c; }).join('') : hex[1];
+        r = parseInt(h.slice(0, 2), 16); g = parseInt(h.slice(2, 4), 16); b = parseInt(h.slice(4, 6), 16);
+      } else if (rgb) {
+        r = Number(rgb[1]); g = Number(rgb[2]); b = Number(rgb[3]);
+        if (r > 255 || g > 255 || b > 255) err('قيم RGB لازم تكون بين 0 و255.');
+      } else {
+        err('اللون غير مفهوم: «' + input + '» — اكتب اسم زي red أو bright-green، أو Hex زي #e94560، أو rgb(233,69,96).');
+      }
+      fg = '38;2;' + r + ';' + g + ';' + b;
+      bg = '48;2;' + r + ';' + g + ';' + b;
+      label = 'RGB(' + r + ', ' + g + ', ' + b + ')';
+    }
+    var lines = [
+      'اللون: ' + label,
+      '',
+      'لون نص:      \\x1b[' + fg + 'm',
+      'لون خلفية:   \\x1b[' + bg + 'm',
+      'عريض + لون:  \\x1b[1;' + fg + 'm',
+      'إعادة تعيين: \\x1b[0m',
+      '',
+      'مثال JavaScript:',
+      "console.log('\\x1b[" + fg + "mنص ملوّن\\x1b[0m');",
+      '',
+      'مثال Bash:',
+      "echo -e '\\033[" + fg + "mنص ملوّن\\033[0m'"
+    ];
+    return { output: lines.join('\n'), foreground: '\\x1b[' + fg + 'm',
+      background: '\\x1b[' + bg + 'm', sample: ESC + '[' + fg + 'mنص ملوّن' + ESC + '[0m', details: [] };
+  }
+
+  /* ---- Regex ReDoS risk checker (approximate, static only) ---- */
+  function regexRedosCheck(pattern) {
+    var p = needText(pattern, 'النمط (Pattern)');
+    if (p.length > 1000) err('النمط طويل زيادة — الحد الأقصى 1,000 حرف للفحص.');
+    try { new RegExp(p); }
+    catch (e) { err('النمط غير صالح أصلًا — راجع الأقواس والرموز الخاصة قبل فحص الخطر.'); }
+    var findings = [], score = 0;
+    function add(level, points, message) {
+      findings.push({ level: level, message: message }); score += points;
+    }
+    /* nested quantifiers: quantified group whose body contains a quantifier */
+    var groupRe = /\((?:\?[:=!<][^)]*)?([^()]*)\)([+*]|\{\d+,?\d*\})/g, gm;
+    while ((gm = groupRe.exec(p)) !== null) {
+      var body = gm[1];
+      if (/[+*]|\{\d+,?\d*\}/.test(body.replace(/\\./g, '').replace(/\[[^\]]*\]/g, ''))) {
+        add('عالي', 50, 'كمّي متداخل: المجموعة «' + gm[0] + '» جواها كمّي تاني — دي أشهر صيغة بتسبب تراجع كارثي (Catastrophic Backtracking) مع مدخلات قريبة من المطابقة ومش كاملة.');
+      }
+      if (body.indexOf('|') >= 0) {
+        var alts = body.split('|').map(function (a) { return a.replace(/\\(.)/g, '$1'); });
+        var overlap = alts.some(function (a, i) {
+          return alts.some(function (b, j) { return i !== j && a && b.indexOf(a) === 0; });
+        });
+        if (overlap) add('عالي', 40, 'بدائل متداخلة جوه مجموعة مكررة «' + gm[0] + '» — نفس النص ممكن يتقسم بكذا طريقة، وده بيضاعف التراجع.');
+        else add('متوسط', 15, 'مجموعة بدائل مكررة «' + gm[0] + '» — راجع إن البدائل متميزة ومش متداخلة.');
+      }
+    }
+    if (/(\.\*){2,}|(\.\+){2,}/.test(p)) {
+      add('متوسط', 25, 'فيه .* أو .+ متكررة ورا بعض — المحرك بيجرّب تقسيمات كتير للنص بينهم. حدّد اللي بتدور عليه بدقة أكتر.');
+    }
+    if (/\\[1-9]/.test(p) && /[+*]/.test(p)) {
+      add('متوسط', 15, 'فيه مرجع خلفي (Backreference) مع كمّيات — التركيبة دي مكلفة وممكن تتراجع كتير.');
+    }
+    var bigRange = /\{(\d+),(\d+)\}/g, bm;
+    while ((bm = bigRange.exec(p)) !== null) {
+      if (Number(bm[2]) - Number(bm[1]) > 100) {
+        add('منخفض', 5, 'مدى تكرار واسع «' + bm[0] + '» — مش خطر لوحده، بس مع تراجع ممكن يكلف.');
+      }
+    }
+    if (/^(\^)?(\.\*|\.\+)/.test(p) && !/\$$/.test(p)) {
+      add('منخفض', 5, 'النمط بيبدأ بـ.* أو .+ ومش مربوط بنهاية — على نصوص طويلة البحث بيبقى أبطأ.');
+    }
+    var risk = score >= 40 ? 'عالي' : score >= 15 ? 'متوسط' : 'منخفض';
+    if (!findings.length) {
+      findings.push({ level: 'منخفض', message: 'مفيش أنماط خطر معروفة في الفحص الثابت ده — بس ده مش ضمان أمان كامل، جرّب النمط على مدخلات طويلة قريبة من المطابقة قبل الإنتاج.' });
+    }
+    return { risk: risk, score: score, findings: findings };
+  }
+
+  /* ---- GraphQL schema from JSON sample (simplified) ---- */
+  function graphqlSchemaFromJson(text, rootName) {
+    var data = jsonParseFriendly(capText(text, 'عينة JSON', 500000));
+    if (!data || typeof data !== 'object') err('عينة JSON لازم تكون كائن أو مصفوفة كائنات عشان نستنتج منها Schema.');
+    var root = dev400Pascal(rootName || 'Root');
+    var types = {}, order = [], warnings = [];
+    function scalarType(key, v) {
+      if (key === 'id' || /_id$/.test(key) || key === 'uuid') return 'ID';
+      if (typeof v === 'string') return 'String';
+      if (typeof v === 'boolean') return 'Boolean';
+      if (typeof v === 'number') return Number.isInteger(v) ? 'Int' : 'Float';
+      return 'String';
+    }
+    function inferObject(name, samples) {
+      var fields = {}, fieldOrder = [];
+      samples.forEach(function (sample) {
+        Object.keys(sample).forEach(function (key) {
+          if (!/^[A-Za-z_][\w]*$/.test(key)) {
+            warnings.push('المفتاح «' + key + '» مش اسم حقل GraphQL صالح — اتجاهل، سمّيه بحروف وأرقام وشرطة سفلية.');
+            return;
+          }
+          if (!fields[key]) { fields[key] = { values: [], present: 0 }; fieldOrder.push(key); }
+          fields[key].present++;
+          if (sample[key] !== null && sample[key] !== undefined) fields[key].values.push(sample[key]);
+        });
+      });
+      var lines = fieldOrder.map(function (key) {
+        var f = fields[key];
+        var required = f.present === samples.length && f.values.length === samples.length;
+        var bang = required ? '!' : '';
+        if (!f.values.length) {
+          warnings.push('الحقل «' + key + '» قيمته null في العينة — افترضنا String، عدّله يدويًا.');
+          return '  ' + key + ': String';
+        }
+        var first = f.values[0];
+        if (Array.isArray(first)) {
+          var items = [];
+          f.values.forEach(function (arr) { items.push.apply(items, arr); });
+          if (!items.length) {
+            warnings.push('الحقل «' + key + '» مصفوفة فاضية في العينة — افترضنا [String]، عدّله يدويًا.');
+            return '  ' + key + ': [String]' + bang;
+          }
+          if (items[0] && typeof items[0] === 'object' && !Array.isArray(items[0])) {
+            var childName = dev400Pascal(key.replace(/s$/, ''));
+            inferObject(childName, items.filter(function (x) { return x && typeof x === 'object'; }));
+            return '  ' + key + ': [' + childName + '!]' + bang;
+          }
+          return '  ' + key + ': [' + scalarType(key, items[0]) + '!]' + bang;
+        }
+        if (first && typeof first === 'object') {
+          var nestedName = dev400Pascal(key);
+          inferObject(nestedName, f.values.filter(function (x) { return x && typeof x === 'object' && !Array.isArray(x); }));
+          return '  ' + key + ': ' + nestedName + bang;
+        }
+        var kinds = {};
+        f.values.forEach(function (v) { kinds[scalarType(key, v)] = true; });
+        if (kinds.Int && kinds.Float) { delete kinds.Int; }
+        var kindList = Object.keys(kinds);
+        if (kindList.length > 1) {
+          warnings.push('الحقل «' + key + '» أنواعه مختلفة في العينة (' + kindList.join('، ') + ') — اخترنا ' + kindList[0] + '، راجعه.');
+        }
+        return '  ' + key + ': ' + kindList[0] + bang;
+      });
+      if (!types[name]) order.push(name);
+      types[name] = 'type ' + name + ' {\n' + lines.join('\n') + '\n}';
+    }
+    if (Array.isArray(data)) {
+      var objs = data.filter(function (x) { return x && typeof x === 'object' && !Array.isArray(x); });
+      if (!objs.length) err('المصفوفة مفيهاش كائنات — الصق كائن JSON أو مصفوفة كائنات.');
+      inferObject(root, objs);
+    } else inferObject(root, [data]);
+    return { schema: order.map(function (n) { return types[n]; }).join('\n\n'),
+      types: order.slice(), warnings: warnings };
+  }
+
+  /* ---- SQL CREATE TABLE -> Prisma model (simplified) ---- */
+  function sqlToPrismaModel(text) {
+    var s = capText(text, 'جملة CREATE TABLE', 100000)
+      .replace(/--.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+    var head = /create\s+table\s+(?:if\s+not\s+exists\s+)?("[^"]+"|`[^`]+`|\[[^\]]+\]|[\w.]+)\s*\(/i.exec(s);
+    if (!head) err('ملقيتش CREATE TABLE — الصق جملة زي: CREATE TABLE users (id INT PRIMARY KEY, name VARCHAR(100) NOT NULL);');
+    var table = head[1].replace(/^["`[]|["`\]]$/g, '').split('.').pop();
+    var start = head.index + head[0].length, depth = 1, i = start, inStr = null;
+    while (i < s.length && depth > 0) {
+      var ch = s[i];
+      if (inStr) { if (ch === inStr) { if (s[i + 1] === inStr) i++; else inStr = null; } }
+      else if (ch === "'" || ch === '"') inStr = ch;
+      else if (ch === '(') depth++;
+      else if (ch === ')') depth--;
+      i++;
+    }
+    if (depth !== 0) err('الأقواس مش متوازنة في جملة CREATE TABLE.');
+    var body = s.slice(start, i - 1);
+    var parts = [], cur = '', d = 0, q = null;
+    for (var k = 0; k < body.length; k++) {
+      var c = body[k];
+      if (q) { cur += c; if (c === q) { if (body[k + 1] === q) { cur += body[++k]; } else q = null; } }
+      else if (c === "'" || c === '"') { q = c; cur += c; }
+      else if (c === '(') { d++; cur += c; }
+      else if (c === ')') { d--; cur += c; }
+      else if (c === ',' && d === 0) { parts.push(cur); cur = ''; }
+      else cur += c;
+    }
+    if (cur.trim()) parts.push(cur);
+    var TYPE_MAP = { int: 'Int', integer: 'Int', smallint: 'Int', tinyint: 'Int', mediumint: 'Int',
+      serial: 'Int', bigint: 'BigInt', bigserial: 'BigInt', decimal: 'Decimal', numeric: 'Decimal',
+      float: 'Float', double: 'Float', real: 'Float', varchar: 'String', char: 'String',
+      text: 'String', tinytext: 'String', mediumtext: 'String', longtext: 'String',
+      nvarchar: 'String', nchar: 'String', uuid: 'String', boolean: 'Boolean', bool: 'Boolean',
+      date: 'DateTime', datetime: 'DateTime', timestamp: 'DateTime', timestamptz: 'DateTime',
+      json: 'Json', jsonb: 'Json', blob: 'Bytes', bytea: 'Bytes' };
+    var warnings = [], columns = [], pkCols = [];
+    parts.forEach(function (part) {
+      var def = part.trim();
+      if (!def) return;
+      var pkTable = /^primary\s+key\s*\(([^)]+)\)/i.exec(def);
+      if (pkTable) {
+        pkTable[1].split(',').forEach(function (col) {
+          pkCols.push(col.trim().replace(/^["`[]|["`\]]$/g, ''));
+        });
+        return;
+      }
+      if (/^foreign\s+key/i.test(def)) {
+        warnings.push('مفتاح خارجي اتجاهل في التحويل المبسّط — ضيف العلاقة (relation) يدويًا في Prisma: «' + def.slice(0, 70) + '»');
+        return;
+      }
+      if (/^(unique\s*\(|check\s*\(|constraint\s|key\s|index\s)/i.test(def)) {
+        warnings.push('قيد جدول اتجاهل: «' + def.slice(0, 60) + '» — راجعه يدويًا (@@unique / @@index).');
+        return;
+      }
+      var colM = /^("[^"]+"|`[^`]+`|\[[^\]]+\]|[A-Za-z_][\w]*)\s+([A-Za-z]+)(\s*\(\s*([^)]*)\))?([\s\S]*)$/.exec(def);
+      if (!colM) err('مش قادر أفهم تعريف العمود: «' + def.slice(0, 80) + '» — الصيغة: الاسم النوع [NOT NULL] [DEFAULT …]');
+      var colName = colM[1].replace(/^["`[]|["`\]]$/g, '');
+      var sqlType = colM[2].toLowerCase();
+      var rest = colM[5] || '';
+      if (!TYPE_MAP[sqlType]) {
+        warnings.push('النوع «' + sqlType + '» للعمود «' + colName + '» مش معروف — افترضنا String، راجعه.');
+      }
+      columns.push({ name: colName, prismaType: TYPE_MAP[sqlType] || 'String', sqlType: sqlType,
+        notNull: /not\s+null/i.test(rest), primaryKey: /primary\s+key/i.test(rest),
+        unique: /\bunique\b/i.test(rest),
+        autoIncrement: /auto_increment|autoincrement/i.test(rest) || sqlType === 'serial' || sqlType === 'bigserial',
+        rest: rest });
+    });
+    if (!columns.length) err('ملقيتش أعمدة مفهومة جوه CREATE TABLE.');
+    if (columns.length > 200) err('الأعمدة كتير زيادة — الحد الأقصى 200 عمود للأداة دي.');
+    columns.forEach(function (col) {
+      if (pkCols.indexOf(col.name) >= 0) col.primaryKey = true;
+    });
+    var modelName = dev400Pascal(table.replace(/ies$/i, 'y').replace(/ses$/i, 's').replace(/s$/i, ''));
+    var lines = columns.map(function (col) {
+      var field = dev400Camel(col.name);
+      var optional = !col.notNull && !col.primaryKey ? '?' : '';
+      var attrs = [];
+      if (col.primaryKey && pkCols.length <= 1) attrs.push('@id');
+      if (col.autoIncrement) attrs.push('@default(autoincrement())');
+      else if (/default\s+(current_timestamp|now\s*\(\s*\))/i.test(col.rest)) attrs.push('@default(now())');
+      else {
+        var defM = /default\s+('([^']*)'|-?\d+(\.\d+)?|true|false)/i.exec(col.rest);
+        if (defM) {
+          attrs.push('@default(' + (defM[2] != null ? JSON.stringify(defM[2]) : defM[1].toLowerCase()) + ')');
+        }
+      }
+      if (col.unique && !col.primaryKey) attrs.push('@unique');
+      if (field !== col.name) attrs.push('@map("' + col.name + '")');
+      return '  ' + field + ' ' + col.prismaType + optional +
+        (attrs.length ? ' ' + attrs.join(' ') : '');
+    });
+    if (pkCols.length > 1) {
+      lines.push('  @@id([' + pkCols.map(dev400Camel).join(', ') + '])');
+    }
+    if (modelName.toLowerCase() !== table.toLowerCase()) lines.push('  @@map("' + table + '")');
+    return { model: 'model ' + modelName + ' {\n' + lines.join('\n') + '\n}',
+      modelName: modelName, table: table, columns: columns.length, warnings: warnings };
+  }
+
+  /* ---- nginx config checker (basic) ---- */
+  function nginxConfigCheck(text) {
+    var s = capText(text, 'إعدادات nginx', 200000);
+    var noComments = s.replace(/#.*$/gm, '');
+    var depth = 0;
+    for (var i = 0; i < noComments.length; i++) {
+      if (noComments[i] === '{') depth++;
+      else if (noComments[i] === '}') { depth--; if (depth < 0) err('فيه قوس إغلاق } زيادة حوالين الموضع ' + i + ' — راجع توازن الأقواس.'); }
+    }
+    if (depth !== 0) err('أقواس الإعدادات مش متوازنة — ناقص ' + depth + ' قوس إغلاق }.');
+    if (!/\bserver\s*\{/.test(noComments)) err('ملقيتش أي server block — الصق إعدادات فيها server { listen 80; … }');
+    var findings = [];
+    function add(level, message) { findings.push({ level: level, message: message }); }
+    var serverBlocks = (noComments.match(/\bserver\s*\{/g) || []).length;
+    add('معلومة', 'لقينا ' + serverBlocks + ' server block.');
+    var listens = [];
+    var listenRe = /\blisten\s+([^;]+);/g, lm;
+    while ((lm = listenRe.exec(noComments)) !== null) listens.push(lm[1].trim());
+    if (!listens.length) add('تحذير', 'مفيش توجيه listen — nginx هيستخدم الافتراضي، والأوضح تكتبه صراحة (listen 80; أو listen 443 ssl;).');
+    else add('معلومة', 'منافذ الاستماع: ' + listens.join('، '));
+    var has443 = listens.some(function (l) { return /^443\b/.test(l); });
+    var hasSsl = listens.some(function (l) { return /\bssl\b/.test(l); });
+    if (has443 && !hasSsl) add('خطأ محتمل', 'فيه listen 443 من غير كلمة ssl — على nginx الحديث لازم listen 443 ssl;');
+    if (hasSsl && !/ssl_certificate\s/.test(noComments)) add('خطأ محتمل', 'فيه listen ssl بس مفيش ssl_certificate — الخادم مش هيقلع من غير شهادة.');
+    if (hasSsl && !/ssl_certificate_key\s/.test(noComments)) add('خطأ محتمل', 'مفيش ssl_certificate_key مع إعداد SSL.');
+    if (!/server_name\s/.test(noComments)) add('تحذير', 'مفيش server_name — أي دومين هيوصل للبلوك ده، وده ممكن يلخبط المواقع المتعددة.');
+    var hasRoot = /\broot\s+[^;]+;/.test(noComments);
+    var hasProxy = /proxy_pass\s+[^;]+;/.test(noComments);
+    if (!hasRoot && !hasProxy) add('تحذير', 'مفيش root ولا proxy_pass — مش واضح المحتوى هييجي منين.');
+    if (hasProxy && !/proxy_set_header\s+Host/.test(noComments)) {
+      add('تحذير', 'فيه proxy_pass من غير proxy_set_header Host $host; — التطبيق الخلفي ممكن يشوف Host غلط.');
+    }
+    if (hasProxy && !/proxy_set_header\s+X-Forwarded-For/.test(noComments)) {
+      add('معلومة', 'فكّر تضيف proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; عشان التطبيق يعرف IP الزائر الحقيقي.');
+    }
+    if (/try_files\s+\$uri\s+\$uri\/\s+\/index\.html/.test(noComments)) {
+      add('معلومة', 'فيه try_files بصيغة SPA — كل المسارات غير الموجودة هترجع index.html.');
+    }
+    if (!/client_max_body_size\s/.test(noComments)) {
+      add('معلومة', 'مفيش client_max_body_size — الافتراضي 1MB، والرفع الأكبر هيرجع 413.');
+    }
+    if (!/add_header\s+(Strict-Transport-Security|X-Content-Type-Options|X-Frame-Options)/i.test(noComments)) {
+      add('معلومة', 'مفيش هيدرز أمان بـadd_header (HSTS / X-Content-Type-Options / X-Frame-Options) — فكّر تضيفها.');
+    }
+    var names = {};
+    var nameRe = /server_name\s+([^;]+);/g, nm;
+    while ((nm = nameRe.exec(noComments)) !== null) {
+      nm[1].trim().split(/\s+/).forEach(function (n) {
+        if (names[n]) add('تحذير', 'الـserver_name «' + n + '» متكرر — nginx هيستخدم أول بلوك مطابق.');
+        names[n] = true;
+      });
+    }
+    var missingSemi = noComments.split('\n').filter(function (line) {
+      var t = line.trim();
+      return t && !/[;{}]$/.test(t) && !/^(server|location|upstream|http|events|if)\b/.test(t);
+    });
+    if (missingSemi.length) {
+      add('تحذير', 'فيه ' + missingSemi.length + ' سطر شكله توجيه من غير فاصلة منقوطة ; في آخره، أولهم: «' + missingSemi[0].trim().slice(0, 60) + '»');
+    }
+    return { serverBlocks: serverBlocks, listens: listens, findings: findings };
+  }
+
+  /* ---- Dockerfile generator (common templates) ---- */
+  function dockerfileGenerate(template, version, port, startCommand) {
+    var t = String(template || 'node').toLowerCase();
+    var TEMPLATES = ['node', 'python', 'nginx-static', 'go', 'php-apache'];
+    if (TEMPLATES.indexOf(t) < 0) err('اختر قالب Dockerfile: node أو python أو nginx-static أو go أو php-apache.');
+    var v = String(version || '').trim();
+    var defaults = { node: '20-alpine', python: '3.12-slim', 'nginx-static': '1.27-alpine', go: '1.23-alpine', 'php-apache': '8.3-apache' };
+    if (!v) v = defaults[t];
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$/.test(v)) err('إصدار الصورة غير صالح: «' + version + '» — مثال: 20-alpine أو 3.12-slim');
+    var p = port == null || port === '' ? null : num(port, 'المنفذ');
+    var defaultPorts = { node: 3000, python: 8000, 'nginx-static': 80, go: 8080, 'php-apache': 80 };
+    if (p === null) p = defaultPorts[t];
+    if (!Number.isInteger(p) || p < 1 || p > 65535) err('المنفذ لازم يكون رقم صحيح بين 1 و65535.');
+    var cmd = String(startCommand || '').trim();
+    if (/[\n\r]/.test(cmd)) err('أمر التشغيل لازم يكون سطر واحد.');
+    if (cmd.length > 200) err('أمر التشغيل طويل زيادة — الحد الأقصى 200 حرف.');
+    var warnings = [], lines = [];
+    if (t === 'node') {
+      lines = ['FROM node:' + v, 'WORKDIR /app', 'COPY package*.json ./',
+        'RUN npm ci --omit=dev', 'COPY . .', 'ENV NODE_ENV=production PORT=' + p,
+        'USER node', 'EXPOSE ' + p, 'CMD ' + (cmd ? JSON.stringify(cmd.split(/\s+/)) : '["node", "index.js"]')];
+      warnings.push('القالب بيفرض إن عندك package-lock.json وملف دخول index.js — عدّل أمر CMD لو نقطة الدخول مختلفة.');
+    } else if (t === 'python') {
+      lines = ['FROM python:' + v, 'WORKDIR /app', 'ENV PYTHONUNBUFFERED=1 PORT=' + p,
+        'COPY requirements.txt ./', 'RUN pip install --no-cache-dir -r requirements.txt',
+        'COPY . .', 'EXPOSE ' + p,
+        'CMD ' + (cmd ? JSON.stringify(cmd.split(/\s+/)) : '["python", "app.py"]')];
+      warnings.push('القالب بيفرض requirements.txt وملف app.py — عدّل CMD لو بتستخدم gunicorn/uvicorn.');
+    } else if (t === 'nginx-static') {
+      lines = ['FROM nginx:' + v, 'COPY . /usr/share/nginx/html', 'EXPOSE 80',
+        'CMD ["nginx", "-g", "daemon off;"]'];
+      if (p !== 80) warnings.push('قالب nginx الثابت بيستمع على 80 جوه الحاوية — اربطه من بره بالمنفذ اللي عايزه (docker run -p ' + p + ':80).');
+    } else if (t === 'go') {
+      lines = ['FROM golang:' + v + ' AS build', 'WORKDIR /src', 'COPY go.mod go.sum ./',
+        'RUN go mod download', 'COPY . .',
+        'RUN CGO_ENABLED=0 go build -o /app/server .', '',
+        'FROM alpine:3.20', 'WORKDIR /app', 'COPY --from=build /app/server ./server',
+        'ENV PORT=' + p, 'EXPOSE ' + p, 'CMD ["./server"]'];
+      warnings.push('بناء متعدد المراحل: الصورة النهائية Alpine خفيفة فيها الملف التنفيذي بس — لو تطبيقك محتاج ملفات ثابتة انسخها في المرحلة التانية.');
+    } else {
+      lines = ['FROM php:' + v, 'WORKDIR /var/www/html', 'COPY . .', 'EXPOSE 80',
+        '# فعّل الإضافات اللي محتاجها، مثال:', '# RUN docker-php-ext-install pdo_mysql mysqli'];
+      warnings.push('قالب PHP/Apache بيقدّم الملفات من /var/www/html على 80 — فعّل إضافات PHP اللي مشروعك محتاجها بس.');
+    }
+    return { dockerfile: lines.join('\n') + '\n', template: t, image: v, port: p, warnings: warnings };
+  }
+
+  /* ---- Postman collection -> request list (simplified) ---- */
+  function postmanCollectionToRequests(text) {
+    var data = jsonParseFriendly(capText(text, 'مجموعة Postman (JSON)', 1000000));
+    if (!data || typeof data !== 'object' || Array.isArray(data)) err('ملف Postman لازم يكون كائن JSON فيه info وitem.');
+    if (!Array.isArray(data.item)) err('ملقيتش مصفوفة item — دي مش مجموعة Postman (Collection v2) معروفة.');
+    var requests = [], variables = {};
+    function urlOf(url) {
+      if (!url) return '';
+      if (typeof url === 'string') return url;
+      if (url.raw) return url.raw;
+      var host = Array.isArray(url.host) ? url.host.join('.') : (url.host || '');
+      var path = Array.isArray(url.path) ? '/' + url.path.join('/') : (url.path || '');
+      var query = Array.isArray(url.query) && url.query.length
+        ? '?' + url.query.filter(function (q) { return !q.disabled; })
+            .map(function (q) { return q.key + '=' + (q.value || ''); }).join('&')
+        : '';
+      return (url.protocol ? url.protocol + '://' : '') + host + path + query;
+    }
+    function walk(items, folder) {
+      items.forEach(function (item) {
+        if (!item || typeof item !== 'object') return;
+        if (Array.isArray(item.item)) { walk(item.item, folder ? folder + ' / ' + (item.name || '') : (item.name || '')); return; }
+        var req = item.request;
+        if (!req) return;
+        if (typeof req === 'string') req = { method: 'GET', url: req };
+        var url = urlOf(req.url);
+        (url.match(/\{\{[^}]+\}\}/g) || []).forEach(function (v) { variables[v] = true; });
+        var headers = [];
+        if (Array.isArray(req.header)) req.header.forEach(function (h) {
+          if (h && h.key && !h.disabled) headers.push(h.key + ': ' + (h.value || ''));
+        });
+        var body = '';
+        if (req.body && typeof req.body === 'object') {
+          if (req.body.mode === 'raw') body = String(req.body.raw || '');
+          else if (req.body.mode === 'urlencoded' && Array.isArray(req.body.urlencoded)) {
+            body = req.body.urlencoded.filter(function (x) { return !x.disabled; })
+              .map(function (x) { return x.key + '=' + (x.value || ''); }).join('&');
+          } else if (req.body.mode) body = '(' + req.body.mode + ' — راجع الجسم في Postman)';
+        }
+        requests.push({ folder: folder || '', name: item.name || '(من غير اسم)',
+          method: String(req.method || 'GET').toUpperCase(), url: url,
+          headers: headers, body: body });
+      });
+    }
+    walk(data.item, '');
+    if (!requests.length) err('ملقيتش طلبات جوه المجموعة — راجع إن الملف Collection مش Environment.');
+    if (requests.length > 500) err('الطلبات كتير زيادة — الحد الأقصى 500 طلب للأداة دي.');
+    return { name: (data.info && data.info.name) || '', requests: requests,
+      count: requests.length, variables: Object.keys(variables) };
+  }
+
+  /* ---- Cache-Control header builder ---- */
+  function cacheControlHeaderBuild(preset, maxAge) {
+    var p = String(preset || 'static-immutable');
+    var PRESETS = {
+      'static-immutable': { build: function (age) { return 'public, max-age=' + age + ', immutable'; },
+        explain: 'ملفات ثابتة بصمة في اسمها (app.a1b2.js): المتصفح مش هيعيد طلبها أبدًا طول المدة.',
+        fallbackAge: 31536000 },
+      'html-revalidate': { build: function () { return 'no-cache'; },
+        explain: 'صفحات HTML: التخزين مسموح بس لازم إعادة تحقق مع الخادم قبل كل استخدام — تحديثاتك توصل فورًا.',
+        fallbackAge: null },
+      'api-short': { build: function (age) { return 'public, max-age=' + age + ', stale-while-revalidate=60'; },
+        explain: 'ردود API عامة: كاش قصير، وبعده يقدر يقدّم النسخة القديمة لحظيًا وهو بيحدّث في الخلفية.',
+        fallbackAge: 60 },
+      'private-user': { build: function (age) { return 'private, max-age=' + age; },
+        explain: 'بيانات خاصة بمستخدم: كاش المتصفح بس، ممنوع على الكاشات المشتركة (CDN/وسطاء).',
+        fallbackAge: 300 },
+      'no-store': { build: function () { return 'no-store'; },
+        explain: 'بيانات حساسة: ممنوع التخزين نهائيًا في أي كاش.',
+        fallbackAge: null }
+    };
+    if (!PRESETS[p]) err('اختر قالب Cache-Control من القائمة.');
+    var presetDef = PRESETS[p];
+    var age = null, warnings = [];
+    if (presetDef.fallbackAge !== null) {
+      age = maxAge == null || maxAge === '' ? presetDef.fallbackAge : num(maxAge, 'مدة الكاش بالثواني');
+      if (!Number.isInteger(age) || age < 0 || age > 31536000) {
+        err('مدة الكاش لازم تكون ثواني صحيحة بين 0 وسنة (31,536,000).');
+      }
+      if (p === 'static-immutable' && age < 86400) {
+        warnings.push('immutable مع مدة قصيرة أقل من يوم مش مفيدة قوي — القالب ده معمول لملفات بصمة في اسمها ومدة طويلة.');
+      }
+    } else if (maxAge != null && maxAge !== '') {
+      warnings.push('القالب ده مش بيستخدم max-age — القيمة اللي كتبتها اتجاهلت.');
+    }
+    var value = presetDef.build(age);
+    return { header: 'Cache-Control: ' + value, value: value,
+      explain: presetDef.explain, warnings: warnings };
+  }
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -4463,6 +5649,273 @@
         return { text: lines.join('\n'),
           note: 'المقارنة بالترتيب: a الأول، وبعده b، وبعده c — والأعلى يكسب. الحساب مبسّط: الستايل المباشر (inline) و!important بره الحساب، و:nth-child(of …) بيتحسب كلاس زائف بس.' };
       } },
+    { id: 'dns-record-generator', cat: 'dev', name: 'توليد سجلات DNS للإيميل', desc: 'ولّد سجلات SPF وDMARC وقالب DKIM لدومينك، مع تنبيهات إعداد عملية.',
+      keywords: 'dns spf dmarc dkim txt records email domain سجلات دومين ايميل حماية',
+      fields: [F('domain', 'الدومين', 'text', { wide: true, dir: 'ltr', value: 'example.com', placeholder: 'example.com' }),
+        F('includes', 'دومينات SPF include (اختياري، مفصولة بمسافة)', 'text', { wide: true, dir: 'ltr',
+          placeholder: '_spf.google.com', hint: 'دومين الـinclude بتاع خدمة الإيميل بتاعتك' }),
+        F('email', 'إيميل تقارير DMARC (اختياري)', 'text', { wide: true, dir: 'ltr', placeholder: 'dmarc@example.com' }),
+        SEL('policy', 'سياسة DMARC', [OPT('none', 'none — مراقبة بس (البداية الآمنة)'), OPT('quarantine', 'quarantine — عزل المشبوه'), OPT('reject', 'reject — رفض المشبوه')], 'none'),
+        SEL('spfAll', 'نهاية SPF', [OPT('-all', '-all — صارمة (موصى بها)'), OPT('~all', '~all — متساهلة')], '-all')],
+      run: function (v) {
+        var r = dnsRecordGenerate(v.domain, v.includes, v.email, v.policy, v.spfAll);
+        var lines = ['سجلات DNS لدومين ' + r.domain + ':', ''];
+        r.records.forEach(function (rec) {
+          lines.push(rec.type + '  ' + rec.host + '  →  ' + rec.value, '   ' + rec.purpose, '');
+        });
+        return { text: lines.join('\n').trim(), filename: 'dns-records.txt', mime: 'text/plain',
+          note: 'ضيف السجلات دي عند مزود الـDNS بتاعك وانتظر الانتشار. DKIM قالب بس — المفتاح الحقيقي بييجي من خدمة الإيميل.' +
+            (r.warnings.length ? ' تنبيهات: ' + r.warnings.join(' ') : '') };
+      } },
+    { id: 'csp-header-generator', cat: 'dev', name: 'توليد هيدر CSP', desc: 'ابني Content-Security-Policy من قالب صارم أو متوازن ومصادر إضافية تختارها.',
+      keywords: 'csp content security policy header generator xss هيدر امان سياسة محتوى',
+      fields: [SEL('preset', 'القالب', [OPT('balanced', 'متوازن — ستايلات inline مسموحة'), OPT('strict', 'صارم — من غير inline')], 'balanced'),
+        F('scriptSrc', 'مصادر سكربتات إضافية (اختياري)', 'text', { wide: true, dir: 'ltr', placeholder: 'https://cdn.example.com' }),
+        F('imgSrc', 'مصادر صور إضافية (اختياري)', 'text', { wide: true, dir: 'ltr', placeholder: 'https://images.example.com' }),
+        F('connectSrc', 'مصادر اتصال API إضافية (اختياري)', 'text', { wide: true, dir: 'ltr', placeholder: 'https://api.example.com' }),
+        SEL('frameAncestors', 'مين يقدر يحط صفحتك في iframe؟', [OPT('none', 'محدش (none)'), OPT('self', 'نفس الموقع بس (self)')], 'none')],
+      run: function (v) {
+        var r = cspHeaderGenerate(v.preset, v.scriptSrc, v.imgSrc, v.connectSrc, v.frameAncestors);
+        return { text: r.header, filename: 'csp-header.txt', mime: 'text/plain',
+          note: 'جرّب السياسة الأول بـContent-Security-Policy-Report-Only وراقب المخالفات قبل التفعيل الكامل.' +
+            (r.warnings.length ? ' تنبيهات: ' + r.warnings.join(' ') : '') };
+      } },
+    { id: 'cors-headers-checker', cat: 'dev', name: 'فحص هيدرز CORS', desc: 'الصق هيدرز رد وافحص نصيًا: هل الـOrigin والطريقة وبيانات الاعتماد هيعدّوا من المتصفح؟',
+      keywords: 'cors checker access-control allow origin credentials preflight فحص هيدرز اصل متصفح',
+      fields: [F('text', 'هيدرز الرد (كل هيدر في سطر)', 'textarea', { wide: true, dir: 'ltr',
+          placeholder: 'Access-Control-Allow-Origin: https://app.example.com\nAccess-Control-Allow-Methods: GET, POST\nVary: Origin' }),
+        F('origin', 'أصل الطلب Origin', 'text', { wide: true, dir: 'ltr', value: 'https://app.example.com', placeholder: 'https://app.example.com' }),
+        SEL('method', 'طريقة الطلب', [OPT('GET', 'GET'), OPT('POST', 'POST'), OPT('PUT', 'PUT'), OPT('PATCH', 'PATCH'), OPT('DELETE', 'DELETE')], 'GET'),
+        SEL('credentials', 'الطلب فيه كوكيز/بيانات اعتماد؟', [OPT('no', 'لا'), OPT('yes', 'أيوه (credentials: include)')], 'no')],
+      run: function (v) {
+        var r = corsHeadersCheck(v.text, v.origin, v.method, v.credentials);
+        var lines = [(r.allowed ? '✓ غالبًا هيعدّي' : '✗ غالبًا هيترفض') +
+          ' — طلب ' + r.method + ' من ' + r.origin, ''];
+        r.checks.forEach(function (c) { lines.push((c.ok ? '✓ ' : '✗ ') + c.name + ' — ' + c.detail); });
+        if (r.warnings.length) { lines.push('', 'تنبيهات:'); r.warnings.forEach(function (w) { lines.push('- ' + w); }); }
+        return { text: lines.join('\n'),
+          note: 'فحص نصي للهيدرز الملصقة بس — الهيدرز المسموحة في الطلب (Authorization مثلًا) ورد الـPreflight نفسه لازم يتفحصوا على الخادم الحقيقي.' };
+      } },
+    { id: 'openapi-endpoints-list', cat: 'dev', name: 'قائمة نقاط OpenAPI (مبسّط)', desc: 'حوّل مواصفة OpenAPI/Swagger بصيغة JSON لقائمة Endpoints مرتبة بالطريقة والمسار والباراميترات.',
+      keywords: 'openapi swagger endpoints list paths operations api قائمة نقاط نهاية مواصفة',
+      fields: [F('text', 'مواصفة OpenAPI (JSON)', 'textarea', { wide: true, dir: 'ltr',
+        placeholder: '{"openapi":"3.0.0","info":{"title":"My API","version":"1.0"},"paths":{"/users":{"get":{"summary":"List users","responses":{"200":{}}}}}}' })],
+      run: function (v) {
+        var r = openApiEndpoints(v.text);
+        var lines = [(r.title || 'API') + (r.version ? ' — إصدار ' + r.version : '') + ' (' + r.spec + ')',
+          r.count + ' عملية: ' + Object.keys(r.byMethod).map(function (m) { return m + ' ×' + r.byMethod[m]; }).join('، '), ''];
+        r.endpoints.forEach(function (e) {
+          lines.push(e.method + ' ' + e.path + (e.summary ? ' — ' + e.summary : ''));
+          var meta = [];
+          if (e.operationId) meta.push('operationId: ' + e.operationId);
+          if (e.tags) meta.push('وسوم: ' + e.tags);
+          if (e.parameters.length) meta.push('باراميترات: ' + e.parameters.join('، '));
+          if (e.responses) meta.push('ردود: ' + e.responses);
+          if (meta.length) lines.push('   ' + meta.join(' | '));
+        });
+        return { text: lines.join('\n'), filename: 'endpoints.txt', mime: 'text/plain',
+          note: 'تحويل مبسّط معلن: بيقرأ JSON بس (مش YAML) وبيعرض العمليات والباراميترات والردود من غير فك مراجع $ref.' +
+            (r.warnings.length ? ' تنبيهات: ' + r.warnings.join(' ') : '') };
+      } },
+    { id: 'json-structure-analyzer', cat: 'dev', name: 'تحليل بنية وحجم JSON', desc: 'حجم وعمق وعدد العناصر والمفاتيح الأكثر تكرارًا وتنبيهات بنيوية لأي JSON.',
+      keywords: 'json structure analyzer size depth keys performance تحليل بنية حجم عمق اداء',
+      fields: [F('text', 'JSON', 'textarea', { wide: true, dir: 'ltr',
+        placeholder: '{"users":[{"id":1,"name":"أحمد","tags":["a","b"]}]}' })],
+      run: function (v) {
+        var r = jsonStructureAnalyze(v.text);
+        var st = r.stats;
+        var lines = [
+          'نوع الجذر: ' + r.rootType,
+          'الحجم كما هو: ' + fmt(r.bytes, 0) + ' بايت — مصغّر: ' + fmt(r.minifiedBytes, 0) + ' بايت',
+          'أقصى عمق تداخل: ' + st.maxDepth + ' مستوى',
+          '',
+          'كائنات: ' + fmt(st.objects, 0) + ' (فاضية: ' + st.emptyObjects + ') — مفاتيح: ' + fmt(st.keys, 0),
+          'مصفوفات: ' + fmt(st.arrays, 0) + ' (فاضية: ' + st.emptyArrays + ') — أطول مصفوفة: ' + fmt(st.maxArrayLength, 0) + ' عنصر',
+          'نصوص: ' + fmt(st.strings, 0) + ' (أطول نص ' + fmt(st.maxStringLength, 0) + ' حرف) — أرقام: ' + fmt(st.numbers, 0) +
+            ' — منطقي: ' + fmt(st.booleans, 0) + ' — null: ' + fmt(st.nulls, 0)
+        ];
+        if (r.topKeys.length) {
+          lines.push('', 'المفاتيح الأكثر تكرارًا:');
+          r.topKeys.forEach(function (k) { lines.push('- ' + k.key + ' ×' + k.count); });
+        }
+        if (r.warnings.length) { lines.push('', 'تنبيهات:'); r.warnings.forEach(function (w) { lines.push('- ' + w); }); }
+        return { text: lines.join('\n'), note: r.gzipEstimateNote };
+      } },
+    { id: 'protobuf-to-typescript', cat: 'dev', name: 'Protobuf إلى TypeScript (مبسّط)', desc: 'حوّل رسائل وحقول .proto لواجهات TypeScript، والـenums لأنواع اتحادية.',
+      keywords: 'protobuf proto to typescript interface message enum تحويل مخطط انواع',
+      fields: [F('text', 'مخطط .proto', 'textarea', { wide: true, dir: 'ltr',
+        placeholder: 'message User {\n  string name = 1;\n  int32 age = 2;\n  repeated string tags = 3;\n}' })],
+      run: function (v) {
+        var r = protobufToTypescript(v.text);
+        return { text: r.typescript, filename: 'types.ts', mime: 'text/typescript',
+          note: 'تحويل مبسّط معلن: ' + r.messages + ' رسالة و' + r.enums + ' enum. أنواع 64-bit بقت string حفاظًا على الدقة، والحقول المتداخلة/oneof محتاجة مراجعة.' +
+            (r.warnings.length ? ' تنبيهات: ' + r.warnings.join(' ') : '') };
+      } },
+    { id: 'css-compatibility-checker', cat: 'dev', name: 'فحص توافق CSS (قائمة معلنة)', desc: 'اكتشف خصائص CSS حديثة في كودك مع ملحوظة دعم وبديل عملي لكل واحدة.',
+      keywords: 'css compatibility checker modern features fallback has container فحص توافق خصائص حديثة بدائل',
+      fields: [F('text', 'كود CSS', 'textarea', { wide: true, dir: 'ltr',
+        placeholder: '.card:has(img) { aspect-ratio: 16/9; color: oklch(0.7 0.1 200); }' })],
+      run: function (v) {
+        var r = cssCompatibilityCheck(v.text);
+        if (!r.findings.length) {
+          return { text: 'مفيش خصائص حديثة من القائمة المعلنة (' + r.checkedFeatures + ' خاصية) في الكود ده.',
+            note: 'الفحص بيغطي قائمة معلنة من الخصائص الحديثة بس — مش قاعدة بيانات توافق شاملة، وراجع caniuse قبل قرارات دعم كبيرة.' };
+        }
+        var lines = ['لقينا ' + r.findings.length + ' خاصية حديثة:', ''];
+        r.findings.forEach(function (f) {
+          lines.push('• ' + f.feature + ' (×' + f.count + ') — ' + f.note, '  ' + f.fallback);
+        });
+        return { text: lines.join('\n'),
+          note: 'فحص ضد قائمة معلنة من ' + r.checkedFeatures + ' خاصية، وملحوظات الدعم وصفية تقريبية — الأرقام الدقيقة ونسب المتصفحات على caniuse.com.' };
+      } },
+    { id: 'htaccess-redirect-generator', cat: 'dev', name: 'توليد تحويلات .htaccess', desc: 'حوّل قائمة مسارات قديمة وجديدة لقواعد Redirect، مع فرض HTTPS وwww اختياريًا.',
+      keywords: 'htaccess redirect generator apache 301 rewrite تحويلات روابط قديمة اباتشي',
+      fields: [F('text', 'التحويلات (كل سطر: القديم الجديد الكود)', 'textarea', { wide: true, dir: 'ltr',
+          placeholder: '/old-page /new-page 301\n/blog/post-1 https://example.com/articles/post-1 301' }),
+        SEL('forceHttps', 'فرض HTTPS؟', [OPT('no', 'لا'), OPT('yes', 'أيوه — تحويل http لـhttps')], 'no'),
+        SEL('forceWww', 'توحيد www؟', [OPT('keep', 'سيبه زي ما هو'), OPT('www', 'فرض www'), OPT('non-www', 'شيل www')], 'keep')],
+      run: function (v) {
+        var r = htaccessRedirectGenerate(v.text, v.forceHttps, v.forceWww);
+        return { text: r.htaccess, filename: '.htaccess', mime: 'text/plain',
+          note: 'اتولّد ' + r.count + ' تحويل. خد نسخة احتياطية من .htaccess الحالي وجرّب على بيئة اختبار الأول — غلطة هنا ممكن توقّع الموقع.' +
+            (r.warnings.length ? ' تنبيهات: ' + r.warnings.join(' ') : '') };
+      } },
+    { id: 'yaml-toml-converter', cat: 'dev', name: 'YAML وTOML (مبسّط)', desc: 'حوّل إعدادات YAML لـTOML أو العكس: مفاتيح وأقسام متداخلة ومصفوفات بسيطة.',
+      keywords: 'yaml to toml converter config convert تحويل اعدادات',
+      fields: [SEL('direction', 'اتجاه التحويل', [OPT('yaml-to-toml', 'YAML ← إلى TOML'), OPT('toml-to-yaml', 'TOML ← إلى YAML')], 'yaml-to-toml'),
+        F('text', 'الإعدادات', 'textarea', { wide: true, dir: 'ltr',
+          placeholder: 'name: my-app\nport: 3000\ndatabase:\n  host: localhost\n  ports:\n    - 5432\n    - 5433' })],
+      run: function (v) {
+        var r = yamlTomlConvert(v.text, v.direction);
+        var toToml = r.direction === 'yaml-to-toml';
+        return { text: r.output, filename: toToml ? 'config.toml' : 'config.yaml',
+          mime: 'text/plain',
+          note: 'تحويل مبسّط معلن: مفاتيح وأقسام متداخلة ومصفوفات قيم بسيطة — من غير مراسي YAML ولا جداول مصفوفات TOML ولا كائنات جوه قوائم.' +
+            (r.warnings.length ? ' تنبيهات: ' + r.warnings.join(' ') : '') };
+      } },
+    { id: 'broken-internal-links-checker', cat: 'dev', name: 'فحص روابط داخلية مكسورة', desc: 'قارن قائمة روابط بقائمة الصفحات الموجودة وطلّع المكسور والمكرر، مع توحيد المسارات.',
+      keywords: 'broken internal links checker 404 sitemap فحص روابط مكسورة صفحات',
+      fields: [F('pages', 'الصفحات الموجودة (كل مسار في سطر)', 'textarea', { wide: true, dir: 'ltr',
+          placeholder: '/\n/about\n/blog\n/contact' }),
+        F('links', 'الروابط الداخلية (كل رابط في سطر، أو الصق HTML)', 'textarea', { wide: true, dir: 'ltr',
+          placeholder: '/about\n/pricing\n/blog/' })],
+      run: function (v) {
+        var r = brokenInternalLinksCheck(v.pages, v.links);
+        var lines = ['صفحات معروفة: ' + r.pagesCount + ' — روابط اتفحصت: ' + r.linksCount +
+          ' (سليمة ' + r.ok.length + '، مكسورة ' + r.broken.length + ')' +
+          (r.skipped ? ' — اتجاهل ' + r.skipped + ' رابط (بريد/هاتف/مرساة)' : ''), ''];
+        if (r.broken.length) {
+          lines.push('روابط مكسورة (مش في قائمة الصفحات):');
+          r.broken.forEach(function (b) { lines.push('✗ ' + b); });
+          lines.push('');
+        } else lines.push('✓ مفيش روابط مكسورة في القائمتين دول.', '');
+        if (r.duplicates.length) {
+          lines.push('روابط مكررة: ' + r.duplicates.join('، '), '');
+        }
+        lines.push('روابط سليمة: ' + (r.ok.length ? r.ok.join('، ') : '—'));
+        return { text: lines.join('\n'),
+          note: 'مقارنة قوائم نصية بس من غير أي طلبات شبكة — التوحيد بيشيل الشرطة الأخيرة وindex.html والـQuery، فمسار ديناميكي زي /users/123 لازم يكون في قائمة الصفحات بصيغته الفعلية.' };
+      } },
+    { id: 'uuid-v5-generator', cat: 'dev', name: 'توليد UUID v5', desc: 'ولّد UUID حتمي من نطاق واسم بـSHA-1 — نفس المدخلات تدي نفس النتيجة دايمًا.',
+      keywords: 'uuid v5 generator namespace deterministic sha1 توليد معرّف حتمي نطاق',
+      fields: [SEL('namespace', 'النطاق (Namespace)', [OPT('dns', 'DNS'), OPT('url', 'URL'), OPT('oid', 'OID'), OPT('x500', 'X.500')], 'dns'),
+        F('name', 'الاسم', 'text', { wide: true, dir: 'ltr', value: 'example.com', placeholder: 'example.com أو أي اسم ثابت' })],
+      run: function (v) {
+        return uuidV5Generate(v.namespace, v.name).then(function (uuid) {
+          return { text: uuid,
+            note: 'UUID v5 حتمي: نفس النطاق + نفس الاسم = نفس الـUUID في أي مكان. مناسب لمعرّفات ثابتة مش محتاجة عشوائية — ومتستخدموش كسر أو توكن.' };
+        });
+      } },
+    { id: 'ansi-color-converter', cat: 'dev', name: 'ألوان ANSI للطرفية', desc: 'حوّل اسم لون أو Hex لأكواد ANSI، أو شيل الأكواد من نص، أو حلّل أكواد موجودة.',
+      keywords: 'ansi color terminal escape codes strip parse الوان طرفية اكواد هروب',
+      fields: [SEL('mode', 'الوضع', [OPT('to-codes', 'لون ← أكواد ANSI'), OPT('strip', 'إزالة أكواد ANSI من نص'), OPT('parse', 'تحليل أكواد ANSI في نص')], 'to-codes'),
+        F('input', 'اللون أو النص', 'textarea', { wide: true, dir: 'ltr', placeholder: '#e94560 أو red أو نص فيه \\x1b[31m' })],
+      run: function (v) {
+        var r = ansiColorConvert(v.input, v.mode);
+        return { text: r.output,
+          note: v.mode === 'strip' ? 'اتشال ' + r.removed + ' تسلسل ANSI من النص.'
+            : 'أكواد ANSI بتشتغل في أغلب الطرفيات الحديثة — على ويندوز قديم ممكن تحتاج تفعيل VT processing.' };
+      } },
+    { id: 'regex-redos-checker', cat: 'dev', name: 'فحص خطر ReDoS (تقريبي)', desc: 'فحص ثابت تقريبي لأنماط التراجع الكارثي في Regex: كمّيات متداخلة وبدائل متداخلة.',
+      keywords: 'regex redos checker catastrophic backtracking safety فحص خطر نمط تراجع امان',
+      fields: [F('pattern', 'النمط (Pattern)', 'text', { wide: true, dir: 'ltr', value: '^(a+)+$', placeholder: '^(a+)+$' })],
+      run: function (v) {
+        var r = regexRedosCheck(v.pattern);
+        var lines = ['مستوى الخطر التقريبي: ' + r.risk + ' (نقاط ' + r.score + ')', ''];
+        r.findings.forEach(function (f) { lines.push('[' + f.level + '] ' + f.message); });
+        return { text: lines.join('\n'),
+          note: 'فحص ثابت تقريبي معلن — النمط مش بيتنفذ على أي نص هنا. غياب التنبيه مش ضمان أمان، والخطر الفعلي بيبان باختبار مدخلات طويلة شبه مطابقة.' };
+      } },
+    { id: 'graphql-schema-from-json', cat: 'dev', name: 'GraphQL Schema من JSON (مبسّط)', desc: 'استنتج أنواع GraphQL من عينة JSON: كائنات متداخلة ومصفوفات وحقول مطلوبة.',
+      keywords: 'graphql schema from json infer types generate توليد مخطط انواع عينة',
+      fields: [F('text', 'عينة JSON', 'textarea', { wide: true, dir: 'ltr',
+          placeholder: '{"id":1,"name":"أحمد","posts":[{"title":"أهلا","likes":5}]}' }),
+        F('rootName', 'اسم النوع الجذري', 'text', { dir: 'ltr', value: 'User', placeholder: 'User' })],
+      run: function (v) {
+        var r = graphqlSchemaFromJson(v.text, v.rootName);
+        return { text: r.schema, filename: 'schema.graphql', mime: 'text/plain',
+          note: 'استنتاج مبسّط من عينة واحدة: ' + r.types.length + ' نوع (' + r.types.join('، ') + '). الحقل المطلوب (!) هو اللي ظهر بقيمة في كل العينات — راجع الأنواع قبل الاعتماد.' +
+            (r.warnings.length ? ' تنبيهات: ' + r.warnings.join(' ') : '') };
+      } },
+    { id: 'sql-to-prisma-model', cat: 'dev', name: 'SQL إلى Prisma Model (مبسّط)', desc: 'حوّل CREATE TABLE لنموذج Prisma: أنواع ومفتاح أساسي وقيم افتراضية و@@map.',
+      keywords: 'sql to prisma model schema create table convert تحويل نموذج جدول',
+      fields: [F('text', 'جملة CREATE TABLE', 'textarea', { wide: true, dir: 'ltr',
+        placeholder: 'CREATE TABLE users (\n  id INT PRIMARY KEY AUTO_INCREMENT,\n  email VARCHAR(255) NOT NULL UNIQUE,\n  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n);' })],
+      run: function (v) {
+        var r = sqlToPrismaModel(v.text);
+        return { text: r.model, filename: 'schema.prisma', mime: 'text/plain',
+          note: 'تحويل مبسّط معلن لـ' + r.columns + ' عمود من جدول «' + r.table + '» — العلاقات (Foreign Keys) والفهارس المركبة بتتضاف يدويًا.' +
+            (r.warnings.length ? ' تنبيهات: ' + r.warnings.join(' ') : '') };
+      } },
+    { id: 'nginx-config-checker', cat: 'dev', name: 'فحص إعدادات nginx (أساسي)', desc: 'افحص إعدادات nginx نصيًا: أقواس وSSL وProxy وهيدرز أمان وتنبيهات شائعة.',
+      keywords: 'nginx config checker validate server block ssl proxy فحص اعدادات خادم',
+      fields: [F('text', 'إعدادات nginx', 'textarea', { wide: true, dir: 'ltr',
+        placeholder: 'server {\n  listen 80;\n  server_name example.com;\n  root /var/www/html;\n}' })],
+      run: function (v) {
+        var r = nginxConfigCheck(v.text);
+        var lines = [];
+        r.findings.forEach(function (f) { lines.push('[' + f.level + '] ' + f.message); });
+        return { text: lines.join('\n'),
+          note: 'فحص نصي أساسي معلن — مش بديل عن nginx -t على الخادم نفسه، وهو اللي بيتحقق من المسارات والشهادات فعليًا.' };
+      } },
+    { id: 'dockerfile-generator', cat: 'dev', name: 'توليد Dockerfile', desc: 'قوالب Dockerfile جاهزة: Node وPython وGo وPHP ومواقع ثابتة، بإصدار ومنفذ من عندك.',
+      keywords: 'dockerfile generator docker node python go php container توليد حاوية قالب',
+      fields: [SEL('template', 'القالب', [OPT('node', 'Node.js'), OPT('python', 'Python'), OPT('go', 'Go (متعدد المراحل)'), OPT('php-apache', 'PHP + Apache'), OPT('nginx-static', 'موقع ثابت على nginx')], 'node'),
+        F('version', 'إصدار الصورة (اختياري)', 'text', { dir: 'ltr', placeholder: '20-alpine', hint: 'سيبه فاضي للافتراضي المناسب للقالب' }),
+        F('port', 'المنفذ (اختياري)', 'number', { placeholder: '3000' }),
+        F('startCommand', 'أمر التشغيل (اختياري، Node/Python)', 'text', { wide: true, dir: 'ltr', placeholder: 'node server.js' })],
+      run: function (v) {
+        var r = dockerfileGenerate(v.template, v.version, v.port, v.startCommand);
+        return { text: r.dockerfile, filename: 'Dockerfile', mime: 'text/plain',
+          note: 'ضيف ملف .dockerignore (node_modules و.git و.env) جنب الـDockerfile عشان الصورة تبقى خفيفة وآمنة.' +
+            (r.warnings.length ? ' تنبيهات: ' + r.warnings.join(' ') : '') };
+      } },
+    { id: 'postman-collection-to-requests', cat: 'dev', name: 'Postman Collection لقائمة طلبات', desc: 'حوّل مجموعة Postman (JSON) لقائمة طلبات مقروءة بالمجلدات والهيدرز والمتغيرات.',
+      keywords: 'postman collection requests list export api تحويل مجموعة طلبات قائمة',
+      fields: [F('text', 'مجموعة Postman (JSON)', 'textarea', { wide: true, dir: 'ltr',
+        placeholder: '{"info":{"name":"My API"},"item":[{"name":"List users","request":{"method":"GET","url":"{{baseUrl}}/users"}}]}' })],
+      run: function (v) {
+        var r = postmanCollectionToRequests(v.text);
+        var lines = [(r.name || 'مجموعة Postman') + ' — ' + r.count + ' طلب', ''];
+        r.requests.forEach(function (req) {
+          lines.push(req.method + ' ' + req.url + '  ←  ' + (req.folder ? req.folder + ' / ' : '') + req.name);
+          req.headers.forEach(function (h) { lines.push('   ' + h); });
+          if (req.body) lines.push('   الجسم: ' + (req.body.length > 200 ? req.body.slice(0, 200) + '…' : req.body));
+        });
+        if (r.variables.length) lines.push('', 'متغيرات مستخدمة: ' + r.variables.join('، '));
+        return { text: lines.join('\n'), filename: 'postman-requests.txt', mime: 'text/plain',
+          note: 'تحويل مبسّط معلن: بيقرأ الطلبات والمجلدات والهيدرز والأجسام الخام — السكربتات والاختبارات والمصادقة الموروثة مش بتتعرض هنا.' };
+      } },
+    { id: 'cache-control-header-builder', cat: 'dev', name: 'توليد هيدر Cache-Control', desc: 'ابني Cache-Control من قوالب جاهزة: ملفات ثابتة وHTML وAPI وبيانات خاصة وحساسة.',
+      keywords: 'cache-control header builder http caching immutable هيدر كاش تخزين مؤقت',
+      fields: [SEL('preset', 'القالب', [OPT('static-immutable', 'ملفات ثابتة ببصمة (immutable)'), OPT('html-revalidate', 'صفحات HTML (إعادة تحقق)'), OPT('api-short', 'API عام — كاش قصير'), OPT('private-user', 'بيانات مستخدم خاصة'), OPT('no-store', 'بيانات حساسة — من غير تخزين')], 'static-immutable'),
+        F('maxAge', 'مدة الكاش بالثواني (اختياري)', 'number', { placeholder: '31536000', hint: 'سيبها فاضية لافتراضي القالب' })],
+      run: function (v) {
+        var r = cacheControlHeaderBuild(v.preset, v.maxAge);
+        return { text: r.header + '\n\n' + r.explain, filename: 'cache-control.txt', mime: 'text/plain',
+          note: 'الكاش القوي آمن بس لما اسم الملف يتغير مع كل نسخة (بصمة/hash) — من غيرها المستخدمين ممكن يفضلوا على نسخة قديمة.' +
+            (r.warnings.length ? ' تنبيهات: ' + r.warnings.join(' ') : '') };
+      } },
     /*__MORE_TOOLS__*/
   ];
 
@@ -4474,6 +5927,13 @@
     uuidV7UlidGenerate, graphqlFormat, jwtBuild, cssVariablesExtract, urlParse,
     gitCommitMessageBuild, nginxConfigGenerate, markdownToHtml, xmlToJson,
     csvToSqlInsert, httpHeadersAnalyze, cssSpecificity
+,
+    dnsRecordGenerate, cspHeaderGenerate, corsHeadersCheck, openApiEndpoints,
+    jsonStructureAnalyze, protobufToTypescript, cssCompatibilityCheck,
+    htaccessRedirectGenerate, yamlTomlConvert, brokenInternalLinksCheck,
+    uuidV5Generate, ansiColorConvert, regexRedosCheck, graphqlSchemaFromJson,
+    sqlToPrismaModel, nginxConfigCheck, dockerfileGenerate,
+    postmanCollectionToRequests, cacheControlHeaderBuild
     /*__MORE_LOGIC_EXPORT__*/
   } };
 });
