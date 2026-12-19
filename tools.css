@@ -115,3 +115,23 @@ html[data-theme="dark"] .tools-copied{color:#8fd694}
   .tools-ws-head h3{font-size:20px}
 }
 @media(prefers-reduced-motion:reduce){.tool-card,.tools-chip{transition:none}}
+
+/* Dark-mode contrast fix 2026-12-19 (tools section): active chip was
+   ink-on-ink-navy, lattice squares and output/swatch borders used --ink
+   on dark card. --wood itself is redefined light-tan in index.html. */
+html[data-theme="dark"] .tools-chip.active{background:var(--light);color:var(--ink);border-color:var(--light)}
+html[data-theme="dark"] .tools-chip.active .n{color:#5B3B2A}
+html[data-theme="dark"] .tool-card::before{
+  background:
+    linear-gradient(#3D5A73,#3D5A73) 0 0/20px 20px,
+    linear-gradient(var(--light),var(--light)) 22px 0/20px 20px,
+    linear-gradient(#3D5A73,#3D5A73) 44px 0/20px 20px,
+    linear-gradient(var(--light),var(--light)) 0 22px/20px 20px,
+    linear-gradient(#3D5A73,#3D5A73) 22px 22px/20px 20px,
+    linear-gradient(#3D5A73,#3D5A73) 44px 44px/20px 20px;
+  background-repeat:no-repeat}
+html[data-theme="dark"] .tools-workspace::before{
+  background:repeating-linear-gradient(90deg,#3D5A73 0 18px,var(--light) 18px 36px,var(--wood) 36px 54px,var(--light) 54px 72px)}
+html[data-theme="dark"] .tools-swatch{border-color:var(--line)}
+html[data-theme="dark"] .tools-output{border:1px solid var(--line)}
+html[data-theme="dark"] .tools-search input::placeholder,html[data-theme="dark"] .tools-field input::placeholder,html[data-theme="dark"] .tools-field textarea::placeholder{color:#B3A58C;opacity:1}
