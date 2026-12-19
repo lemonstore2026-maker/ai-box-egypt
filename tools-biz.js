@@ -847,6 +847,402 @@
       maxBreakEvenCpc: value * convRate / 100 * (margin == null ? 1 : margin / 100)
     };
   }
+  /* ---- 300 batch: business calculators & templates ---- */
+  function ecommerceProductPricing(cost, platformFeePercent, shippingCost, returnsPercent, targetMarginPercent) {
+    var c = bizRange(bizNum(cost, 'تكلفة المنتج'), 0.01, 1000000000000, 'تكلفة المنتج لازم تكون أكبر من صفر.');
+    var fee = bizRange(bizOptNum(platformFeePercent, 'رسوم المنصة', 0), 0, 99, 'رسوم المنصة لازم تكون بين 0 وأقل من 100%.');
+    var ship = bizRange(bizOptNum(shippingCost, 'تكلفة الشحن'), 0, 1000000000000, 'تكلفة الشحن لازم تكون صفر أو أكتر.');
+    var ret = bizRange(bizOptNum(returnsPercent, 'احتياطي المرتجعات', 0), 0, 99, 'احتياطي المرتجعات لازم يكون بين 0 وأقل من 100%.');
+    var margin = bizRange(bizNum(targetMarginPercent, 'الهامش المستهدف'), 0, 99, 'الهامش المستهدف لازم يكون بين 0 وأقل من 100%.');
+    var variable = fee + ret + margin;
+    if (variable >= 100) err('مجموع رسوم المنصة (' + fmt(fee) + '%) واحتياطي المرتجعات (' + fmt(ret) + '%) والهامش المستهدف (' + fmt(margin) + '%) لازم يكون أقل من 100% من سعر البيع — قلّل واحدة منهم.');
+    var fixed = c + ship;
+    var price = fixed / (1 - variable / 100);
+    return {
+      cost: c, shippingCost: ship, fixedCosts: fixed,
+      platformFeePercent: fee, platformFeeAmount: price * fee / 100,
+      returnsPercent: ret, returnsReserveAmount: price * ret / 100,
+      targetMarginPercent: margin, profit: price * margin / 100,
+      price: price, markupPercent: (price - c) / c * 100
+    };
+  }
+
+  function adsMetricsCalc(spend, impressions, clicks, conversions, revenue) {
+    var s = bizRange(bizNum(spend, 'الإنفاق الإعلاني'), 0.01, 1000000000000, 'الإنفاق الإعلاني لازم يكون أكبر من صفر.');
+    var imp = bizRange(bizNum(impressions, 'عدد مرات الظهور'), 0, 1000000000000, 'عدد مرات الظهور لازم يكون صفر أو أكتر.');
+    var clk = bizRange(bizNum(clicks, 'عدد النقرات'), 0, 1000000000000, 'عدد النقرات لازم يكون صفر أو أكتر.');
+    if (imp > 0 && clk > imp) err('النقرات (' + fmt(clk, 0) + ') أكبر من مرات الظهور (' + fmt(imp, 0) + ') — راجع الأرقام.');
+    var hasConv = !(conversions == null || String(conversions).trim() === '');
+    var conv = hasConv ? bizRange(bizNum(conversions, 'عدد التحويلات'), 0, 1000000000000, 'عدد التحويلات لازم يكون صفر أو أكتر.') : null;
+    if (conv != null && clk > 0 && conv > clk) err('التحويلات (' + fmt(conv, 0) + ') أكبر من النقرات (' + fmt(clk, 0) + ') — راجع الأرقام.');
+    var hasRev = !(revenue == null || String(revenue).trim() === '');
+    var rev = hasRev ? bizRange(bizNum(revenue, 'الإيراد'), 0, 1000000000000, 'الإيراد لازم يكون صفر أو أكتر.') : null;
+    return {
+      spend: s, impressions: imp, clicks: clk, conversions: conv, revenue: rev,
+      cpc: clk > 0 ? s / clk : null,
+      cpm: imp > 0 ? s / imp * 1000 : null,
+      ctrPercent: imp > 0 ? clk / imp * 100 : null,
+      conversionRatePercent: conv != null && clk > 0 ? conv / clk * 100 : null,
+      costPerConversion: conv != null && conv > 0 ? s / conv : null,
+      roas: rev != null ? rev / s : null,
+      revenuePerClick: rev != null && clk > 0 ? rev / clk : null
+    };
+  }
+
+  var BIZ_MARKETING_WEEKS = [
+    { title: 'التعريف والوصول', focus: 'عرّف الناس بالمشكلة اللي بتحلها وبمنتجك أو خدمتك، من غير بيع مباشر تقيل.',
+      tasks: ['منشور تعريفي: انت مين وبتحل إيه ولمين', 'محتوى تعليمي قصير يجاوب سؤال شائع عند عملائك', 'إعلان أو منشور ممول صغير لاختبار رسالتين مختلفتين'] },
+    { title: 'الثقة والدليل', focus: 'ابنِ ثقة: آراء عملاء، نتائج، وكواليس الشغل.',
+      tasks: ['انشر رأي عميل أو قصة نتيجة حقيقية (بإذنه)', 'اعرض كواليس التصنيع أو تنفيذ الخدمة', 'جاوب الاعتراضات الشائعة في منشور أسئلة وأجوبة'] },
+    { title: 'العرض والتحويل', focus: 'حوّل المهتمين لعملاء بعرض واضح وخطوة شراء سهلة.',
+      tasks: ['أعلن عرض الشهر بموعد انتهاء واضح وصادق', 'ذكّر المهتمين اللي سألوا قبل كده برسالة مهذبة', 'بسّط خطوة الطلب: رابط أو رقم واحد واضح في كل منشور'] },
+    { title: 'المراجعة والاحتفاظ', focus: 'راجع أرقام الشهر وحافظ على عملائك الحاليين.',
+      tasks: ['راجع: أي قناة جابت مبيعات فعلية مش بس تفاعل؟', 'اشكر عملاء الشهر واطلب رأيهم وتقييمهم', 'خطط للشهر الجاي بناءً على أفضل محتوى وأفضل قناة'] }
+  ];
+  function monthlyMarketingPlanTemplate(business, goal, channelsText, monthlyBudget) {
+    var biz = bizCapText(business, 200, 'اسم المشروع أو المنتج', true);
+    var gl = bizCapText(goal, 300, 'هدف الشهر', false) || 'زيادة المبيعات والوصول لعملاء جدد';
+    var raw = String(channelsText == null ? '' : channelsText);
+    if (raw.length > 1000) err('قائمة القنوات طويلة زيادة — الحد الأقصى 1,000 حرف.');
+    var channels = raw.split(/[,،\n]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+    if (!channels.length) err('اكتب قناة تسويق واحدة على الأقل، مثال: فيسبوك، إنستجرام، واتساب.');
+    if (channels.length > 10) err('عدد القنوات كبير زيادة — الحد الأقصى 10 قنوات في الخطة.');
+    channels.forEach(function (ch) { if (ch.length > 60) err('اسم القناة «' + ch.slice(0, 40) + '…» طويل زيادة — الحد الأقصى 60 حرف.'); });
+    var hasBudget = !(monthlyBudget == null || String(monthlyBudget).trim() === '');
+    var budget = hasBudget ? bizRange(bizNum(monthlyBudget, 'ميزانية التسويق الشهرية'), 0, 1000000000000, 'الميزانية لازم تكون صفر أو أكتر.') : null;
+    var weeks = BIZ_MARKETING_WEEKS.map(function (w, i) {
+      return {
+        week: i + 1, title: w.title, focus: w.focus, tasks: w.tasks.slice(),
+        channels: channels.slice(),
+        weeklyBudget: budget == null ? null : budget / 4
+      };
+    });
+    var lines = ['قالب خطة تسويق شهرية — ' + biz,
+      'هدف الشهر: ' + gl,
+      'القنوات: ' + channels.join('، ')];
+    if (budget != null) lines.push('الميزانية الشهرية: ' + fmt(budget) + ' (حوالي ' + fmt(budget / 4) + ' كل أسبوع)');
+    weeks.forEach(function (w) {
+      lines.push('', 'الأسبوع ' + w.week + ': ' + w.title, w.focus);
+      w.tasks.forEach(function (t) { lines.push('- [ ] ' + t); });
+      lines.push('- [ ] انشر على: ' + w.channels.join('، ') + ' — ودوّن النتيجة آخر الأسبوع');
+    });
+    lines.push('', 'مؤشرات تتابعها كل أسبوع: الوصول، النقرات أو الرسائل، الطلبات، وتكلفة العميل الواحد.');
+    return { business: biz, goal: gl, channels: channels, monthlyBudget: budget, weeks: weeks, text: lines.join('\n') };
+  }
+
+  var BIZ_NAME_BANKS = {
+    general: { label: 'عام', roots: ['نور', 'أفق', 'ركن', 'دار', 'بيت', 'لمسة', 'خطوة', 'باب'] },
+    commerce: { label: 'تجارة ومتجر', roots: ['سوق', 'متجر', 'رف', 'سلّة', 'طلب', 'وصل', 'باب السوق', 'رفوف'] },
+    food: { label: 'أكل ومطاعم', roots: ['مذاق', 'لقمة', 'فرن', 'طاجن', 'سفرة', 'نَفَس', 'حلة', 'مطبخ'] },
+    design: { label: 'تصميم وإبداع', roots: ['خط', 'لون', 'ظل', 'مساحة', 'حبر', 'نقطة', 'إطار', 'بصمة'] },
+    tech: { label: 'تقنية وبرمجة', roots: ['كود', 'سحابة', 'منصة', 'نبض', 'مدار', 'شبكة', 'بيانات', 'زر'] },
+    education: { label: 'تعليم وتدريب', roots: ['علم', 'درس', 'منهج', 'قلم', 'كتاب', 'نور المعرفة', 'سبورة', 'فصل'] },
+    services: { label: 'خدمات', roots: ['إنجاز', 'ثقة', 'سرعة', 'حلول', 'سند', 'عون', 'أمانة', 'خدمة'] }
+  };
+  var BIZ_NAME_PREFIXES = ['', 'بيت ', 'دار ', 'ركن ', 'عالم ', 'لمسة '];
+  var BIZ_NAME_SUFFIXES = ['', ' بلس', ' هَب', ' ستور', ' برو', ' لاين', ' وركس'];
+  function arabicBusinessNameGenerate(field, keywordsText, count) {
+    var bank = BIZ_NAME_BANKS[field];
+    if (!bank) err('اختر مجال المشروع من القائمة.');
+    var raw = String(keywordsText == null ? '' : keywordsText);
+    if (raw.length > 500) err('الكلمات طويلة زيادة — الحد الأقصى 500 حرف.');
+    var words = raw.split(/[,،\s]+/).map(function (w) { return w.trim(); }).filter(Boolean);
+    words.forEach(function (w) { if (w.length > 30) err('الكلمة «' + w.slice(0, 30) + '…» طويلة زيادة — الحد الأقصى 30 حرف للكلمة.'); });
+    if (words.length > 10) err('اكتب لحد 10 كلمات بس عشان التركيبات تفضل مركزة.');
+    var n = (count == null || String(count).trim() === '') ? 24
+      : Math.round(bizRange(bizNum(count, 'عدد الاقتراحات'), 4, 60, 'عدد الاقتراحات لازم يكون بين 4 و60.'));
+    var cores = bank.roots.concat(words);
+    var seen = {}, names = [];
+    function push(name) {
+      var clean = name.replace(/\s+/g, ' ').trim();
+      if (!clean || seen[clean] || names.length >= n) return;
+      seen[clean] = 1; names.push(clean);
+    }
+    /* deterministic combinatorial order: word-led, root-led, then prefixed/suffixed */
+    words.forEach(function (w) { bank.roots.forEach(function (r) { push(w + ' ' + r); push(r + ' ' + w); }); });
+    bank.roots.forEach(function (r) { push(r); });
+    BIZ_NAME_PREFIXES.forEach(function (p) {
+      if (!p) return;
+      cores.forEach(function (c) { push(p + c); });
+    });
+    BIZ_NAME_SUFFIXES.forEach(function (s) {
+      if (!s) return;
+      cores.forEach(function (c) { push(c + s); });
+    });
+    if (!names.length) err('مفيش تركيبات طلعت — جرّب كلمات مختلفة.');
+    return { field: field, fieldLabel: bank.label, keywords: words, names: names, count: names.length };
+  }
+
+  function competitorAnalysisTemplate(myBusiness, competitorsText, criteriaText) {
+    var mine = bizCapText(myBusiness, 200, 'اسم مشروعك', true);
+    var rawComp = String(competitorsText == null ? '' : competitorsText);
+    if (rawComp.length > 2000) err('قائمة المنافسين طويلة زيادة — الحد الأقصى 2,000 حرف.');
+    var competitors = rawComp.split(/[,،\n]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+    if (!competitors.length) err('اكتب منافس واحد على الأقل — كل منافس في سطر أو مفصول بفاصلة.');
+    if (competitors.length > 8) err('عدد المنافسين كبير زيادة — الحد الأقصى 8 منافسين في الجدول.');
+    competitors.forEach(function (c) { if (c.length > 80) err('اسم المنافس «' + c.slice(0, 40) + '…» طويل زيادة — الحد الأقصى 80 حرف.'); });
+    var defaultCriteria = ['السعر', 'الجودة', 'سرعة التوصيل أو التنفيذ', 'خدمة العملاء', 'الحضور على السوشيال', 'نقطة القوة الأبرز', 'أضعف نقطة'];
+    var rawCrit = String(criteriaText == null ? '' : criteriaText);
+    if (rawCrit.length > 2000) err('قائمة معايير المقارنة طويلة زيادة — الحد الأقصى 2,000 حرف.');
+    var criteria = rawCrit.trim()
+      ? rawCrit.split(/[,،\n]+/).map(function (x) { return x.trim(); }).filter(Boolean)
+      : defaultCriteria.slice();
+    if (!criteria.length) err('اكتب معيار مقارنة واحد على الأقل أو سيب الخانة فاضية للمعايير الجاهزة.');
+    if (criteria.length > 15) err('عدد المعايير كبير زيادة — الحد الأقصى 15 معيارًا.');
+    criteria.forEach(function (c) { if (c.length > 80) err('المعيار «' + c.slice(0, 40) + '…» طويل زيادة — الحد الأقصى 80 حرف.'); });
+    var columns = [mine].concat(competitors);
+    function cell(s) { return String(s).replace(/\|/g, '¦'); }
+    var lines = ['قالب تحليل منافسين — ' + mine, '',
+      '| المعيار | ' + columns.map(cell).join(' | ') + ' |',
+      '| --- | ' + columns.map(function () { return '---'; }).join(' | ') + ' |'];
+    criteria.forEach(function (c) {
+      lines.push('| ' + cell(c) + ' | ' + columns.map(function () { return '____'; }).join(' | ') + ' |');
+    });
+    lines.push('', 'أسئلة تساعدك تملا الجدول بصدق:',
+      '- العميل بيختار المنافس ده ليه؟ وإيه اللي يخليه يسيبه؟',
+      '- فين تقدر تتميز من غير ما تنافس على السعر بس؟',
+      '- إيه الحاجة اللي المنافسين كلهم مقصرين فيها؟ دي فرصتك.');
+    return { myBusiness: mine, competitors: competitors, criteria: criteria, columns: columns, text: lines.join('\n') };
+  }
+
+  function inventoryTurnoverCalc(costOfGoodsSold, beginningInventory, endingInventory) {
+    var cogs = bizRange(bizNum(costOfGoodsSold, 'تكلفة البضاعة المباعة'), 0.01, 1000000000000, 'تكلفة البضاعة المباعة لازم تكون أكبر من صفر.');
+    var begin = bizRange(bizNum(beginningInventory, 'مخزون أول الفترة'), 0, 1000000000000, 'مخزون أول الفترة لازم يكون صفر أو أكتر.');
+    var hasEnd = !(endingInventory == null || String(endingInventory).trim() === '');
+    var end = hasEnd ? bizRange(bizNum(endingInventory, 'مخزون آخر الفترة'), 0, 1000000000000, 'مخزون آخر الفترة لازم يكون صفر أو أكتر.') : begin;
+    var avg = (begin + end) / 2;
+    if (avg <= 0) err('متوسط المخزون صفر — اكتب قيمة مخزون أكبر من صفر عشان نحسب الدوران.');
+    var turnover = cogs / avg;
+    return {
+      costOfGoodsSold: cogs, beginningInventory: begin, endingInventory: end,
+      averageInventory: avg, turnover: turnover,
+      daysInInventory: 365 / turnover, monthsInInventory: 12 / turnover
+    };
+  }
+
+  function customerAcquisitionCostCalc(totalSpend, newCustomers, monthlyRevenuePerCustomer, grossMarginPercent) {
+    var spend = bizRange(bizNum(totalSpend, 'إجمالي مصاريف التسويق والمبيعات'), 0, 1000000000000, 'المصاريف لازم تكون صفر أو أكتر.');
+    var customers = bizRange(bizNum(newCustomers, 'عدد العملاء الجدد'), 0.01, 1000000000, 'عدد العملاء الجدد لازم يكون أكبر من صفر.');
+    var cac = spend / customers;
+    var hasRev = !(monthlyRevenuePerCustomer == null || String(monthlyRevenuePerCustomer).trim() === '');
+    var rev = hasRev ? bizRange(bizNum(monthlyRevenuePerCustomer, 'إيراد العميل الشهري'), 0.01, 1000000000000, 'إيراد العميل الشهري لازم يكون أكبر من صفر.') : null;
+    var hasMargin = !(grossMarginPercent == null || String(grossMarginPercent).trim() === '');
+    var margin = hasMargin ? bizRange(bizNum(grossMarginPercent, 'هامش الربح الإجمالي'), 0.01, 100, 'هامش الربح الإجمالي لازم يكون أكبر من صفر ولحد 100%.') : null;
+    var monthlyProfit = rev == null ? null : rev * (margin == null ? 1 : margin / 100);
+    return {
+      totalSpend: spend, newCustomers: customers, cac: cac,
+      monthlyRevenuePerCustomer: rev, grossMarginPercent: margin,
+      monthlyProfitPerCustomer: monthlyProfit,
+      paybackMonths: monthlyProfit == null ? null : cac / monthlyProfit,
+      paybackIsRevenueOnly: rev != null && margin == null
+    };
+  }
+
+  function churnRateCalc(startCustomers, lostCustomers, gainedCustomers) {
+    var start = bizRange(bizNum(startCustomers, 'عملاء أول الشهر'), 0.01, 1000000000, 'عملاء أول الشهر لازم يكونوا أكبر من صفر.');
+    var lost = bizRange(bizNum(lostCustomers, 'العملاء اللي فقدتهم'), 0, 1000000000, 'العملاء المفقودين لازم يكونوا صفر أو أكتر.');
+    if (lost > start) err('العملاء المفقودين (' + fmt(lost, 0) + ') أكتر من عملاء أول الشهر (' + fmt(start, 0) + ') — راجع الأرقام.');
+    var hasGained = !(gainedCustomers == null || String(gainedCustomers).trim() === '');
+    var gained = hasGained ? bizRange(bizNum(gainedCustomers, 'العملاء الجدد'), 0, 1000000000, 'العملاء الجدد لازم يكونوا صفر أو أكتر.') : null;
+    var monthly = lost / start;
+    return {
+      startCustomers: start, lostCustomers: lost, gainedCustomers: gained,
+      endCustomers: gained == null ? start - lost : start - lost + gained,
+      monthlyChurnPercent: monthly * 100,
+      retentionPercent: (1 - monthly) * 100,
+      annualChurnPercent: (1 - Math.pow(1 - monthly, 12)) * 100,
+      avgLifetimeMonths: monthly > 0 ? 1 / monthly : null
+    };
+  }
+
+  function npsCalc(promoters, passives, detractors) {
+    var pro = bizRange(bizNum(promoters, 'المروجون (9–10)'), 0, 1000000000, 'عدد المروجين لازم يكون صفر أو أكتر.');
+    var pas = bizRange(bizNum(passives, 'المحايدون (7–8)'), 0, 1000000000, 'عدد المحايدين لازم يكون صفر أو أكتر.');
+    var det = bizRange(bizNum(detractors, 'المنتقدون (0–6)'), 0, 1000000000, 'عدد المنتقدين لازم يكون صفر أو أكتر.');
+    var total = pro + pas + det;
+    if (total <= 0) err('اكتب رد واحد على الأقل في أي فئة عشان نحسب NPS.');
+    var nps = (pro - det) / total * 100;
+    var label = nps < 0 ? 'تحت الصفر — المنتقدون أكتر من المروجين، فيه مشكلة تستاهل تحقيق'
+      : nps < 20 ? 'مقبول — فيه رضا بس مساحة تحسين كبيرة'
+      : nps < 50 ? 'جيد — عملاء راضين وبيوصوا بيك'
+      : nps < 70 ? 'ممتاز — ولاء عالي'
+      : 'استثنائي — من أعلى النتائج المعتادة';
+    return {
+      promoters: pro, passives: pas, detractors: det, total: total,
+      promotersPercent: pro / total * 100, passivesPercent: pas / total * 100,
+      detractorsPercent: det / total * 100, nps: nps, label: label,
+      smallSample: total < 30
+    };
+  }
+
+  function bizNormalCdf(z) {
+    /* Abramowitz–Stegun 7.1.26 erf approximation — good to ~1e-7 */
+    var sign = z < 0 ? -1 : 1;
+    var x = Math.abs(z) / Math.SQRT2;
+    var t = 1 / (1 + 0.3275911 * x);
+    var y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+    return 0.5 * (1 + sign * y);
+  }
+  function abTestSignificance(visitorsA, conversionsA, visitorsB, conversionsB) {
+    var nA = bizRange(bizNum(visitorsA, 'زوار النسخة A'), 1, 1000000000, 'زوار النسخة A لازم يكونوا واحد على الأقل.');
+    var xA = bizRange(bizNum(conversionsA, 'تحويلات النسخة A'), 0, 1000000000, 'تحويلات النسخة A لازم تكون صفر أو أكتر.');
+    var nB = bizRange(bizNum(visitorsB, 'زوار النسخة B'), 1, 1000000000, 'زوار النسخة B لازم يكونوا واحد على الأقل.');
+    var xB = bizRange(bizNum(conversionsB, 'تحويلات النسخة B'), 0, 1000000000, 'تحويلات النسخة B لازم تكون صفر أو أكتر.');
+    if (xA > nA) err('تحويلات A (' + fmt(xA, 0) + ') أكبر من زوار A (' + fmt(nA, 0) + ') — راجع الأرقام.');
+    if (xB > nB) err('تحويلات B (' + fmt(xB, 0) + ') أكبر من زوار B (' + fmt(nB, 0) + ') — راجع الأرقام.');
+    var pA = xA / nA, pB = xB / nB;
+    var pooled = (xA + xB) / (nA + nB);
+    var se = Math.sqrt(pooled * (1 - pooled) * (1 / nA + 1 / nB));
+    var z = se === 0 ? 0 : (pB - pA) / se;
+    var pValue = 2 * (1 - bizNormalCdf(Math.abs(z)));
+    var minExpected = Math.min(nA * pooled, nA * (1 - pooled), nB * pooled, nB * (1 - pooled));
+    return {
+      visitorsA: nA, conversionsA: xA, visitorsB: nB, conversionsB: xB,
+      rateAPercent: pA * 100, rateBPercent: pB * 100,
+      absoluteDiffPercent: (pB - pA) * 100,
+      relativeUpliftPercent: pA > 0 ? (pB - pA) / pA * 100 : null,
+      zScore: z, pValue: pValue, confidencePercent: (1 - pValue) * 100,
+      significant95: pValue < 0.05,
+      winner: pB > pA ? 'B' : pA > pB ? 'A' : 'تعادل',
+      smallSample: minExpected < 5 || nA < 100 || nB < 100
+    };
+  }
+
+  function socialEngagementRate(likes, comments, shares, saves, followers, reach) {
+    function count(v, what) { return bizRange(bizOptNum(v, what, 0), 0, 1000000000000, what + ' لازم يكون صفر أو أكتر.'); }
+    var total = count(likes, 'الإعجاب') + count(comments, 'التعليقات') +
+      count(shares, 'المشاركات') + count(saves, 'الحفظ');
+    var fol = bizRange(bizNum(followers, 'عدد المتابعين'), 0.01, 1000000000000, 'عدد المتابعين لازم يكون أكبر من صفر.');
+    var hasReach = !(reach == null || String(reach).trim() === '');
+    var rch = hasReach ? bizRange(bizNum(reach, 'الوصول'), 0.01, 1000000000000, 'الوصول لازم يكون أكبر من صفر.') : null;
+    return {
+      totalEngagements: total, followers: fol, reach: rch,
+      rateByFollowersPercent: total / fol * 100,
+      rateByReachPercent: rch == null ? null : total / rch * 100
+    };
+  }
+
+  var BIZ_WHATSAPP_TEMPLATES = {
+    offer: { label: 'عرض خاص',
+      body: 'أهلًا {{1}} 👋\nعندنا في {{2}} عرض خاص ليك: {{3}}.\nالعرض ساري لحد {{4}} — لو حابب تطلب أو تستفسر رد على الرسالة دي.',
+      vars: ['اسم العميل', 'اسم مشروعك', 'تفاصيل العرض', 'تاريخ انتهاء العرض'] },
+    welcome: { label: 'ترحيب بعميل جديد',
+      body: 'أهلًا بيك يا {{1}} في {{2}} 🌿\nشكرًا لثقتك فينا. لو احتجت أي حاجة أو عندك استفسار، رد على الرسالة دي وهنرد عليك في أسرع وقت.',
+      vars: ['اسم العميل', 'اسم مشروعك'] },
+    reminder: { label: 'تذكير بموعد أو طلب',
+      body: 'أهلًا {{1}}،\nبنذكّرك بـ{{2}} يوم {{3}}.\nلو الموعد مش مناسبك أو حابب تعدّله، رد علينا وهنظبطه معاك. شكرًا ليك.',
+      vars: ['اسم العميل', 'الموعد أو الطلب', 'التاريخ'] },
+    abandoned: { label: 'متابعة سلة أو طلب غير مكتمل',
+      body: 'أهلًا {{1}}،\nلاحظنا إنك بدأت طلب {{2}} ولسه مكملتوش.\nلو واجهتك مشكلة أو عندك سؤال عن المنتج، احنا موجودين نساعدك — رد على الرسالة دي.',
+      vars: ['اسم العميل', 'المنتج أو الطلب'] },
+    newProduct: { label: 'إعلان منتج أو خدمة جديدة',
+      body: 'أهلًا {{1}} ✨\nجديد عندنا في {{2}}: {{3}}.\nلو حابب تعرف التفاصيل أو الأسعار، رد على الرسالة دي وهنبعتلك كل حاجة.',
+      vars: ['اسم العميل', 'اسم مشروعك', 'المنتج أو الخدمة الجديدة'] }
+  };
+  function whatsappBroadcastTemplate(kind, businessName, detail, extra) {
+    var tpl = BIZ_WHATSAPP_TEMPLATES[kind];
+    if (!tpl) err('اختر نوع قالب الرسالة من القائمة.');
+    var biz = bizCapText(businessName, 200, 'اسم مشروعك', false);
+    var det = bizCapText(detail, 300, 'التفصيلة الأساسية', false);
+    var ext = bizCapText(extra, 200, 'التفصيلة الإضافية', false);
+    var exampleValues = { '{{1}}': 'أحمد', '{{2}}': biz || 'مشروعنا', '{{3}}': det || '…', '{{4}}': ext || '…' };
+    if (kind === 'reminder') exampleValues = { '{{1}}': 'أحمد', '{{2}}': det || 'موعدك', '{{3}}': ext || '…' };
+    if (kind === 'abandoned') exampleValues = { '{{1}}': 'أحمد', '{{2}}': det || 'طلبك' };
+    var example = tpl.body;
+    Object.keys(exampleValues).forEach(function (k) { example = example.split(k).join(exampleValues[k]); });
+    var lines = ['قالب رسالة واتساب أعمال — ' + tpl.label, '',
+      'نص القالب بالمتغيرات (للنسخ في مدير قوالب واتساب):', tpl.body, '',
+      'المتغيرات:'];
+    tpl.vars.forEach(function (v, i) { lines.push('{{' + (i + 1) + '}} = ' + v); });
+    lines.push('', 'مثال بعد ملء المتغيرات:', example);
+    return { kind: kind, label: tpl.label, body: tpl.body, variables: tpl.vars.slice(), example: example, text: lines.join('\n') };
+  }
+
+  function shippingCostCalc(weightKg, zonesText) {
+    var weight = bizRange(bizNum(weightKg, 'وزن الشحنة بالكيلو'), 0.01, 100000, 'وزن الشحنة لازم يكون أكبر من صفر ولحد 100,000 كيلو.');
+    var raw = String(zonesText == null ? '' : zonesText);
+    if (!raw.trim()) err('اكتب منطقة شحن واحدة على الأقل — كل منطقة في سطر: المنطقة, السعر الأساسي, وزن مشمول, سعر الكيلو الإضافي.');
+    if (raw.length > 5000) err('قائمة المناطق طويلة زيادة — الحد الأقصى 5,000 حرف.');
+    var linesIn = raw.split('\n');
+    if (linesIn.length > 50) err('عدد المناطق كبير زيادة — الحد الأقصى 50 منطقة.');
+    var zones = [], errors = [];
+    linesIn.forEach(function (line, idx) {
+      if (!line.trim()) return;
+      var lineNo = idx + 1;
+      var parts = line.split(/[,،]/);
+      if (parts.length < 2 || parts.length > 4) {
+        errors.push('السطر ' + lineNo + ': الصيغة «المنطقة, السعر الأساسي, وزن مشمول, سعر الكيلو الإضافي» — آخر خانتين اختياريين.');
+        return;
+      }
+      var name = parts[0].trim();
+      if (!name || name.length > 100) { errors.push('السطر ' + lineNo + ': اسم المنطقة فاضي أو أطول من 100 حرف.'); return; }
+      var base, included = 1, perKg = 0;
+      try {
+        base = bizNum(parts[1], 'السعر الأساسي');
+        if (parts.length >= 3 && parts[2].trim() !== '') included = bizNum(parts[2], 'الوزن المشمول');
+        if (parts.length >= 4 && parts[3].trim() !== '') perKg = bizNum(parts[3], 'سعر الكيلو الإضافي');
+      } catch (e) {
+        errors.push('السطر ' + lineNo + ': الأسعار والأوزان لازم تكون أرقام، مثال: القاهرة, 60, 1, 10');
+        return;
+      }
+      if (base < 0 || base > 1000000000) { errors.push('السطر ' + lineNo + ': السعر الأساسي لازم يكون صفر أو أكتر.'); return; }
+      if (included < 0 || included > 100000) { errors.push('السطر ' + lineNo + ': الوزن المشمول لازم يكون صفر أو أكتر.'); return; }
+      if (perKg < 0 || perKg > 1000000000) { errors.push('السطر ' + lineNo + ': سعر الكيلو الإضافي لازم يكون صفر أو أكتر.'); return; }
+      var extraKg = Math.max(0, Math.ceil(weight - included));
+      zones.push({
+        name: name, basePrice: base, includedKg: included, perExtraKg: perKg,
+        extraKg: extraKg, extraCost: extraKg * perKg, total: base + extraKg * perKg
+      });
+    });
+    if (errors.length) err(errors.slice(0, 10).join('\n'));
+    if (!zones.length) err('اكتب منطقة شحن واحدة على الأقل: المنطقة, السعر الأساسي.');
+    zones.sort(function (a, b) { return a.total - b.total; });
+    return { weightKg: weight, zones: zones, cheapest: zones[0], priciest: zones[zones.length - 1] };
+  }
+
+  function projectTimelinePert(tasksText) {
+    var raw = String(tasksText == null ? '' : tasksText);
+    if (!raw.trim()) err('اكتب مهمة واحدة على الأقل — كل مهمة في سطر: الاسم, متفائل, محتمل, متشائم (بالأيام).');
+    if (raw.length > 10000) err('قائمة المهام طويلة زيادة — الحد الأقصى 10,000 حرف.');
+    var linesIn = raw.split('\n');
+    if (linesIn.length > 100) err('عدد المهام كبير زيادة — الحد الأقصى 100 مهمة.');
+    var tasks = [], errors = [];
+    linesIn.forEach(function (line, idx) {
+      if (!line.trim()) return;
+      var lineNo = idx + 1;
+      var parts = line.split(/[,،]/);
+      if (parts.length !== 4) {
+        errors.push('السطر ' + lineNo + ': الصيغة «الاسم, متفائل, محتمل, متشائم» بالأيام، مثال: التصميم, 3, 5, 9');
+        return;
+      }
+      var name = parts[0].trim();
+      if (!name || name.length > 150) { errors.push('السطر ' + lineNo + ': اسم المهمة فاضي أو أطول من 150 حرف.'); return; }
+      var o, m, p;
+      try {
+        o = bizNum(parts[1], 'المتفائل'); m = bizNum(parts[2], 'المحتمل'); p = bizNum(parts[3], 'المتشائم');
+      } catch (e) {
+        errors.push('السطر ' + lineNo + ': التقديرات لازم تكون أرقام أيام، مثال: التصميم, 3, 5, 9');
+        return;
+      }
+      if (o < 0 || m < 0 || p < 0 || p > 3650) { errors.push('السطر ' + lineNo + ': التقديرات لازم تكون صفر أو أكتر وبحد أقصى 3,650 يوم.'); return; }
+      if (!(o <= m && m <= p)) { errors.push('السطر ' + lineNo + ': الترتيب لازم يكون متفائل ≤ محتمل ≤ متشائم — راجع أرقام «' + name + '».'); return; }
+      var expected = (o + 4 * m + p) / 6;
+      var sd = (p - o) / 6;
+      tasks.push({ name: name, optimistic: o, mostLikely: m, pessimistic: p, expected: expected, stdDev: sd, variance: sd * sd });
+    });
+    if (errors.length) err(errors.slice(0, 10).join('\n'));
+    if (!tasks.length) err('اكتب مهمة واحدة على الأقل: الاسم, متفائل, محتمل, متشائم.');
+    var totalExpected = tasks.reduce(function (s, t) { return s + t.expected; }, 0);
+    var totalVariance = tasks.reduce(function (s, t) { return s + t.variance; }, 0);
+    var totalSd = Math.sqrt(totalVariance);
+    return {
+      tasks: tasks, totalExpected: totalExpected, totalStdDev: totalSd,
+      optimisticTotal: tasks.reduce(function (s, t) { return s + t.optimistic; }, 0),
+      pessimisticTotal: tasks.reduce(function (s, t) { return s + t.pessimistic; }, 0),
+      range68: [Math.max(0, totalExpected - totalSd), totalExpected + totalSd],
+      range95: [Math.max(0, totalExpected - 2 * totalSd), totalExpected + 2 * totalSd]
+    };
+  }
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -1299,12 +1695,240 @@
         }
         return { text: lines.join('\n'), note: 'توقع من نسبك المدخلة — النتائج الفعلية بتتغير حسب الاستهداف والإعلان نفسه.' };
       } },
+    { id: 'ecommerce-product-pricing', cat: 'biz', name: 'تسعير منتج متجر إلكتروني', desc: 'سعر البيع اللازم من التكلفة ورسوم المنصة والشحن واحتياطي المرتجعات وهامش ربح مستهدف.',
+      keywords: 'ecommerce product pricing margin platform fee returns تسعير منتج متجر رسوم منصة شحن مرتجعات هامش ربح',
+      fields: [F('cost', 'تكلفة المنتج', 'number', { value: 200, min: 0, step: 'any' }),
+        F('fee', 'رسوم المنصة % من سعر البيع', 'number', { value: 10, min: 0, max: 99, step: 'any' }),
+        F('shipping', 'تكلفة الشحن عليك', 'number', { value: 50, min: 0, step: 'any' }),
+        F('returns', 'احتياطي المرتجعات % من سعر البيع', 'number', { value: 5, min: 0, max: 99, step: 'any', hint: 'نسبة من السعر بتحجزها لتغطية تكلفة المرتجعات المتوقعة' }),
+        F('margin', 'هامش الربح المستهدف % من سعر البيع', 'number', { value: 25, min: 0, max: 99, step: 'any' })],
+      run: function (v) {
+        var r = ecommerceProductPricing(v.cost, v.fee, v.shipping, v.returns, v.margin);
+        return { text: 'سعر البيع المقترح: ' + fmt(r.price) + '\n------------------------' +
+          '\nتكلفة المنتج: ' + fmt(r.cost) +
+          '\nالشحن: ' + fmt(r.shippingCost) +
+          '\nرسوم المنصة (' + fmt(r.platformFeePercent) + '%): ' + fmt(r.platformFeeAmount) +
+          '\nاحتياطي المرتجعات (' + fmt(r.returnsPercent) + '%): ' + fmt(r.returnsReserveAmount) +
+          '\n------------------------\nربحك المستهدف (' + fmt(r.targetMarginPercent) + '% من السعر): ' + fmt(r.profit) +
+          '\nالزيادة على تكلفة المنتج وحدها: ' + fmt(r.markupPercent) + '%',
+          filename: 'ecommerce-pricing.txt',
+          note: 'احتياطي المرتجعات هنا نسبة من سعر البيع بتحجزها مقدمًا — عدّلها حسب نسبة مرتجعاتك الفعلية وتكلفتها.' };
+      } },
+    { id: 'ads-cpc-roas-calculator', cat: 'biz', name: 'حاسبة CPC وCPM وCTR وROAS', desc: 'من الإنفاق والظهور والنقرات والإيراد: تكلفة النقرة والألف ظهور ونسبة النقر والعائد على الإنفاق.',
+      keywords: 'ads cpc cpm ctr roas calculator إعلانات تكلفة نقرة ظهور نسبة نقر عائد إنفاق تحويل',
+      fields: [F('spend', 'الإنفاق الإعلاني', 'number', { value: 5000, min: 0, step: 'any' }),
+        F('impressions', 'عدد مرات الظهور', 'number', { value: 100000, min: 0, step: 'any' }),
+        F('clicks', 'عدد النقرات', 'number', { value: 2000, min: 0, step: 'any' }),
+        F('conversions', 'عدد التحويلات / الطلبات (اختياري)', 'number', { min: 0, step: 'any', placeholder: 'مثال: 80' }),
+        F('revenue', 'الإيراد من الإعلان (اختياري)', 'number', { min: 0, step: 'any', placeholder: 'مثال: 20000' })],
+      run: function (v) {
+        var r = adsMetricsCalc(v.spend, v.impressions, v.clicks, v.conversions, v.revenue);
+        var lines = ['الإنفاق: ' + fmt(r.spend) + ' · الظهور: ' + fmt(r.impressions, 0) + ' · النقرات: ' + fmt(r.clicks, 0), '------------------------'];
+        lines.push('تكلفة النقرة CPC: ' + (r.cpc == null ? '— (مفيش نقرات)' : fmt(r.cpc)));
+        lines.push('تكلفة الألف ظهور CPM: ' + (r.cpm == null ? '— (مفيش ظهور)' : fmt(r.cpm)));
+        lines.push('نسبة النقر CTR: ' + (r.ctrPercent == null ? '—' : fmt(r.ctrPercent) + '%'));
+        if (r.conversions != null) {
+          lines.push('التحويلات: ' + fmt(r.conversions, 0) +
+            (r.conversionRatePercent != null ? ' — نسبة تحويل النقرة: ' + fmt(r.conversionRatePercent) + '%' : '') +
+            (r.costPerConversion != null ? ' — تكلفة التحويل الواحد: ' + fmt(r.costPerConversion) : ''));
+        }
+        if (r.revenue != null) {
+          lines.push('الإيراد: ' + fmt(r.revenue) + ' — العائد على الإنفاق ROAS: ' + fmt(r.roas) + '×' +
+            (r.revenuePerClick != null ? ' — إيراد كل نقرة: ' + fmt(r.revenuePerClick) : ''));
+        }
+        return { text: lines.join('\n'), filename: 'ads-metrics.txt',
+          note: r.roas == null ? 'اكتب الإيراد عشان يظهر ROAS، وعدد التحويلات عشان تكلفة العميل.' : 'ROAS بيقيس الإيراد مش الربح — قارنه بهامش ربحك عشان تعرف الإعلان بيكسب فعلًا ولا لأ.' };
+      } },
+    { id: 'monthly-marketing-plan-template', cat: 'biz', name: 'قالب خطة تسويق شهرية', desc: 'قالب جاهز مش AI — خطة 4 أسابيع (وصول، ثقة، عرض، مراجعة) على قنواتك وميزانيتك، عدّلها على مشروعك.',
+      keywords: 'monthly marketing plan template channels budget قالب خطة تسويق شهرية قنوات ميزانية أسابيع محتوى',
+      fields: [F('business', 'اسم المشروع أو المنتج', 'text', { placeholder: 'مثال: متجر ملابس أطفال' }),
+        F('goal', 'هدف الشهر (اختياري)', 'text', { placeholder: 'مثال: 100 طلب جديد' }),
+        F('channels', 'قنوات التسويق (مفصولة بفواصل)', 'text', { value: 'فيسبوك، إنستجرام، واتساب', wide: true }),
+        F('budget', 'ميزانية التسويق الشهرية (اختياري)', 'number', { min: 0, step: 'any', placeholder: 'مثال: 4000' })],
+      run: function (v) {
+        var r = monthlyMarketingPlanTemplate(v.business, v.goal, v.channels, v.budget);
+        return { text: r.text, filename: 'monthly-marketing-plan.txt',
+          note: 'ده قالب ثابت بأربع مراحل شهرية — مش خطة ذكاء اصطناعي. عدّل المهام على منتجك وجمهورك قبل التنفيذ.' };
+      } },
+    { id: 'arabic-business-name-generator', cat: 'biz', name: 'مولّد أسماء مشاريع عربية (تركيبي)', desc: 'اقتراحات أسماء تركيبية معلنة مش AI: بنركّب كلمات مجالك مع كلماتك بتركيبات ثابتة — وتأكد بنفسك من توفر الاسم.',
+      keywords: 'arabic business name generator brand naming أسماء مشاريع عربية اسم براند متجر شركة اقتراحات',
+      fields: [SEL('field', 'مجال المشروع', [OPT('general', 'عام'), OPT('commerce', 'تجارة ومتجر'),
+          OPT('food', 'أكل ومطاعم'), OPT('design', 'تصميم وإبداع'), OPT('tech', 'تقنية وبرمجة'),
+          OPT('education', 'تعليم وتدريب'), OPT('services', 'خدمات')], 'commerce'),
+        F('keywords', 'كلمات من عندك (اختياري، مفصولة بمسافات أو فواصل)', 'text', { wide: true, placeholder: 'مثال: ليمون زقازيق' }),
+        F('count', 'عدد الاقتراحات', 'number', { value: 24, min: 4, max: 60 })],
+      run: function (v) {
+        var r = arabicBusinessNameGenerate(v.field, v.keywords, v.count);
+        return { text: 'اقتراحات أسماء — مجال ' + r.fieldLabel + ' (' + r.count + ' اسم):\n\n' +
+            r.names.map(function (n, i) { return (i + 1) + '. ' + n; }).join('\n'),
+          filename: 'business-names.txt',
+          note: 'دي تركيبات حسابية من بنك كلمات ثابت وكلماتك — مش توليد ذكاء اصطناعي. قبل ما تعتمد اسم، تأكد إنه مش مستخدم: سجل تجاري، علامة تجارية، ودومين وحسابات سوشيال.' };
+      } },
+    { id: 'competitor-analysis-template', cat: 'biz', name: 'قالب تحليل المنافسين', desc: 'قالب جدول مقارنة جاهز بين مشروعك ومنافسيك بمعايير تختارها — انت اللي بتملا الخانات بمعلومات حقيقية.',
+      keywords: 'competitor analysis template comparison table قالب تحليل منافسين مقارنة جدول نقاط قوة ضعف',
+      fields: [F('mine', 'اسم مشروعك', 'text', { placeholder: 'مثال: متجري' }),
+        F('competitors', 'المنافسون (كل واحد في سطر أو مفصول بفاصلة)', 'textarea', { wide: true, placeholder: 'منافس أ\nمنافس ب\nمنافس ج' }),
+        F('criteria', 'معايير المقارنة (اختياري — فاضي يعني معايير جاهزة)', 'textarea', { wide: true, placeholder: 'السعر\nالجودة\nسرعة التوصيل' })],
+      run: function (v) {
+        var r = competitorAnalysisTemplate(v.mine, v.competitors, v.criteria);
+        return { text: r.text, filename: 'competitor-analysis.txt',
+          note: 'ده قالب جدول فاضي — الأداة مبتعرفش منافسيك ومبتخترعش بيانات عنهم. املا الخانات من بحثك الحقيقي (أسعارهم المعلنة، تقييمات عملائهم، تجربتك).' };
+      } },
+    { id: 'inventory-turnover-calculator', cat: 'biz', name: 'حاسبة دوران المخزون', desc: 'مخزونك بيلف كام مرة في السنة وبيقعد كام يوم، من تكلفة البضاعة المباعة ومتوسط المخزون.',
+      keywords: 'inventory turnover days in inventory stock دوران مخزون أيام بقاء بضاعة تكلفة مباعة',
+      fields: [F('cogs', 'تكلفة البضاعة المباعة في السنة', 'number', { value: 600000, min: 0, step: 'any' }),
+        F('begin', 'قيمة مخزون أول الفترة', 'number', { value: 120000, min: 0, step: 'any' }),
+        F('end', 'قيمة مخزون آخر الفترة (اختياري)', 'number', { min: 0, step: 'any', placeholder: 'فاضي يعني زي أول الفترة' })],
+      run: function (v) {
+        var r = inventoryTurnoverCalc(v.cogs, v.begin, v.end);
+        return { text: 'متوسط المخزون: ' + fmt(r.averageInventory) +
+          '\nمعدل دوران المخزون: ' + fmt(r.turnover) + ' مرة في السنة' +
+          '\nأيام بقاء المخزون: حوالي ' + fmt(r.daysInInventory, 0) + ' يوم (' + fmt(r.monthsInInventory, 1) + ' شهر)',
+          filename: 'inventory-turnover.txt',
+          note: 'الدوران الأعلى يعني بضاعتك بتتحرك أسرع وفلوسك مش محبوسة في المخزن — قارنه بمتوسط مجالك مش برقم عام.' };
+      } },
+    { id: 'customer-acquisition-cost', cat: 'biz', name: 'حاسبة تكلفة اكتساب العميل CAC', desc: 'العميل الجديد بيكلفك كام من مصاريف التسويق والمبيعات، وبياخد كام شهر عشان يغطي تكلفته.',
+      keywords: 'customer acquisition cost cac payback period تكلفة اكتساب عميل استحواذ استرداد تسويق',
+      fields: [F('spend', 'إجمالي مصاريف التسويق والمبيعات في الفترة', 'number', { value: 30000, min: 0, step: 'any' }),
+        F('customers', 'عدد العملاء الجدد في نفس الفترة', 'number', { value: 100, min: 0, step: 'any' }),
+        F('revenue', 'إيراد العميل الواحد شهريًا (اختياري)', 'number', { min: 0, step: 'any', placeholder: 'مثال: 200' }),
+        F('margin', 'هامش الربح الإجمالي % (اختياري)', 'number', { min: 0, max: 100, step: 'any', placeholder: 'مثال: 40' })],
+      run: function (v) {
+        var r = customerAcquisitionCostCalc(v.spend, v.customers, v.revenue, v.margin);
+        var text = 'تكلفة اكتساب العميل CAC: ' + fmt(r.cac) +
+          '\n(من ' + fmt(r.totalSpend) + ' مصاريف جابت ' + fmt(r.newCustomers, 0) + ' عميل جديد)';
+        if (r.paybackMonths != null) {
+          text += '\n------------------------\nفترة الاسترداد: حوالي ' + fmt(r.paybackMonths, 1) + ' شهر' +
+            (r.paybackIsRevenueOnly ? ' (على أساس الإيراد — اكتب هامش الربح عشان فترة استرداد الربح الحقيقية)' :
+              ' (على أساس ربح شهري ' + fmt(r.monthlyProfitPerCustomer) + ' من العميل)');
+        }
+        return { text: text, filename: 'cac.txt',
+          note: r.paybackMonths == null ? 'اكتب إيراد العميل الشهري عشان نحسب فترة الاسترداد.' : 'قارن فترة الاسترداد بعمر العميل المتوقع عندك — لو العميل بيمشي قبل ما يغطي تكلفته، فيه خسارة.' };
+      } },
+    { id: 'churn-rate-calculator', cat: 'biz', name: 'حاسبة معدل فقد العملاء', desc: 'نسبة العملاء اللي بتفقدهم كل شهر وسنة، ونسبة الاحتفاظ ومتوسط عمر العميل عندك.',
+      keywords: 'churn rate retention customer loss معدل فقد عملاء تسرب احتفاظ اشتراكات إلغاء',
+      fields: [F('start', 'عدد العملاء أول الشهر', 'number', { value: 1000, min: 0, step: 'any' }),
+        F('lost', 'العملاء اللي فقدتهم خلال الشهر', 'number', { value: 50, min: 0, step: 'any' }),
+        F('gained', 'العملاء الجدد خلال الشهر (اختياري)', 'number', { min: 0, step: 'any', placeholder: 'مثال: 80' })],
+      run: function (v) {
+        var r = churnRateCalc(v.start, v.lost, v.gained);
+        var text = 'معدل الفقد الشهري: ' + fmt(r.monthlyChurnPercent) + '%' +
+          '\nنسبة الاحتفاظ: ' + fmt(r.retentionPercent) + '%' +
+          '\nمعدل الفقد السنوي (لو استمر نفس المعدل): ' + fmt(r.annualChurnPercent) + '%' +
+          '\nعملاء آخر الشهر: ' + fmt(r.endCustomers, 0);
+        if (r.avgLifetimeMonths != null) text += '\nمتوسط عمر العميل المتوقع: حوالي ' + fmt(r.avgLifetimeMonths, 1) + ' شهر';
+        return { text: text, filename: 'churn-rate.txt',
+          note: 'المعدل السنوي مركّب من الشهري (مش الشهري × 12) — فقد 5% شهريًا يعني حوالي 46% سنويًا.' };
+      } },
+    { id: 'nps-calculator', cat: 'biz', name: 'حاسبة مؤشر NPS', desc: 'صافي نقاط الترويج من المروجين والمحايدين والمنتقدين في استبيان «هتوصي بينا قد إيه؟».',
+      keywords: 'nps net promoter score survey promoters detractors مؤشر ترويج رضا عملاء استبيان مروجين منتقدين',
+      fields: [F('promoters', 'المروجون (قيّموا 9 أو 10)', 'number', { value: 120, min: 0, step: 'any' }),
+        F('passives', 'المحايدون (قيّموا 7 أو 8)', 'number', { value: 50, min: 0, step: 'any' }),
+        F('detractors', 'المنتقدون (قيّموا من 0 لـ6)', 'number', { value: 30, min: 0, step: 'any' })],
+      run: function (v) {
+        var r = npsCalc(v.promoters, v.passives, v.detractors);
+        return { text: 'إجمالي الردود: ' + fmt(r.total, 0) +
+          '\nالمروجون: ' + fmt(r.promotersPercent, 1) + '% · المحايدون: ' + fmt(r.passivesPercent, 1) + '% · المنتقدون: ' + fmt(r.detractorsPercent, 1) + '%' +
+          '\n------------------------\nNPS = ' + fmt(r.nps, 0) + ' (من -100 لـ+100)\n' + r.label,
+          filename: 'nps.txt',
+          note: r.smallSample ? 'عدد الردود أقل من 30 — النتيجة مؤشر أولي بس وبتتأثر جدًا بكل رد جديد.' : 'NPS بيقيس نية التوصية بس — اقرأ تعليقات المنتقدين عشان تعرف تصلح إيه فعلًا.' };
+      } },
+    { id: 'ab-test-significance', cat: 'biz', name: 'حاسبة دلالة اختبار A/B (تقريبية)', desc: 'هل فرق التحويل بين نسختين حقيقي ولا صدفة؟ اختبار z تقريبي لنسبتين مع تحذير حجم العينة.',
+      keywords: 'ab test significance z test p value conversion دلالة اختبار مقارنة نسختين تحويل إحصاء عينة',
+      fields: [F('visitorsA', 'زوار النسخة A', 'number', { value: 2000, min: 0, step: 'any' }),
+        F('conversionsA', 'تحويلات النسخة A', 'number', { value: 200, min: 0, step: 'any' }),
+        F('visitorsB', 'زوار النسخة B', 'number', { value: 2000, min: 0, step: 'any' }),
+        F('conversionsB', 'تحويلات النسخة B', 'number', { value: 250, min: 0, step: 'any' })],
+      run: function (v) {
+        var r = abTestSignificance(v.visitorsA, v.conversionsA, v.visitorsB, v.conversionsB);
+        var lines = ['نسبة تحويل A: ' + fmt(r.rateAPercent) + '% (' + fmt(r.conversionsA, 0) + ' من ' + fmt(r.visitorsA, 0) + ')',
+          'نسبة تحويل B: ' + fmt(r.rateBPercent) + '% (' + fmt(r.conversionsB, 0) + ' من ' + fmt(r.visitorsB, 0) + ')',
+          'الفرق: ' + fmt(r.absoluteDiffPercent) + ' نقطة مئوية' +
+            (r.relativeUpliftPercent != null ? ' (تغيّر نسبي ' + fmt(r.relativeUpliftPercent, 1) + '%)' : ''),
+          '------------------------',
+          'قيمة z: ' + fmt(r.zScore) + ' · قيمة p التقريبية: ' + fmt(r.pValue, 4) +
+            ' · الثقة التقريبية: ' + fmt(r.confidencePercent, 1) + '%'];
+        lines.push(r.significant95
+          ? 'النتيجة دالة إحصائيًا عند مستوى 95% تقريبًا — النسخة ' + r.winner + ' متفوقة والفرق غالبًا مش صدفة.'
+          : 'الفرق مش دال إحصائيًا عند 95% — كمّل الاختبار بعينة أكبر قبل ما تحكم.');
+        return { text: lines.join('\n'), filename: 'ab-test.txt',
+          note: 'ده اختبار z تقريبي لنسبتين بافتراض عينات كبيرة وتوزيع عشوائي سليم' +
+            (r.smallSample ? ' — وحجم عينتك صغير، فالنتيجة إرشادية بس وممكن تتقلب بسرعة.' : '.') +
+            ' متوقفش الاختبار بدري أول ما النتيجة تعجبك.' };
+      } },
+    { id: 'social-engagement-rate', cat: 'biz', name: 'حاسبة معدل تفاعل السوشيال', desc: 'معدل تفاعل منشورك من الإعجاب والتعليقات والمشاركات والحفظ، بالنسبة للمتابعين والوصول.',
+      keywords: 'social engagement rate followers reach likes comments معدل تفاعل سوشيال متابعين وصول إعجاب تعليقات مشاركات',
+      fields: [F('likes', 'الإعجاب', 'number', { value: 800, min: 0, step: 'any' }),
+        F('comments', 'التعليقات', 'number', { value: 60, min: 0, step: 'any' }),
+        F('shares', 'المشاركات', 'number', { value: 40, min: 0, step: 'any' }),
+        F('saves', 'الحفظ', 'number', { value: 100, min: 0, step: 'any' }),
+        F('followers', 'عدد المتابعين', 'number', { value: 20000, min: 0, step: 'any' }),
+        F('reach', 'وصول المنشور (اختياري)', 'number', { min: 0, step: 'any', placeholder: 'مثال: 15000' })],
+      run: function (v) {
+        var r = socialEngagementRate(v.likes, v.comments, v.shares, v.saves, v.followers, v.reach);
+        var text = 'إجمالي التفاعل: ' + fmt(r.totalEngagements, 0) +
+          '\nمعدل التفاعل بالنسبة للمتابعين: ' + fmt(r.rateByFollowersPercent) + '%';
+        if (r.rateByReachPercent != null) text += '\nمعدل التفاعل بالنسبة للوصول: ' + fmt(r.rateByReachPercent) + '%';
+        return { text: text, filename: 'engagement-rate.txt',
+          note: r.rateByReachPercent == null ? 'اكتب وصول المنشور عشان معدل أدق — معدل المتابعين بيقل كل ما حسابك يكبر حتى لو المحتوى ثابت.' : 'معدل الوصول أدق لمقارنة منشوراتك ببعضها، ومعدل المتابعين أنسب لمقارنة حسابات مختلفة.' };
+      } },
+    { id: 'whatsapp-broadcast-template', cat: 'biz', name: 'قالب رسائل واتساب أعمال', desc: 'قالب رسالة جاهز بمتغيرات {{1}} لمدير قوالب واتساب — قالب للنسخ بس، مش أداة إرسال.',
+      keywords: 'whatsapp business broadcast template message variables قالب رسائل واتساب أعمال بث متغيرات عرض ترحيب تذكير',
+      fields: [SEL('kind', 'نوع الرسالة', [OPT('offer', 'عرض خاص'), OPT('welcome', 'ترحيب بعميل جديد'),
+          OPT('reminder', 'تذكير بموعد أو طلب'), OPT('abandoned', 'متابعة طلب غير مكتمل'),
+          OPT('newProduct', 'إعلان منتج أو خدمة جديدة')], 'offer'),
+        F('business', 'اسم مشروعك (للمثال)', 'text', { placeholder: 'مثال: متجر النور' }),
+        F('detail', 'التفصيلة الأساسية (العرض / المنتج / الموعد)', 'text', { wide: true, placeholder: 'مثال: خصم 20% على كل التشكيلة' }),
+        F('extra', 'تفصيلة إضافية (تاريخ الانتهاء / الموعد)', 'text', { placeholder: 'مثال: آخر الشهر' })],
+      run: function (v) {
+        var r = whatsappBroadcastTemplate(v.kind, v.business, v.detail, v.extra);
+        return { text: r.text, filename: 'whatsapp-template.txt',
+          note: 'ده قالب نصي للنسخ بس — الأداة مبتبعتش رسائل لأي حد. رسائل واتساب التسويقية محتاجة قالب معتمد من واتساب وموافقة مسبقة من العميل على استقبالها.' };
+      } },
+    { id: 'shipping-cost-calculator', cat: 'biz', name: 'حاسبة تكلفة الشحن بالمناطق', desc: 'تكلفة شحن شحنتك لكل منطقة من أسعارك انت: سعر أساسي ووزن مشمول وسعر الكيلو الإضافي.',
+      keywords: 'shipping cost calculator zones weight delivery تكلفة شحن مناطق وزن كيلو توصيل أسعار',
+      fields: [F('weight', 'وزن الشحنة بالكيلو', 'number', { value: 2.5, min: 0, step: 'any' }),
+        F('zones', 'المناطق — كل منطقة في سطر: المنطقة, السعر الأساسي, وزن مشمول, سعر الكيلو الإضافي', 'textarea',
+          { wide: true, value: 'القاهرة, 60, 1, 10\nالإسكندرية, 75, 1, 12\nالصعيد, 95, 1, 15',
+            hint: 'الوزن المشمول وسعر الكيلو الإضافي اختياريين — الافتراضي كيلو واحد مشمول' })],
+      run: function (v) {
+        var r = shippingCostCalc(v.weight, v.zones);
+        var lines = ['وزن الشحنة: ' + fmt(r.weightKg) + ' كيلو', '------------------------'];
+        r.zones.forEach(function (z) {
+          lines.push(z.name + ': ' + fmt(z.total) +
+            ' (أساسي ' + fmt(z.basePrice) + ' يشمل ' + fmt(z.includedKg) + ' كيلو' +
+            (z.extraKg > 0 ? ' + ' + fmt(z.extraKg, 0) + ' كيلو إضافي × ' + fmt(z.perExtraKg) + ' = ' + fmt(z.extraCost) : ' — من غير وزن إضافي') + ')');
+        });
+        lines.push('------------------------', 'أرخص منطقة: ' + r.cheapest.name + ' بـ' + fmt(r.cheapest.total));
+        return { text: lines.join('\n'), filename: 'shipping-cost.txt',
+          note: 'الوزن الإضافي بيتحسب مقربًا لأقرب كيلو كامل لفوق، والأسعار من إدخالك انت — راجعها مع شركة الشحن قبل ما تعلنها للعملاء.' };
+      } },
+    { id: 'project-timeline-estimator', cat: 'biz', name: 'تقدير مدة مشروع PERT', desc: 'مدة كل مهمة من تقدير متفائل ومحتمل ومتشائم، وإجمالي المشروع مع نطاق ثقة تقريبي.',
+      keywords: 'project timeline estimator pert optimistic pessimistic تقدير مدة مشروع مهام متفائل متشائم جدول زمني',
+      fields: [F('tasks', 'المهام — كل مهمة في سطر: الاسم, متفائل, محتمل, متشائم (بالأيام)', 'textarea',
+        { wide: true, value: 'التصميم, 3, 5, 9\nالتطوير, 7, 10, 18\nالمراجعة والتسليم, 2, 3, 6',
+          hint: 'مثال: التصميم, 3, 5, 9 — يعني أسرع حاجة 3 أيام وغالبًا 5 وأسوأ حاجة 9' })],
+      run: function (v) {
+        var r = projectTimelinePert(v.tasks);
+        var lines = r.tasks.map(function (t) {
+          return t.name + ': متوقع ' + fmt(t.expected, 1) + ' يوم (متفائل ' + fmt(t.optimistic) +
+            ' · محتمل ' + fmt(t.mostLikely) + ' · متشائم ' + fmt(t.pessimistic) + ')';
+        });
+        lines.push('------------------------',
+          'المدة المتوقعة للمشروع كله: حوالي ' + fmt(r.totalExpected, 1) + ' يوم',
+          'نطاق تقريبي بثقة 68%: من ' + fmt(r.range68[0], 1) + ' لـ' + fmt(r.range68[1], 1) + ' يوم',
+          'نطاق تقريبي بثقة 95%: من ' + fmt(r.range95[0], 1) + ' لـ' + fmt(r.range95[1], 1) + ' يوم',
+          'أسرع سيناريو كلي: ' + fmt(r.optimisticTotal) + ' يوم · أسوأ سيناريو كلي: ' + fmt(r.pessimisticTotal) + ' يوم');
+        return { text: lines.join('\n'), filename: 'project-timeline.txt',
+          note: 'التقدير ده بيفترض المهام ماشية ورا بعضها بالتسلسل — لو مهام بتتنفذ بالتوازي، المدة الفعلية أقل. النطاقات تقريبية بمعادلة PERT.' };
+      } },
     /*__MORE_TOOLS__*/
   ];
 
   return { cat: 'biz', TOOLS: TOOLS, logic: {
     vatCalc, discountCalc, profitMargin, installmentCalc, utmBuild, whatsappLink, hashtagGenerate, invoiceGenerate, salaryCalc, compoundSavings, breakEvenCalc, roiCalc, unitPriceCompare, meetingCostCalc, contentPlanGenerate, captionCounter, emailSignatureGenerate, workingDaysCalc, overtimeCalc
     , quotationGenerate, receiptGenerate, freelancePricing, platformCommissionCalc, clientReplyTemplate, compoundDiscountCalc, psychologicalPricing, cashflowForecast, contractTemplateGenerate, productMarginAnalyze, reorderPointCalc, customerLtvCalc, conversionFunnelCalc, adBudgetPlan
+, ecommerceProductPricing, adsMetricsCalc, monthlyMarketingPlanTemplate, arabicBusinessNameGenerate, competitorAnalysisTemplate, inventoryTurnoverCalc, customerAcquisitionCostCalc, churnRateCalc, npsCalc, abTestSignificance, socialEngagementRate, whatsappBroadcastTemplate, shippingCostCalc, projectTimelinePert
     /*__MORE_LOGIC_EXPORT__*/
   } };
 });

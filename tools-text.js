@@ -818,6 +818,374 @@
     for (var i = 0; i < c; i++) parts.push(s);
     return { text: parts.join(sep), count: c, outputLength: outputLength };
   }
+  /* ---- text tools (batch 300) ---- */
+  var TX_PLATFORMS = [
+    { id: 'x', label: 'X (تويتر)', limit: 280 },
+    { id: 'instagram', label: 'إنستجرام (كابشن)', limit: 2200 },
+    { id: 'facebook', label: 'فيسبوك (منشور)', limit: 63206 },
+    { id: 'linkedin', label: 'لينكدإن (منشور)', limit: 3000 },
+    { id: 'tiktok', label: 'تيك توك (كابشن)', limit: 2200 }
+  ];
+  function platformCharCount(text) {
+    var s = txCapText(text);
+    var count = graphemes(s).length;
+    return {
+      count: count,
+      rows: TX_PLATFORMS.map(function (p) {
+        return { id: p.id, label: p.label, limit: p.limit,
+          remaining: p.limit - count, over: Math.max(0, count - p.limit), ok: count <= p.limit };
+      })
+    };
+  }
+
+  function duplicateParagraphs(text, opts) {
+    opts = opts || {};
+    var s = txCapText(text);
+    var paras = s.split(/\n\s*\n/).map(function (p) { return p.trim(); }).filter(Boolean);
+    if (!paras.length) err('اكتب نص فيه فقرات الأول.');
+    var counts = {}, order = {}, display = {};
+    paras.forEach(function (p, i) {
+      var norm = p.replace(/\s+/g, ' ');
+      var key = opts.ignoreCase ? norm.toLowerCase() : norm;
+      if (!Object.prototype.hasOwnProperty.call(counts, key)) {
+        counts[key] = 0; order[key] = i; display[key] = norm;
+      }
+      counts[key]++;
+    });
+    var duplicates = Object.keys(counts).filter(function (k) { return counts[k] > 1; })
+      .map(function (k) { return { text: display[k], count: counts[k], firstIndex: order[k] }; })
+      .sort(function (a, b) { return b.count - a.count || a.firstIndex - b.firstIndex; });
+    return { total: paras.length, unique: Object.keys(counts).length, duplicates: duplicates };
+  }
+
+  function headingsOutline(text) {
+    var s = txCapText(text);
+    var lines = s.split('\n');
+    var headings = [];
+    function clean(t) {
+      return t.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/\*([^*]+)\*/g, '$1')
+        .replace(/`([^`]+)`/g, '$1').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').trim();
+    }
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim();
+      if (!line) continue;
+      var md = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
+      if (md) { headings.push({ level: md[1].length, text: clean(md[2]), line: i + 1 }); continue; }
+      var next = i + 1 < lines.length ? lines[i + 1].trim() : '';
+      if (/^=+$/.test(next) || /^-{3,}$/.test(next)) {
+        if (!/^[-*+>]\s/.test(line)) {
+          headings.push({ level: next[0] === '=' ? 1 : 2, text: clean(line), line: i + 1 });
+          i++; continue;
+        }
+      }
+      var numd = /^(\d+(?:\.\d+)*)([.)\-:])?\s+(.+)$/.exec(line);
+      if (numd && !numd[2] && numd[1].indexOf('.') < 0 && numd[1].length > 2) numd = null;
+      if (numd && numd[3].trim().length >= 2 && numd[3].trim().length <= 120 &&
+          !/[.!؟?…]$/.test(numd[3].trim())) {
+        headings.push({ level: Math.min(6, numd[1].split('.').length),
+          text: clean(numd[1] + '. ' + numd[3]), line: i + 1 });
+      }
+    }
+    if (!headings.length) {
+      err('مفيش عناوين واضحة في النص — الأداة بتلقط عناوين Markdown (#) والعناوين المرقمة زي «1. مقدمة» و«1.1 تفاصيل».');
+    }
+    var outline = headings.map(function (h) {
+      var pad = '';
+      for (var j = 1; j < h.level; j++) pad += '  ';
+      return pad + '- ' + h.text;
+    }).join('\n');
+    return { headings: headings, outline: outline, count: headings.length };
+  }
+
+  function quoteFormat(text, style, source) {
+    var s = txCapText(text, 'نص الاقتباس').trim();
+    var src = txCapOptional(source, 300, 'المصدر').trim();
+    if (style === 'markdown') {
+      var quoted = s.split('\n').map(function (l) { return l.trim() ? '> ' + l.trim() : '>'; }).join('\n');
+      if (src) quoted += '\n>\n> — ' + src;
+      return { text: quoted };
+    }
+    if (style === 'guillemets') {
+      var out = '«' + s + '»';
+      if (src) out += '\n— ' + src;
+      return { text: out };
+    }
+    err('اختر تنسيق الاقتباس: Markdown أو علامات «».');
+  }
+
+  function sentenceLengthAnalyze(text) {
+    var s = txCapText(text);
+    var raw = s.match(/[^.!؟?…\n]+[.!؟?…]*/g) || [];
+    var sentences = raw.map(function (x) { return x.trim(); })
+      .filter(function (x) { return /[\p{L}\p{N}]/u.test(x); })
+      .map(function (x) {
+        return { text: x, words: (x.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) || []).length,
+          chars: graphemes(x).length };
+      });
+    if (!sentences.length) err('اكتب نص فيه جمل كاملة الأول عشان أحلّل طولها.');
+    var totalWords = sentences.reduce(function (a, x) { return a + x.words; }, 0);
+    var totalChars = sentences.reduce(function (a, x) { return a + x.chars; }, 0);
+    var longest = sentences[0], shortest = sentences[0];
+    sentences.forEach(function (x) {
+      if (x.words > longest.words) longest = x;
+      if (x.words < shortest.words) shortest = x;
+    });
+    var avgWords = totalWords / sentences.length;
+    var label = avgWords <= 12 ? 'سهلة القراءة غالبًا' :
+      avgWords <= 20 ? 'متوسطة — مناسبة لمعظم القراء' :
+      avgWords <= 28 ? 'تقيلة شوية — فكّر تقصّر بعض الجمل' :
+      'صعبة — الجمل طويلة زيادة، قصّرها لو تقدر';
+    return { count: sentences.length, totalWords: totalWords, avgWords: avgWords,
+      avgChars: totalChars / sentences.length, longest: longest, shortest: shortest, label: label };
+  }
+
+  function extractHashtagsMentions(text) {
+    var s = txCapText(text);
+    function collect(re, isTag) {
+      var map = {}, order = [], total = 0, m;
+      while ((m = re.exec(s)) !== null) {
+        var value = m[1].replace(/\.+$/, '');
+        if (!value) continue;
+        if (isTag && !/[\p{L}_]/u.test(value)) continue; /* #123 is not a hashtag */
+        total++;
+        var key = value.toLowerCase();
+        if (!Object.prototype.hasOwnProperty.call(map, key)) {
+          map[key] = { value: value, count: 0 }; order.push(key);
+        }
+        map[key].count++;
+      }
+      return { items: order.map(function (k) { return map[k]; }), total: total };
+    }
+    var tags = collect(/#([\p{L}\p{N}_]+)/gu, true);
+    var mentions = collect(/(?:^|[^\p{L}\p{N}_.])@([\p{L}\p{N}_.]+)/gu, false);
+    return { hashtags: tags.items, mentions: mentions.items,
+      totalHashtags: tags.total, totalMentions: mentions.total };
+  }
+
+  function shuffleLines(text, seed, opts) {
+    opts = opts || {};
+    var s = txCapText(text, 'الأسطر');
+    var lines = s.split('\n');
+    if (opts.removeEmpty) lines = lines.filter(function (l) { return l.trim(); });
+    if (lines.length < 2) err('محتاج سطرين على الأقل عشان أخلطهم.');
+    if (lines.length > 50000) err('الأسطر كتير زيادة — الحد الأقصى 50,000 سطر.');
+    var seedStr = seed == null ? '' : String(seed).trim();
+    if (seedStr.length > 100) err('البذرة طويلة زيادة — الحد الأقصى 100 حرف.');
+    var rand;
+    if (seedStr) {
+      var h = 2166136261;
+      for (var i = 0; i < seedStr.length; i++) {
+        h ^= seedStr.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      var state = h >>> 0;
+      rand = function (max) {
+        state = (state + 0x6D2B79F5) >>> 0;
+        var t = state;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return Math.floor(((t ^ (t >>> 14)) >>> 0) / 4294967296 * max);
+      };
+    } else {
+      rand = function (max) { return secureRandomInt(max); };
+    }
+    var out = lines.slice();
+    for (var j = out.length - 1; j > 0; j--) {
+      var k = rand(j + 1), tmp = out[j]; out[j] = out[k]; out[k] = tmp;
+    }
+    return { text: out.join('\n'), count: out.length, seeded: !!seedStr };
+  }
+
+  function repeatedPhrases(text, n) {
+    var s = txCapText(text);
+    var size = Math.round(num(n == null || n === '' ? 3 : n, 'عدد كلمات العبارة'));
+    if (size < 2 || size > 8) err('عدد كلمات العبارة لازم يكون بين 2 و8.');
+    var segments = s.split(/[.!؟?…\n]+/);
+    var counts = {}, order = {}, totalWords = 0, seq = 0;
+    segments.forEach(function (seg) {
+      var words = (seg.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) || []).map(function (w) { return w.toLowerCase(); });
+      totalWords += words.length;
+      for (var i = 0; i + size <= words.length; i++) {
+        var phrase = words.slice(i, i + size).join(' ');
+        if (!Object.prototype.hasOwnProperty.call(counts, phrase)) {
+          counts[phrase] = 0; order[phrase] = seq++;
+        }
+        counts[phrase]++;
+      }
+    });
+    if (totalWords < size) err('النص أقصر من عدد كلمات العبارة اللي اخترته.');
+    var rows = Object.keys(counts).filter(function (k) { return counts[k] > 1; })
+      .map(function (k) { return { phrase: k, count: counts[k], first: order[k] }; })
+      .sort(function (a, b) { return b.count - a.count || a.first - b.first; });
+    return { rows: rows.slice(0, 30), distinctRepeated: rows.length,
+      totalWords: totalWords, n: size };
+  }
+
+  /* Approximate hamza fixes for very common words only — NOT a spellchecker. */
+  var TX_HAMZA_DICT = {
+    'انا': 'أنا', 'انت': 'أنت', 'انتم': 'أنتم', 'الى': 'إلى', 'ايضا': 'أيضًا',
+    'ابدا': 'أبدًا', 'اولا': 'أولًا', 'اخيرا': 'أخيرًا', 'اذا': 'إذا', 'اول': 'أول',
+    'اخر': 'آخر', 'اسئلة': 'أسئلة', 'اجابة': 'إجابة', 'ادارة': 'إدارة', 'اعلام': 'إعلام',
+    'انسان': 'إنسان', 'اسلام': 'إسلام', 'ايمان': 'إيمان', 'انشاء': 'إنشاء', 'ارسال': 'إرسال',
+    'اعلان': 'إعلان', 'اشارة': 'إشارة', 'اضافة': 'إضافة', 'اقامة': 'إقامة', 'امكان': 'إمكان',
+    'انتاج': 'إنتاج', 'انشطة': 'أنشطة', 'اهداف': 'أهداف', 'اعمال': 'أعمال', 'اخبار': 'أخبار',
+    'اسعار': 'أسعار', 'اشخاص': 'أشخاص', 'اطفال': 'أطفال', 'اوقات': 'أوقات', 'ايام': 'أيام',
+    'اشياء': 'أشياء', 'اسماء': 'أسماء', 'اعضاء': 'أعضاء', 'اصدقاء': 'أصدقاء', 'اقارب': 'أقارب',
+    'اماكن': 'أماكن', 'اسباب': 'أسباب', 'افكار': 'أفكار', 'احلام': 'أحلام', 'اوراق': 'أوراق',
+    'اسواق': 'أسواق', 'الوان': 'ألوان', 'اصوات': 'أصوات', 'احوال': 'أحوال', 'اوضاع': 'أوضاع',
+    'مسئول': 'مسؤول', 'مسئولة': 'مسؤولة', 'مسئولية': 'مسؤولية', 'مسئلة': 'مسألة',
+    'شئ': 'شيء', 'شئون': 'شؤون', 'راس': 'رأس', 'قران': 'قرآن', 'امراة': 'امرأة',
+    'مبدا': 'مبدأ', 'منشا': 'منشأ', 'ملجا': 'ملجأ', 'خطا': 'خطأ', 'نبا': 'نبأ'
+  };
+  function arabicHamzaFix(text) {
+    var s = txCapText(text);
+    var changes = {}, total = 0;
+    function note(from, to) {
+      var key = from + '→' + to;
+      changes[key] = (changes[key] || 0) + 1; total++;
+    }
+    var out = s.replace(/انشاء\s+الله/g, function () { note('انشاء الله', 'إن شاء الله'); return 'إن شاء الله'; });
+    var prefixes = ['وال', 'فال', 'بال', 'لل', 'ال', 'و', 'ف', 'ب', 'ل'];
+    out = out.replace(/[\u0621-\u064A]+/g, function (word) {
+      if (TX_HAMZA_DICT[word]) { note(word, TX_HAMZA_DICT[word]); return TX_HAMZA_DICT[word]; }
+      for (var i = 0; i < prefixes.length; i++) {
+        var prefix = prefixes[i];
+        if (word.length > prefix.length && word.indexOf(prefix) === 0 &&
+            TX_HAMZA_DICT[word.slice(prefix.length)]) {
+          var fixed = prefix + TX_HAMZA_DICT[word.slice(prefix.length)];
+          note(word, fixed);
+          return fixed;
+        }
+      }
+      return word;
+    });
+    return { text: out, totalChanges: total,
+      changes: Object.keys(changes).map(function (k) {
+        var parts = k.split('→');
+        return { from: parts[0], to: parts[1], count: changes[k] };
+      }) };
+  }
+
+  function unicodeInspect(text) {
+    var s = txCapText(text);
+    var chars = Array.from(s);
+    var limit = 1000;
+    function category(ch) {
+      if (/\p{L}/u.test(ch)) return 'حرف';
+      if (/\p{N}/u.test(ch)) return 'رقم';
+      if (/\p{M}/u.test(ch)) return 'علامة تشكيل/دمج';
+      if (/\p{P}/u.test(ch)) return 'علامة ترقيم';
+      if (/\p{Z}/u.test(ch)) return 'مسافة/فاصل';
+      if (/\p{S}/u.test(ch)) return 'رمز';
+      return 'تحكم/غير مرئي';
+    }
+    function block(cp) {
+      if (cp >= 0x0600 && cp <= 0x06FF) return 'عربي';
+      if (cp >= 0x0750 && cp <= 0x077F) return 'عربي ممتد';
+      if (cp >= 0xFB50 && cp <= 0xFDFF) return 'عربي تقديمي';
+      if (cp >= 0x0041 && cp <= 0x005A || cp >= 0x0061 && cp <= 0x007A) return 'لاتيني أساسي';
+      if (cp >= 0x0030 && cp <= 0x0039) return 'أرقام لاتينية';
+      if (cp >= 0x0660 && cp <= 0x0669) return 'أرقام عربية مشرقية';
+      if (cp >= 0x1F300) return 'إيموجي/رموز مصورة غالبًا';
+      if (cp < 0x0080) return 'ASCII';
+      return 'يونيكود عام';
+    }
+    var rows = chars.slice(0, limit).map(function (ch) {
+      var cp = ch.codePointAt(0);
+      var display = ch === ' ' ? '(مسافة)' : ch === '\n' ? '(سطر جديد)' :
+        ch === '\t' ? '(تاب)' : /\p{C}/u.test(ch) ? '(غير مرئي)' : ch;
+      return { char: ch, display: display,
+        code: 'U+' + cp.toString(16).toUpperCase().padStart(4, '0'),
+        decimal: cp, category: category(ch), block: block(cp) };
+    });
+    return { rows: rows, total: chars.length, truncated: chars.length > limit, limit: limit };
+  }
+
+  var TX_INVISIBLE = {
+    '\u200B': 'مسافة صفرية العرض', '\u200C': 'مانع وصل صفري', '\u200D': 'رابط صفري',
+    '\u200E': 'علامة اتجاه يسار-ليمين', '\u200F': 'علامة اتجاه يمين-ليسار',
+    '\u202A': 'تضمين اتجاه', '\u202B': 'تضمين اتجاه', '\u202C': 'إنهاء اتجاه',
+    '\u202D': 'تجاوز اتجاه', '\u202E': 'تجاوز اتجاه',
+    '\u2060': 'رابط كلمات صفري', '\u2061': 'دالة غير مرئية', '\u2062': 'ضرب غير مرئي',
+    '\u2063': 'فاصل غير مرئي', '\u2064': 'زائد غير مرئي',
+    '\u2066': 'عزل اتجاه', '\u2067': 'عزل اتجاه', '\u2068': 'عزل اتجاه', '\u2069': 'إنهاء عزل',
+    '\uFEFF': 'BOM / مسافة صفرية', '\u00AD': 'شرطة لينة خفية',
+    '\u061C': 'علامة حرف عربي', '\u180E': 'فاصل منغولي'
+  };
+  function invisibleCharsRemove(text, opts) {
+    opts = opts || {};
+    var s = txCapText(text);
+    var counts = {}, removed = 0, out = '';
+    Array.from(s).forEach(function (ch) {
+      var isInvisible = Object.prototype.hasOwnProperty.call(TX_INVISIBLE, ch);
+      var keepJoiner = opts.keepJoiners && (ch === '\u200C' || ch === '\u200D');
+      if (isInvisible && !keepJoiner) {
+        var code = 'U+' + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0');
+        if (!counts[code]) counts[code] = { name: TX_INVISIBLE[ch], code: code, count: 0 };
+        counts[code].count++; removed++;
+      } else out += ch;
+    });
+    return { text: out, removed: removed,
+      breakdown: Object.keys(counts).map(function (k) { return counts[k]; }) };
+  }
+
+  function tabsSpacesConvert(text, mode, width) {
+    var s = txCapText(text);
+    var w = Math.round(num(width == null || width === '' ? 4 : width, 'عرض التاب'));
+    if (w < 1 || w > 16) err('عرض التاب لازم يكون بين 1 و16 مسافة.');
+    var changed = 0;
+    if (mode === 'tabs-to-spaces') {
+      var out = s.split('\n').map(function (line) {
+        var col = 0, res = '';
+        Array.from(line).forEach(function (ch) {
+          if (ch === '\t') {
+            var spaces = w - (col % w);
+            res += ' '.repeat(spaces); col += spaces; changed++;
+          } else { res += ch; col++; }
+        });
+        return res;
+      }).join('\n');
+      return { text: out, changed: changed, width: w };
+    }
+    if (mode === 'spaces-to-tabs') {
+      var out2 = s.split('\n').map(function (line) {
+        var m = /^ +/.exec(line);
+        if (!m) return line;
+        var tabs = Math.floor(m[0].length / w);
+        if (!tabs) return line;
+        changed += tabs;
+        return '\t'.repeat(tabs) + ' '.repeat(m[0].length - tabs * w) + line.slice(m[0].length);
+      }).join('\n');
+      return { text: out2, changed: changed, width: w };
+    }
+    err('اختر اتجاه التحويل: تابات إلى مسافات أو العكس.');
+  }
+
+  var TX_AR_ALPHABET = 'ابتثجحخدذرزسشصضطظعغفقكلمنهوي';
+  function caesarCipher(text, shift, mode) {
+    var s = txCapText(text);
+    if (mode !== 'encode' && mode !== 'decode') err('اختر العملية: ترميز أو فك الشفرة.');
+    var raw = num(shift == null || shift === '' ? 3 : shift, 'الإزاحة');
+    if (!Number.isInteger(raw) || Math.abs(raw) > 1000) {
+      err('الإزاحة لازم تكون عددًا صحيحًا بين -1000 و1000.');
+    }
+    var effective = mode === 'decode' ? -raw : raw;
+    function shiftIn(alphabet, ch) {
+      var idx = alphabet.indexOf(ch);
+      if (idx < 0) return null;
+      var n = alphabet.length;
+      return alphabet[(((idx + effective) % n) + n) % n];
+    }
+    var changed = 0;
+    var out = Array.from(s).map(function (ch) {
+      var ar = shiftIn(TX_AR_ALPHABET, ch);
+      if (ar != null) { changed++; return ar; }
+      if (ch >= 'a' && ch <= 'z') { changed++; return shiftIn('abcdefghijklmnopqrstuvwxyz', ch); }
+      if (ch >= 'A' && ch <= 'Z') { changed++; return shiftIn('ABCDEFGHIJKLMNOPQRSTUVWXYZ', ch); }
+      return ch;
+    }).join('');
+    return { text: out, shift: raw, changed: changed };
+  }
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -1084,12 +1452,175 @@
         var r = textRepeat(v.text, v.count, sep);
         return { text: r.text, note: 'اتكرر ' + fmt(r.count, 0) + ' مرة، وحجم الناتج ' + fmt(r.outputLength, 0) + ' حرف.' };
       } },
+    { id: 'platform-char-counter', cat: 'text', name: 'عدّاد أحرف المنصات', desc: 'اعرف طول منشورك وكم حرف باقي لك على X وإنستجرام وفيسبوك ولينكدإن وتيك توك بالحدود المعلنة لكل منصة.',
+      keywords: 'social media character counter limit x twitter instagram facebook linkedin tiktok عد احرف منصات حد منشور كابشن باقي',
+      fields: [F('text', 'نص المنشور', 'textarea', { wide: true, placeholder: 'الصق المنشور هنا…' })],
+      run: function (v) {
+        if (!String(v.text || '').trim()) return { text: '' };
+        var r = platformCharCount(v.text);
+        var lines = ['طول النص: ' + fmt(r.count, 0) + ' حرف'];
+        r.rows.forEach(function (row) {
+          lines.push(row.label + ': الحد ' + fmt(row.limit, 0) + ' — ' +
+            (row.ok ? 'باقي لك ' + fmt(row.remaining, 0) + ' حرف ✓' :
+              'زايد عن الحد بـ ' + fmt(row.over, 0) + ' حرف ✗'));
+        });
+        return { text: lines.join('\n'),
+          note: 'العدّ بالحروف الظاهرة (Graphemes). تنبيه: X بيحسب الروابط بطول ثابت وبعض الحروف الآسيوية والإيموجي بوزن مضاعف، فعدّ X هنا تقريبي لو نصك فيه روابط أو إيموجي كتير.' };
+      } },
+    { id: 'duplicate-paragraph-finder', cat: 'text', name: 'كشف الفقرات المكررة', desc: 'يلاقي الفقرات اللي اتكررت في نصك ويقولك كل واحدة اتكررت كام مرة — مفيد قبل نشر مقال طويل.',
+      keywords: 'duplicate paragraphs finder repeated text كشف فقرات مكررة تكرار مقال',
+      fields: [F('text', 'النص (الفقرات مفصولة بسطر فاضي)', 'textarea', { wide: true, placeholder: 'الصق النص هنا…' }),
+        F('ignoreCase', 'تجاهل حالة الحروف (A = a)', 'checkbox', { value: true })],
+      run: function (v) {
+        var r = duplicateParagraphs(v.text, { ignoreCase: v.ignoreCase });
+        if (!r.duplicates.length) {
+          return { text: 'مفيش فقرات مكررة — كل فقرة من الـ ' + fmt(r.total, 0) + ' مختلفة عن الباقي.' };
+        }
+        var lines = r.duplicates.map(function (d, i) {
+          var preview = d.text.length > 160 ? d.text.slice(0, 160) + '…' : d.text;
+          return (i + 1) + '. اتكررت ' + fmt(d.count, 0) + ' مرات (أول مرة: فقرة رقم ' +
+            fmt(d.firstIndex + 1, 0) + '):\n' + preview;
+        });
+        return { text: lines.join('\n\n'),
+          note: 'إجمالي الفقرات ' + fmt(r.total, 0) + '، والمختلف منها ' + fmt(r.unique, 0) +
+            '، والمكرر ' + fmt(r.duplicates.length, 0) + ' فقرة. المقارنة بتتجاهل فروق المسافات.' };
+      } },
+    { id: 'headings-outline-extractor', cat: 'text', name: 'استخراج هيكل العناوين', desc: 'اسحب عناوين Markdown (# و##) والعناوين المرقمة (1. و1.1) من أي نص واعرضها كهيكل متدرج.',
+      keywords: 'headings outline extractor markdown toc structure استخراج عناوين هيكل فهرس ماركداون مرقمة',
+      fields: [F('text', 'النص', 'textarea', { wide: true, placeholder: '# المقدمة\nنص…\n## أول نقطة\n1.1 تفاصيل' })],
+      run: function (v) {
+        var r = headingsOutline(v.text);
+        return { text: r.outline,
+          note: 'اتلقط ' + fmt(r.count, 0) + ' عنوان. الأسطر المرقمة اللي بتنتهي بنقطة جملة بتتستبعد عشان ما تتلخبطش مع القوائم.' };
+      } },
+    { id: 'quote-formatter', cat: 'text', name: 'تنسيق الاقتباس', desc: 'نسّق أي اقتباس بصيغة Markdown (>) أو علامات «» العربية، مع اسم المصدر اختياريًا.',
+      keywords: 'quote formatter markdown blockquote citation تنسيق اقتباس مصدر علامات تنصيص',
+      fields: [F('text', 'نص الاقتباس', 'textarea', { wide: true, placeholder: 'اكتب الاقتباس…' }),
+        SEL('style', 'التنسيق', [OPT('markdown', 'Markdown — يبدأ بـ >'), OPT('guillemets', 'علامات عربية «»')], 'guillemets'),
+        F('source', 'المصدر (اختياري)', 'text', { placeholder: 'مثال: نجيب محفوظ' })],
+      run: function (v) { return { text: quoteFormat(v.text, v.style, v.source).text }; } },
+    { id: 'sentence-length-analyzer', cat: 'text', name: 'محلّل طول الجمل', desc: 'متوسط طول جملك بالكلمات، وأطول وأقصر جملة، ومؤشر قراءة تقريبي مبني على طول الجملة بس.',
+      keywords: 'sentence length analyzer readability average longest shortest تحليل طول جمل قراءة متوسط اطول اقصر',
+      fields: [F('text', 'النص', 'textarea', { wide: true, placeholder: 'الصق النص هنا…' })],
+      run: function (v) {
+        var r = sentenceLengthAnalyze(v.text);
+        return { text: 'عدد الجمل: ' + fmt(r.count, 0) +
+            '\nمتوسط طول الجملة: ' + fmt(r.avgWords, 1) + ' كلمة (' + fmt(r.avgChars, 0) + ' حرف)' +
+            '\nأطول جملة (' + fmt(r.longest.words, 0) + ' كلمة): ' + r.longest.text +
+            '\nأقصر جملة (' + fmt(r.shortest.words, 0) + ' كلمة): ' + r.shortest.text +
+            '\nمؤشر القراءة التقريبي: ' + r.label,
+          note: 'المؤشر تقريبي ومبني على متوسط طول الجملة فقط — مش مقياس قراءة علمي، وصعوبة الكلمات نفسها مش محسوبة.' };
+      } },
+    { id: 'extract-hashtags-mentions', cat: 'text', name: 'استخراج الهاشتاج والمنشن', desc: 'اسحب كل الهاشتاجات والمنشن من أي منشور مع عدد مرات كل واحد، من غير تكرار في القائمة.',
+      keywords: 'extract hashtags mentions social post استخراج هاشتاج منشن منشور تكرار',
+      fields: [F('text', 'نص المنشور', 'textarea', { wide: true, placeholder: 'مثال: أهلا @ahmed شوف #تصميم و #AI_BOX' })],
+      run: function (v) {
+        var r = extractHashtagsMentions(v.text);
+        function group(title, items, prefix) {
+          if (!items.length) return title + ': لا يوجد';
+          return title + ' (' + items.length + ' مختلف):\n' + items.map(function (it) {
+            return prefix + it.value + (it.count > 1 ? ' — ' + it.count + ' مرات' : '');
+          }).join('\n');
+        }
+        return { text: group('الهاشتاجات', r.hashtags, '#') + '\n\n' + group('المنشن', r.mentions, '@'),
+          note: 'إجمالي الظهور: ' + r.totalHashtags + ' هاشتاج و' + r.totalMentions +
+            ' منشن. الإيميلات مش بتتحسب منشن، و#123 الرقمي الصرف مش هاشتاج.' };
+      } },
+    { id: 'shuffle-lines', cat: 'text', name: 'خلط الأسطر عشوائيًا', desc: 'اخلط ترتيب أي قائمة عشوائيًا — سحب على جوائز أو ترتيب أسماء. ببذرة ثابتة النتيجة بتتكرر زي ما هي كل مرة.',
+      keywords: 'shuffle lines randomize list draw seed خلط اسطر عشوائي قائمة سحب بذرة اسماء',
+      fields: [F('text', 'الأسطر (كل عنصر في سطر)', 'textarea', { wide: true, placeholder: 'أحمد\nسارة\nمحمد\nنور' }),
+        F('seed', 'بذرة ثابتة (اختياري)', 'text', { placeholder: 'مثال: سحب-2026 — نفس البذرة = نفس الترتيب' }),
+        F('removeEmpty', 'إزالة الأسطر الفاضية قبل الخلط', 'checkbox', { value: true })],
+      run: function (v) {
+        var r = shuffleLines(v.text, v.seed, { removeEmpty: v.removeEmpty });
+        return { text: r.text,
+          note: 'اتخلط ' + fmt(r.count, 0) + ' سطر' + (r.seeded ?
+            ' ببذرة ثابتة — نفس الأسطر ونفس البذرة هيدّوك نفس الترتيب دايمًا (قابل للتحقق).' :
+            ' عشوائيًا بمولّد آمن من المتصفح — كل مرة ترتيب جديد.') };
+      } },
+    { id: 'repeated-phrase-finder', cat: 'text', name: 'كشف العبارات المكررة', desc: 'يلاقي العبارات اللي بتتكرر في نصك بعدد كلمات تختاره (2 لحد 8) — عشان تقلل التكرار الأسلوبي.',
+      keywords: 'repeated phrases ngram finder duplicate expressions كشف عبارات مكررة تكرار اسلوب n-gram',
+      fields: [F('text', 'النص', 'textarea', { wide: true, placeholder: 'الصق النص هنا…' }),
+        F('n', 'عدد كلمات العبارة', 'number', { value: 3, min: 2, max: 8 })],
+      run: function (v) {
+        var r = repeatedPhrases(v.text, v.n);
+        if (!r.rows.length) {
+          return { text: 'مفيش عبارة من ' + r.n + ' كلمات اتكررت في النص ده.' };
+        }
+        return { text: r.rows.map(function (row, i) {
+            return (i + 1) + '. «' + row.phrase + '» — ' + fmt(row.count, 0) + ' مرات';
+          }).join('\n'),
+          note: 'اتلاقى ' + fmt(r.distinctRepeated, 0) + ' عبارة مكررة من أصل ' +
+            fmt(r.totalWords, 0) + ' كلمة (بيعرض أول 30 بس). العبارات مش بتعدّي حدود الجمل.' };
+      } },
+    { id: 'arabic-hamza-fixer', cat: 'text', name: 'إصلاح الهمزات الشائعة (تقريبي)', desc: 'يصلّح همزات كلمات شائعة زي «انا» و«الى» و«مسئول» و«انشاء الله» بقواعد ثابتة معلنة — تقريبي، ومش مدقق إملائي.',
+      keywords: 'arabic hamza fixer spelling common words اصلاح همزات همزة املاء عربي تقريبي',
+      fields: [F('text', 'النص', 'textarea', { wide: true, placeholder: 'مثال: انا رايح الى المدرسة، والمسئول عن انشاء الله…' })],
+      run: function (v) {
+        var r = arabicHamzaFix(v.text);
+        return { text: r.text,
+          note: r.totalChanges ?
+            'اتعمل ' + fmt(r.totalChanges, 0) + ' إصلاح: ' + r.changes.map(function (c) {
+              return c.from + ' ← ' + c.to + (c.count > 1 ? ' (' + c.count + ')' : '');
+            }).join('، ') + '. دي قواعد تقريبية لكلمات شائعة بس — مش مدقق إملائي، راجع الناتج قبل النشر.' :
+            'مفيش همزات شائعة محتاجة إصلاح في النص ده. ملحوظة: دي قواعد تقريبية لكلمات محددة — مش مدقق إملائي شامل.' };
+      } },
+    { id: 'unicode-inspector', cat: 'text', name: 'فاحص حروف يونيكود', desc: 'شوف كل حرف في نصك وكوده U+ وتصنيفه ونطاقه — مفيد لتشخيص الحروف الغريبة والخفية في النصوص المنسوخة.',
+      keywords: 'unicode inspector code points characters U+ فاحص يونيكود حروف اكواد تصنيف خفية',
+      fields: [F('text', 'النص', 'textarea', { wide: true, placeholder: 'الصق النص أو الحروف الغريبة هنا…' })],
+      run: function (v) {
+        var r = unicodeInspect(v.text);
+        return { text: r.rows.map(function (row) {
+            return row.display + '  ' + row.code + '  (' + fmt(row.decimal, 0) + ')  ' +
+              row.category + ' — ' + row.block;
+          }).join('\n'),
+          note: 'إجمالي الحروف ' + fmt(r.total, 0) + (r.truncated ?
+            '، وبيعرض أول ' + fmt(r.limit, 0) + ' بس عشان الناتج ما يبقاش ضخم.' : '.') +
+            ' تصنيف النطاق تقريبي لبعض الرموز.' };
+      } },
+    { id: 'invisible-characters-remover', cat: 'text', name: 'إزالة الحروف الخفية', desc: 'شيل حروف zero-width والـ BOM وعلامات الاتجاه الخفية من النصوص المنسوخة، واعرف اتشال كام من كل نوع.',
+      keywords: 'remove invisible characters zero width BOM direction marks ازالة حروف خفية صفرية اتجاه نسخ',
+      fields: [F('text', 'النص', 'textarea', { wide: true, placeholder: 'الصق النص المنسوخ هنا…' }),
+        F('keepJoiners', 'الحفاظ على روابط الوصل ZWJ/ZWNJ (مهمة لبعض الإيموجي واللغات)', 'checkbox')] ,
+      run: function (v) {
+        var r = invisibleCharsRemove(v.text, { keepJoiners: v.keepJoiners });
+        return { text: r.text,
+          note: r.removed ?
+            'اتشال ' + fmt(r.removed, 0) + ' حرف خفي: ' + r.breakdown.map(function (b) {
+              return b.name + ' ' + b.code + ' (' + b.count + ')';
+            }).join('، ') + '. تنبيه: إزالة روابط الوصل ممكن تفكّ إيموجي مركبة.' :
+            'النص نضيف — مفيش حروف خفية من الأنواع المعروفة دي.' };
+      } },
+    { id: 'tabs-spaces-converter', cat: 'text', name: 'تحويل التابات والمسافات', desc: 'حوّل التابات لمسافات بمحاذاة لأقرب مضاعف للعرض، أو مسافات أول السطر لتابات — بعرض تختاره.',
+      keywords: 'tabs spaces converter indentation convert تحويل تابات مسافات ازاحة كود',
+      fields: [F('text', 'النص أو الكود', 'textarea', { wide: true, dir: 'ltr', placeholder: 'الصق النص هنا…' }),
+        SEL('mode', 'الاتجاه', [OPT('tabs-to-spaces', 'تابات ← مسافات'), OPT('spaces-to-tabs', 'مسافات أول السطر ← تابات')], 'tabs-to-spaces'),
+        F('width', 'عرض التاب (مسافات)', 'number', { value: 4, min: 1, max: 16 })],
+      run: function (v) {
+        var r = tabsSpacesConvert(v.text, v.mode, v.width);
+        return { text: r.text,
+          note: v.mode === 'tabs-to-spaces' ?
+            'اتحوّل ' + fmt(r.changed, 0) + ' تاب لمسافات بمحاذاة لأقرب مضاعف لـ ' + r.width + '.' :
+            'اتعمل ' + fmt(r.changed, 0) + ' تاب من مسافات أول الأسطر بس (المسافات اللي في نص السطر ما بتتلمسش).' };
+      } },
+    { id: 'caesar-cipher', cat: 'text', name: 'شفرة قيصر', desc: 'رمّز أو فك شفرة قيصر بإزاحة تختارها — بتدعم الحروف العربية الـ 28 والإنجليزية مع الحفاظ على حالة الحروف.',
+      keywords: 'caesar cipher encode decode shift rot شفرة قيصر ترميز فك ازاحة عربي انجليزي',
+      fields: [F('text', 'النص أو الشفرة', 'textarea', { wide: true, placeholder: 'مثال: أهلا بالعالم أو Hello' }),
+        F('shift', 'الإزاحة', 'number', { value: 3, min: -1000, max: 1000 }),
+        SEL('mode', 'العملية', [OPT('encode', 'ترميز'), OPT('decode', 'فك الشفرة')], 'encode')],
+      run: function (v) {
+        var r = caesarCipher(v.text, v.shift, v.mode);
+        return { text: r.text,
+          note: 'اتحوّل ' + fmt(r.changed, 0) + ' حرف بإزاحة ' + r.shift +
+            '. الهمزات والتاء المربوطة والألف المقصورة والأرقام والترقيم بتفضل زي ما هي. شفرة قيصر للعب والتعليم — مش حماية حقيقية.' };
+      } },
     /*__MORE_TOOLS__*/
   ];
 
   return { cat: 'text', TOOLS: TOOLS, logic: {
     wordCounter, caseConvert, reverseText, dedupeLines, sortLines, cleanWhitespace, slugify, loremGenerate, findReplaceText, extractContacts, removeDiacriticsText, convertArabicDigits, numberToWordsAr, textDiffLines, keywordDensity, linePrefixSuffix, wrapTextLines, morseConvert, splitSentencesText
 , extractiveSummarize, francoToArabic, arabicTransliterate, removeEmojiLinks, paragraphFormat, markdownStrip, duplicateWordRemove, punctuationFix, extractNumbersStats, charFrequency, palindromeCheck, textRepeat
+, platformCharCount, duplicateParagraphs, headingsOutline, quoteFormat, sentenceLengthAnalyze, extractHashtagsMentions, shuffleLines, repeatedPhrases, arabicHamzaFix, unicodeInspect, invisibleCharsRemove, tabsSpacesConvert, caesarCipher
     /*__MORE_LOGIC_EXPORT__*/
   } };
 });

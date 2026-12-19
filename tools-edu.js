@@ -748,6 +748,607 @@
       usedPercent: current / total * 100, overLimit: exceededBy > 0 };
   }
 
+  /* ---- 300 batch: education ---- */
+  function gpaScaleConvert(value, fromScale) {
+    var scales = { '4': 4, '5': 5, '100': 100 };
+    var from = scales[String(fromScale)];
+    if (!from) err('اختر مقياس المعدل: من 4 أو من 5 أو من 100.');
+    var v = eduRange(value, 'المعدل', 0, from);
+    var percent = v / from * 100;
+    return {
+      value: v, fromScale: from, percent: percent,
+      gpa4: percent / 100 * 4, gpa5: percent / 100 * 5,
+      band: eduGradeBand(percent)
+    };
+  }
+
+  function classTimetableGenerate(subjectsText, daysPerWeek, periodsPerDay, startDay) {
+    var lines = eduLines(subjectsText, 'المواد وحصصها الأسبوعية', 30);
+    var subjects = lines.map(function (line, idx) {
+      var parts = eduSplit(line);
+      if (parts.length !== 2) {
+        err('السطر ' + (idx + 1) + ': اكتبه بالشكل ده — اسم المادة، عدد الحصص أسبوعيًا. مثال: رياضيات، 5');
+      }
+      var name = eduName(parts[0], 'اسم المادة', idx + 1);
+      var periods = eduInt(parts[1], 'حصص «' + name + '» الأسبوعية', 1, 40);
+      return { name: name, periodsPerWeek: periods, remaining: periods };
+    });
+    var names = {};
+    subjects.forEach(function (s) {
+      if (names[s.name]) err('المادة «' + s.name + '» مكررة — اكتبها مرة واحدة بمجموع حصصها.');
+      names[s.name] = 1;
+    });
+    var daysCount = eduInt(daysPerWeek, 'أيام الدراسة في الأسبوع', 1, 7);
+    var perDay = eduInt(periodsPerDay, 'الحصص في اليوم', 1, 12);
+    var start = (startDay == null || String(startDay).trim() === '') ? 0 : eduInt(startDay, 'يوم البداية', 0, 6);
+    var totalPeriods = subjects.reduce(function (a, s) { return a + s.periodsPerWeek; }, 0);
+    var capacity = daysCount * perDay;
+    if (totalPeriods > capacity) {
+      err('مجموع الحصص (' + totalPeriods + ') أكبر من سعة الجدول (' + daysCount + ' أيام × ' + perDay + ' حصص = ' + capacity + ') — قلّل الحصص أو زوّد الأيام أو حصص اليوم.');
+    }
+    var days = [];
+    for (var d = 0; d < daysCount; d++) {
+      days.push({ dayName: EDU_WEEK_SAT_FIRST[(start + d) % 7], periods: [] });
+    }
+    /* fill period-by-period across days; prefer the subject with most
+       remaining periods that is not already placed that day */
+    for (var p = 0; p < perDay; p++) {
+      for (var di = 0; di < daysCount; di++) {
+        var day = days[di];
+        var candidates = subjects.filter(function (s) { return s.remaining > 0; });
+        if (!candidates.length) { day.periods.push('—'); continue; }
+        candidates.sort(function (a, b) {
+          var aToday = day.periods.indexOf(a.name) >= 0 ? 1 : 0;
+          var bToday = day.periods.indexOf(b.name) >= 0 ? 1 : 0;
+          return aToday - bToday || b.remaining - a.remaining;
+        });
+        var pick = candidates[0];
+        pick.remaining -= 1;
+        day.periods.push(pick.name);
+      }
+    }
+    var counts = {};
+    days.forEach(function (day) {
+      day.periods.forEach(function (name) { if (name !== '—') counts[name] = (counts[name] || 0) + 1; });
+    });
+    return {
+      subjects: subjects.map(function (s) { return { name: s.name, periodsPerWeek: s.periodsPerWeek }; }),
+      days: days, daysPerWeek: daysCount, periodsPerDay: perDay,
+      totalPeriods: totalPeriods, capacity: capacity, counts: counts
+    };
+  }
+
+  var EDU_DICTATION_WORDS = {
+    easy: ['كتاب', 'مدرسة', 'قلم', 'باب', 'شمس', 'قمر', 'نهر', 'شجرة', 'طائر', 'حديقة',
+      'معلم', 'طالب', 'صديق', 'بيت', 'طريق', 'زهرة', 'مطر', 'بحر', 'جبل', 'نجمة'],
+    medium: ['مكتبة', 'مسؤولية', 'استقلال', 'اجتهاد', 'مؤمن', 'رئيس', 'شاطئ', 'ذئب', 'فؤاد', 'امرأة',
+      'قراءة', 'كتابة', 'مساء', 'سماء', 'هواء', 'ضياء', 'ابتداء', 'انتهاء', 'شيء', 'بطيء'],
+    hard: ['استثنائي', 'مسؤولون', 'قرّاء', 'مبادئ', 'لآلئ', 'امرؤ', 'امرئ', 'شيئًا', 'جزءًا', 'عبء',
+      'ملجأ', 'مبدأ', 'منشأ', 'ظمأ', 'نبأ', 'خطأ', 'رؤيا', 'سؤال', 'تفاؤل', 'تشاؤم']
+  };
+  function eduNormalizeDictationWord(w) {
+    return String(w == null ? '' : w)
+      .replace(/[\u064B-\u0652\u0640]/g, '')
+      .replace(/[.,،؛:!?؟"«»()]/g, '')
+      .trim();
+  }
+  function dictationPick(source, level, customText, count) {
+    var n = eduInt(count == null || String(count).trim() === '' ? 10 : count, 'عدد كلمات الإملاء', 1, 50);
+    var pool;
+    if (source === 'custom') {
+      var raw = capText(customText, 'كلمات الإملاء', 10000);
+      pool = raw.split(/[\s,،\n]+/).map(eduNormalizeDictationWord).filter(Boolean);
+      if (!pool.length) err('اكتب كلمات الإملاء الأول — كلمة في كل سطر أو مفصولة بمسافات.');
+      if (pool.length > 200) err('عدد الكلمات كبير زيادة — الحد الأقصى 200 كلمة.');
+      pool.forEach(function (w) { if (w.length > 40) err('الكلمة «' + w.slice(0, 40) + '…» طويلة زيادة للإملاء.'); });
+    } else if (source === 'builtin') {
+      pool = EDU_DICTATION_WORDS[level];
+      if (!pool) err('اختر مستوى كلمات الإملاء من القائمة.');
+      pool = pool.slice();
+    } else {
+      err('اختر مصدر الكلمات: قائمة جاهزة أو كلمات من المعلم.');
+    }
+    var words = eduShuffle(pool).slice(0, Math.min(n, pool.length));
+    return { source: source, level: source === 'builtin' ? level : null, words: words, count: words.length, poolSize: pool.length };
+  }
+  function dictationScore(targetWords, typedText) {
+    if (!Array.isArray(targetWords) || !targetWords.length) err('مفيش كلمات إملاء للتصحيح.');
+    var typed = String(typedText == null ? '' : typedText)
+      .split(/[\s,،\n]+/).map(eduNormalizeDictationWord).filter(Boolean);
+    var results = targetWords.map(function (target, i) {
+      var got = typed[i] || '';
+      return { target: target, typed: got, correct: got === eduNormalizeDictationWord(target) };
+    });
+    var correct = results.filter(function (r) { return r.correct; }).length;
+    return {
+      results: results, correct: correct, total: targetWords.length,
+      percent: correct / targetWords.length * 100,
+      extraWords: Math.max(0, typed.length - targetWords.length)
+    };
+  }
+  var dictationState = null;
+  function dictationCustomRun(ctx, v) {
+    var signature = [v.source, v.level, v.count, String(v.customWords || '').trim()].join('|');
+    if (!dictationState || dictationState.signature !== signature) {
+      dictationState = { signature: signature, words: null, phase: 'ready', ui: null, cleanupFor: null };
+    }
+    var st = dictationState;
+    if (st.cleanupFor !== ctx.previewEl) {
+      st.cleanupFor = ctx.previewEl;
+      ctx.onCleanup(function () { st.phase = st.words ? 'hidden' : 'ready'; });
+    }
+    function summaryText(score) {
+      var lines = ['نتيجة اختبار الإملاء: ' + score.correct + ' من ' + score.total +
+        ' (' + fmt(score.percent, 0) + '%)', ''];
+      score.results.forEach(function (r, i) {
+        lines.push((i + 1) + '. ' + r.target + (r.correct ? ' ✓' :
+          ' ✗ — كتبتها: ' + (r.typed || '(فاضية)')));
+      });
+      if (score.extraWords) lines.push('', 'كتبت ' + score.extraWords + ' كلمة زيادة عن المطلوب.');
+      return lines.join('\n');
+    }
+    var box = ctx.el('div', 'tools-interactive');
+    var hint = ctx.el('p', null, '');
+    var wordsEl = ctx.el('p', null, '');
+    var area = ctx.el('textarea');
+    area.placeholder = 'اكتب الكلمات هنا بنفس الترتيب، مفصولة بمسافات…';
+    area.setAttribute('aria-label', 'مكان كتابة كلمات الإملاء');
+    var statusEl = ctx.el('p', null, '');
+    var row = ctx.el('div', 'row');
+    var mainBtn = ctx.el('button', 'btn', ''); mainBtn.type = 'button';
+    var newBtn = ctx.el('button', 'btn btn-ghost', 'كلمات جديدة'); newBtn.type = 'button';
+    function render() {
+      if (st.phase === 'ready') {
+        hint.textContent = 'اضغط «اعرض الكلمات» واقرأها كويس، وبعدين اخفيها واكتبها من ذاكرتك.';
+        wordsEl.textContent = '';
+        area.disabled = true;
+        mainBtn.textContent = 'اعرض الكلمات';
+        statusEl.textContent = 'لسه مبدأتش.';
+      } else if (st.phase === 'shown') {
+        hint.textContent = 'احفظ الكلمات دي وترتيبها، وبعدين اضغط «اخفي وابدأ الكتابة».';
+        wordsEl.textContent = st.words.join('  ·  ');
+        area.disabled = true;
+        mainBtn.textContent = 'اخفي وابدأ الكتابة';
+        statusEl.textContent = st.words.length + ' كلمة.';
+      } else if (st.phase === 'hidden') {
+        hint.textContent = 'الكلمات مخفية — اكتبها من ذاكرتك بنفس الترتيب.';
+        wordsEl.textContent = '•••••';
+        area.disabled = false;
+        mainBtn.textContent = 'صحّح الإملاء';
+        statusEl.textContent = 'اكتب وبعدين اضغط تصحيح.';
+      } else {
+        hint.textContent = 'خلصت — النتيجة والتصحيح تحت. تقدر تبدأ بكلمات جديدة.';
+        wordsEl.textContent = st.words.join('  ·  ');
+        area.disabled = true;
+        mainBtn.textContent = 'ابدأ من جديد';
+        statusEl.textContent = 'تم التصحيح.';
+      }
+    }
+    mainBtn.addEventListener('click', function () {
+      try {
+        ctx.clearError();
+        if (st.phase === 'ready' || st.phase === 'done') {
+          var picked = dictationPick(v.source, v.level, v.customWords, v.count);
+          st.words = picked.words;
+          st.phase = 'shown';
+          area.value = '';
+          ctx.setResult({ text: 'اختبار إملاء — الكلمات معروضة فوق للقراءة والحفظ (' + picked.count + ' كلمة). اخفيها واكتبها من ذاكرتك وبعدين صحّح.', filename: 'arabic-dictation.txt' });
+        } else if (st.phase === 'shown') {
+          st.phase = 'hidden';
+          area.value = '';
+          ctx.setResult({ text: 'اختبار إملاء شغال — الكلمات مخفية. اكتبها من ذاكرتك واضغط «صحّح الإملاء».', filename: 'arabic-dictation.txt' });
+          render();
+          area.focus();
+          return;
+        } else if (st.phase === 'hidden') {
+          var score = dictationScore(st.words, area.value);
+          st.phase = 'done';
+          ctx.setResult({ text: summaryText(score), filename: 'arabic-dictation.txt' });
+        }
+        render();
+      } catch (e) { ctx.showError(e.message); }
+    });
+    newBtn.addEventListener('click', function () {
+      try {
+        ctx.clearError();
+        var picked = dictationPick(v.source, v.level, v.customWords, v.count);
+        st.words = picked.words;
+        st.phase = 'shown';
+        area.value = '';
+        render();
+        ctx.setResult({ text: 'اختبار إملاء جديد — الكلمات معروضة فوق للقراءة والحفظ (' + picked.count + ' كلمة).', filename: 'arabic-dictation.txt' });
+      } catch (e) { ctx.showError(e.message); }
+    });
+    row.appendChild(mainBtn); row.appendChild(newBtn);
+    box.appendChild(hint); box.appendChild(wordsEl); box.appendChild(area);
+    box.appendChild(statusEl); box.appendChild(row);
+    ctx.previewEl.replaceChildren(box);
+    st.ui = { hint: hint, wordsEl: wordsEl, area: area, statusEl: statusEl, mainBtn: mainBtn };
+    render();
+    if (st.phase === 'ready') {
+      ctx.setResult({ text: 'اختبار إملاء عربي: اعرض الكلمات، احفظها، اخفيها، واكتبها من ذاكرتك للتصحيح الفوري.', filename: 'arabic-dictation.txt' });
+    }
+  }
+
+  var EDU_ARITHMETIC_LEVELS = {
+    easy: { label: 'سهل', addMax: 20, mulMax: 5 },
+    medium: { label: 'متوسط', addMax: 100, mulMax: 12 },
+    hard: { label: 'صعب', addMax: 500, mulMax: 25 }
+  };
+  var EDU_ARITHMETIC_OPS = { add: '+', sub: '−', mul: '×', div: '÷' };
+  function arithmeticDrillGenerate(level, operation, count) {
+    var spec = EDU_ARITHMETIC_LEVELS[level];
+    if (!spec) err('اختر مستوى التدريب من القائمة.');
+    if (operation !== 'mixed' && !EDU_ARITHMETIC_OPS[operation]) err('اختر العملية الحسابية من القائمة.');
+    var n = eduInt(count == null || String(count).trim() === '' ? 10 : count, 'عدد الأسئلة', 1, 50);
+    function rand(min, max) { return min + secureRandomInt(max - min + 1); }
+    var questions = [];
+    var guard = 0;
+    while (questions.length < n && guard < n * 50) {
+      guard++;
+      var op = operation === 'mixed'
+        ? ['add', 'sub', 'mul', 'div'][secureRandomInt(4)] : operation;
+      var a, b, answer;
+      if (op === 'add') { a = rand(2, spec.addMax); b = rand(2, spec.addMax); answer = a + b; }
+      else if (op === 'sub') { a = rand(2, spec.addMax); b = rand(1, a); answer = a - b; }
+      else if (op === 'mul') { a = rand(2, spec.mulMax); b = rand(2, spec.mulMax); answer = a * b; }
+      else { b = rand(2, spec.mulMax); answer = rand(2, spec.mulMax); a = b * answer; }
+      var text = a + ' ' + EDU_ARITHMETIC_OPS[op] + ' ' + b + ' = ؟';
+      if (questions.some(function (q) { return q.text === text; })) continue;
+      questions.push({ a: a, b: b, op: op, symbol: EDU_ARITHMETIC_OPS[op], answer: answer, text: text });
+    }
+    return { level: level, levelLabel: spec.label, operation: operation, questions: questions, count: questions.length };
+  }
+  function arithmeticCheck(question, given) {
+    if (!question || typeof question.answer !== 'number') err('مفيش سؤال للتصحيح.');
+    var n = eduNum(given, 'إجابتك');
+    return { given: n, answer: question.answer, correct: n === question.answer };
+  }
+  var arithmeticState = null;
+  function arithmeticCustomRun(ctx, v) {
+    var signature = [v.level, v.operation, v.count].join('|');
+    if (!arithmeticState || arithmeticState.signature !== signature) {
+      arithmeticState = { signature: signature, questions: null, index: 0, correct: 0,
+        answered: 0, phase: 'ready', ui: null, cleanupFor: null, log: [] };
+    }
+    var st = arithmeticState;
+    if (st.cleanupFor !== ctx.previewEl) {
+      st.cleanupFor = ctx.previewEl;
+      ctx.onCleanup(function () { /* no timers to stop; state stays for resume */ });
+    }
+    function summaryText() {
+      var lines = ['نتيجة تدريب العمليات الحسابية: ' + st.correct + ' صح من ' + st.answered +
+        (st.questions ? ' (من ' + st.questions.length + ' سؤال)' : ''), ''];
+      return lines.concat(st.log).join('\n');
+    }
+    var box = ctx.el('div', 'tools-interactive');
+    var hint = ctx.el('p', null, '');
+    var questionEl = ctx.el('div', 'tools-timer-display', '');
+    questionEl.setAttribute('dir', 'ltr');
+    var area = ctx.el('input');
+    area.type = 'number';
+    area.placeholder = 'اكتب الإجابة';
+    area.setAttribute('aria-label', 'إجابة السؤال الحسابي');
+    area.setAttribute('dir', 'ltr');
+    var statusEl = ctx.el('p', null, '');
+    var row = ctx.el('div', 'row');
+    var mainBtn = ctx.el('button', 'btn', ''); mainBtn.type = 'button';
+    function current() { return st.questions ? st.questions[st.index] : null; }
+    function render() {
+      if (st.phase === 'ready') {
+        hint.textContent = 'اضغط «ابدأ التدريب» وهتظهر الأسئلة واحد واحد مع تصحيح فوري.';
+        questionEl.textContent = '';
+        area.disabled = true;
+        mainBtn.textContent = 'ابدأ التدريب';
+        statusEl.textContent = 'لسه مبدأتش.';
+      } else if (st.phase === 'asking') {
+        var q = current();
+        hint.textContent = 'السؤال ' + (st.index + 1) + ' من ' + st.questions.length;
+        questionEl.textContent = q.text;
+        area.disabled = false;
+        mainBtn.textContent = 'صحّح';
+        statusEl.textContent = 'صح لحد دلوقتي: ' + st.correct + ' من ' + st.answered;
+      } else if (st.phase === 'feedback') {
+        hint.textContent = 'السؤال ' + (st.index + 1) + ' من ' + st.questions.length;
+        questionEl.textContent = current().text;
+        area.disabled = true;
+        mainBtn.textContent = st.index + 1 >= st.questions.length ? 'شوف النتيجة' : 'السؤال اللي بعده';
+      } else {
+        hint.textContent = 'خلصت التدريب — النتيجة تحت، وتقدر تبدأ من جديد بأسئلة مختلفة.';
+        questionEl.textContent = st.correct + ' / ' + st.questions.length;
+        area.disabled = true;
+        mainBtn.textContent = 'ابدأ من جديد';
+        statusEl.textContent = 'تم.';
+      }
+    }
+    function start() {
+      var drill = arithmeticDrillGenerate(v.level, v.operation, v.count);
+      st.questions = drill.questions;
+      st.index = 0; st.correct = 0; st.answered = 0; st.log = [];
+      st.phase = 'asking';
+      area.value = '';
+      render();
+      area.focus();
+      ctx.setResult({ text: 'تدريب عمليات حسابية شغال — جاوب سؤال سؤال فوق والتصحيح فوري.', filename: 'arithmetic-drill.txt' });
+    }
+    mainBtn.addEventListener('click', function () {
+      try {
+        ctx.clearError();
+        if (st.phase === 'ready' || st.phase === 'done') { start(); return; }
+        if (st.phase === 'asking') {
+          var q = current();
+          var check = arithmeticCheck(q, area.value);
+          st.answered += 1;
+          if (check.correct) st.correct += 1;
+          st.log.push((st.index + 1) + ') ' + q.text.replace('؟', String(q.answer)) +
+            (check.correct ? ' ✓' : ' ✗ — إجابتك: ' + fmt(check.given, 0)));
+          statusEl.textContent = check.correct
+            ? 'صح! أحسنت.'
+            : 'مش صح — الإجابة الصحيحة ' + fmt(q.answer, 0) + '.';
+          st.phase = 'feedback';
+          render();
+          ctx.setResult({ text: summaryText(), filename: 'arithmetic-drill.txt' });
+          return;
+        }
+        if (st.phase === 'feedback') {
+          if (st.index + 1 >= st.questions.length) {
+            st.phase = 'done';
+            render();
+            ctx.setResult({ text: summaryText(), filename: 'arithmetic-drill.txt' });
+          } else {
+            st.index += 1;
+            st.phase = 'asking';
+            area.value = '';
+            render();
+            area.focus();
+          }
+        }
+      } catch (e) { ctx.showError(e.message); }
+    });
+    area.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); mainBtn.click(); }
+    });
+    row.appendChild(mainBtn);
+    box.appendChild(hint); box.appendChild(questionEl); box.appendChild(area);
+    box.appendChild(statusEl); box.appendChild(row);
+    ctx.previewEl.replaceChildren(box);
+    st.ui = { hint: hint, questionEl: questionEl, area: area, statusEl: statusEl, mainBtn: mainBtn };
+    render();
+    if (st.phase === 'ready') {
+      ctx.setResult({ text: 'تدريب عمليات حسابية: أسئلة جمع وطرح وضرب وقسمة بمستويات، مع تصحيح فوري سؤال سؤال.', filename: 'arithmetic-drill.txt' });
+    }
+  }
+
+  function cumulativeGradeEstimate(prevGpa, prevCredits, subjectsText, targetGpa) {
+    var hasPrevGpa = !(prevGpa == null || String(prevGpa).trim() === '');
+    var hasPrevCredits = !(prevCredits == null || String(prevCredits).trim() === '');
+    if (hasPrevGpa !== hasPrevCredits) {
+      err('اكتب المعدل السابق وساعاته السابقة مع بعض — أو سيب الخانتين فاضيين لحساب المواد الجديدة بس.');
+    }
+    var pg = hasPrevGpa ? eduRange(prevGpa, 'المعدل التراكمي السابق', 0, 4) : 0;
+    var pc = hasPrevCredits ? eduNum(prevCredits, 'الساعات السابقة') : 0;
+    if (hasPrevCredits && (pc <= 0 || pc > 1000)) err('الساعات السابقة لازم تكون أكبر من صفر وبحد أقصى 1,000.');
+    var lines = eduLines(subjectsText, 'المواد المتوقعة وساعاتها ونقاطها', 60);
+    var subjects = lines.map(function (line, idx) {
+      var parts = eduSplit(line);
+      if (parts.length !== 3) {
+        err('السطر ' + (idx + 1) + ': اكتبه بالشكل ده — اسم المادة، الساعات المعتمدة، النقاط المتوقعة من 4. مثال: فيزياء، 3، 3.7');
+      }
+      var name = eduName(parts[0], 'اسم المادة', idx + 1);
+      var credits = eduNum(parts[1], 'ساعات «' + name + '»');
+      if (credits <= 0 || credits > 30) err('السطر ' + (idx + 1) + ': ساعات «' + name + '» لازم تكون أكبر من صفر وبحد أقصى 30.');
+      var points = eduRange(parts[2], 'نقاط «' + name + '» المتوقعة', 0, 4);
+      return { name: name, credits: credits, points: points, weighted: credits * points };
+    });
+    var newCredits = 0, newWeighted = 0;
+    subjects.forEach(function (s) { newCredits += s.credits; newWeighted += s.weighted; });
+    var totalCredits = pc + newCredits;
+    var estimated = (pg * pc + newWeighted) / totalCredits;
+    var hasTarget = !(targetGpa == null || String(targetGpa).trim() === '');
+    var target = hasTarget ? eduRange(targetGpa, 'المعدل التراكمي المستهدف', 0, 4) : null;
+    var requiredAvg = null, targetFeasible = null;
+    if (target != null) {
+      requiredAvg = (target * totalCredits - pg * pc) / newCredits;
+      targetFeasible = requiredAvg <= 4;
+    }
+    return {
+      subjects: subjects, prevGpa: hasPrevGpa ? pg : null, prevCredits: pc,
+      newCredits: newCredits, termGpa: newWeighted / newCredits,
+      totalCredits: totalCredits, estimatedCumulative: estimated,
+      targetGpa: target, requiredAvgPoints: requiredAvg, targetFeasible: targetFeasible
+    };
+  }
+
+  var EDU_SPACED_PLANS = {
+    standard: { label: 'قياسية', intervals: [0, 1, 3, 7, 14, 30, 60] },
+    intensive: { label: 'مكثفة (قبل امتحان قريب)', intervals: [0, 1, 2, 4, 7, 10, 14] },
+    light: { label: 'خفيفة (طويلة المدى)', intervals: [0, 2, 7, 21, 45, 90] }
+  };
+  function spacedRepetitionSchedule(topic, startDateIso, planKey) {
+    var title = String(topic == null ? '' : topic).trim();
+    if (!title) err('اكتب موضوع أو درس المراجعة الأول.');
+    if (title.length > 200) err('اسم الموضوع طويل زيادة — الحد الأقصى 200 حرف.');
+    var plan = EDU_SPACED_PLANS[planKey];
+    if (!plan) err('اختر خطة المراجعة من القائمة.');
+    var start = eduParseDate(startDateIso, 'تاريخ أول مذاكرة');
+    var sessions = plan.intervals.map(function (offset, i) {
+      var date = eduAddDays(start, offset);
+      return {
+        session: i + 1, offsetDays: offset, date: date, iso: eduIsoDate(date),
+        label: offset === 0 ? 'المذاكرة الأولى' : 'مراجعة بعد ' + offset + (offset === 1 ? ' يوم' : ' أيام')
+      };
+    });
+    return { topic: title, plan: planKey, planLabel: plan.label, start: start, sessions: sessions };
+  }
+
+  var EDU_VERB_FORMS = [
+    ['be', 'was/were', 'been', 'يكون'], ['have', 'had', 'had', 'يملك / عنده'],
+    ['do', 'did', 'done', 'يفعل'], ['go', 'went', 'gone', 'يذهب'],
+    ['come', 'came', 'come', 'يأتي'], ['see', 'saw', 'seen', 'يرى'],
+    ['take', 'took', 'taken', 'يأخذ'], ['give', 'gave', 'given', 'يعطي'],
+    ['get', 'got', 'got/gotten', 'يحصل على'], ['make', 'made', 'made', 'يصنع'],
+    ['say', 'said', 'said', 'يقول'], ['know', 'knew', 'known', 'يعرف'],
+    ['think', 'thought', 'thought', 'يفكر / يعتقد'], ['teach', 'taught', 'taught', 'يعلّم'],
+    ['learn', 'learned/learnt', 'learned/learnt', 'يتعلم'], ['write', 'wrote', 'written', 'يكتب'],
+    ['read', 'read', 'read', 'يقرأ'], ['speak', 'spoke', 'spoken', 'يتحدث'],
+    ['eat', 'ate', 'eaten', 'يأكل'], ['drink', 'drank', 'drunk', 'يشرب'],
+    ['run', 'ran', 'run', 'يجري'], ['swim', 'swam', 'swum', 'يسبح'],
+    ['buy', 'bought', 'bought', 'يشتري'], ['bring', 'brought', 'brought', 'يحضر / يجلب'],
+    ['begin', 'began', 'begun', 'يبدأ'], ['break', 'broke', 'broken', 'يكسر'],
+    ['choose', 'chose', 'chosen', 'يختار'], ['drive', 'drove', 'driven', 'يقود'],
+    ['forget', 'forgot', 'forgotten', 'ينسى'], ['grow', 'grew', 'grown', 'ينمو / يكبر'],
+    ['leave', 'left', 'left', 'يغادر / يترك'], ['lose', 'lost', 'lost', 'يخسر / يفقد'],
+    ['meet', 'met', 'met', 'يقابل'], ['pay', 'paid', 'paid', 'يدفع'],
+    ['sell', 'sold', 'sold', 'يبيع'], ['send', 'sent', 'sent', 'يرسل'],
+    ['sit', 'sat', 'sat', 'يجلس'], ['stand', 'stood', 'stood', 'يقف'],
+    ['tell', 'told', 'told', 'يخبر'], ['win', 'won', 'won', 'يفوز'],
+    ['sleep', 'slept', 'slept', 'ينام'], ['feel', 'felt', 'felt', 'يشعر'],
+    ['find', 'found', 'found', 'يجد'], ['keep', 'kept', 'kept', 'يحتفظ / يستمر']
+  ].map(function (row) {
+    return { base: row[0], past: row[1], participle: row[2], meaning: row[3] };
+  });
+  function englishVerbForms(query) {
+    var q = String(query == null ? '' : query).trim().toLowerCase();
+    if (q.length > 50) err('كلمة البحث طويلة زيادة — اكتب فعلًا واحدًا بالإنجليزية.');
+    if (!q || q === 'all' || q === 'الكل') {
+      return { query: q, matches: EDU_VERB_FORMS.slice(), regularGuess: null, total: EDU_VERB_FORMS.length };
+    }
+    if (!/^[a-z][a-z'-]*$/.test(q)) err('اكتب الفعل بالإنجليزية بحروف لاتينية، مثال: go أو teach — أو سيبها فاضية لعرض الكل.');
+    var matches = EDU_VERB_FORMS.filter(function (v) {
+      return v.base === q || v.past.split('/').indexOf(q) >= 0 || v.participle.split('/').indexOf(q) >= 0;
+    });
+    var regularGuess = null;
+    if (!matches.length) {
+      var past;
+      if (/[^aeiou]y$/.test(q)) past = q.slice(0, -1) + 'ied';
+      else if (/e$/.test(q)) past = q + 'd';
+      else if (/[^aeiou][aeiou][^aeiouwxy]$/.test(q) && q.length <= 5) past = q + q.charAt(q.length - 1) + 'ed';
+      else past = q + 'ed';
+      regularGuess = { base: q, past: past, participle: past, meaning: '' };
+    }
+    return { query: q, matches: matches, regularGuess: regularGuess, total: EDU_VERB_FORMS.length };
+  }
+
+  function multiplicationTableGenerate(number, upTo) {
+    var upto = eduInt(upTo == null || String(upTo).trim() === '' ? 12 : upTo, 'لحد رقم كام', 1, 100);
+    var n = (number == null || String(number).trim() === '' || String(number).trim() === '0')
+      ? 0 : eduInt(number, 'جدول رقم كام', 1, 100);
+    var tables = [];
+    var from = n || 1, to = n || 12;
+    for (var t = from; t <= to; t++) {
+      var rows = [];
+      for (var i = 1; i <= upto; i++) rows.push({ a: t, b: i, result: t * i });
+      tables.push({ number: t, rows: rows });
+    }
+    var text = tables.map(function (table) {
+      return 'جدول ضرب ' + table.number + ':\n' + table.rows.map(function (r) {
+        return r.a + ' × ' + r.b + ' = ' + r.result;
+      }).join('\n');
+    }).join('\n\n');
+    return { number: n, upTo: upto, tables: tables, text: text };
+  }
+
+  function eduGcd(a, b) { return b === 0 ? a : eduGcd(b, a % b); }
+  function fractionVisualize(numerator, denominator) {
+    var numr = eduInt(numerator, 'البسط', -100000, 100000);
+    var den = eduInt(denominator, 'المقام', -100000, 100000);
+    if (den === 0) err('المقام مينفعش يكون صفر — الكسر على صفر غير معرّف.');
+    if (den < 0) { den = -den; numr = -numr; }
+    var g = eduGcd(Math.abs(numr), den) || 1;
+    var simpleNum = numr / g, simpleDen = den / g;
+    var value = numr / den;
+    var whole = Math.trunc(value);
+    var remNum = Math.abs(simpleNum) % simpleDen;
+    var equivalents = [2, 3, 4, 5].map(function (k) {
+      return { numerator: simpleNum * k, denominator: simpleDen * k };
+    });
+    /* 20-cell bar of the fractional part (full bars for whole units up to 5) */
+    var fracPart = Math.abs(value) - Math.floor(Math.abs(value));
+    var filled = Math.round(fracPart * 20);
+    var bar = '';
+    for (var i = 0; i < 20; i++) bar += i < filled ? '█' : '░';
+    var cells = Math.min(simpleDen, 60);
+    var filledCells = Math.round(Math.abs(simpleNum) / simpleDen * cells);
+    var rects = '';
+    var cellW = 560 / cells;
+    for (var c = 0; c < cells; c++) {
+      rects += '<rect x="' + (20 + c * cellW).toFixed(1) + '" y="30" width="' + Math.max(1, cellW - 2).toFixed(1) +
+        '" height="60" rx="4" fill="' + (c < filledCells ? '#12AFA5' : '#E8E2D4') + '"/>';
+    }
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="140" viewBox="0 0 600 140">' +
+      '<rect width="600" height="140" fill="#FAF7F3"/>' + rects +
+      '<text x="300" y="122" font-family="sans-serif" font-size="22" text-anchor="middle" fill="#142B3A">' +
+      simpleNum + '/' + simpleDen + ' = ' + fmt(value, 4) + '</text></svg>';
+    return {
+      numerator: numr, denominator: den,
+      simplified: { numerator: simpleNum, denominator: simpleDen },
+      isSimplified: g === 1, gcd: g, value: value, percent: value * 100,
+      mixed: remNum === 0 ? null : { whole: whole, numerator: (numr < 0 ? -remNum : remNum), denominator: simpleDen },
+      equivalents: equivalents, bar: bar, filledCells: filled, svg: svg
+    };
+  }
+
+  function examScoreNeeded(obtained, maxSoFar, finalMax, targetPercent) {
+    var got = eduNum(obtained, 'درجاتك الحالية');
+    var soFar = eduNum(maxSoFar, 'الدرجة الكاملة لحد دلوقتي');
+    var fin = eduNum(finalMax, 'درجة الامتحان النهائي الكاملة');
+    var target = eduRange(targetPercent, 'النسبة المستهدفة', 0, 100);
+    if (soFar < 0 || soFar > 100000) err('الدرجة الكاملة لحد دلوقتي لازم تكون صفر أو أكتر.');
+    if (got < 0 || got > soFar) err('درجاتك الحالية (' + fmt(got) + ') لازم تكون بين صفر والدرجة الكاملة لحد دلوقتي (' + fmt(soFar) + ').');
+    if (fin <= 0 || fin > 100000) err('درجة الامتحان النهائي لازم تكون أكبر من صفر.');
+    var totalMax = soFar + fin;
+    var needed = target / 100 * totalMax - got;
+    var neededPercent = needed / fin * 100;
+    var status = needed <= 0 ? 'already' : needed > fin ? 'impossible' : 'possible';
+    return {
+      obtained: got, maxSoFar: soFar, finalMax: fin, totalMax: totalMax,
+      targetPercent: target, needed: Math.max(0, needed),
+      neededPercentOfFinal: Math.max(0, neededPercent),
+      maxPossiblePercent: (got + fin) / totalMax * 100,
+      currentPercentOfTotal: got / totalMax * 100,
+      status: status
+    };
+  }
+
+  function quranMemorizationSchedule(mode, total, perDay, startDateIso, daysPerWeek) {
+    if (mode !== 'pages' && mode !== 'ayahs') err('اختر وحدة الحفظ: صفحات أو آيات.');
+    var unit = mode === 'pages' ? 'صفحة' : 'آية';
+    var totalUnits = eduInt(total, 'إجمالي ' + (mode === 'pages' ? 'الصفحات' : 'الآيات'), 1, 100000);
+    var daily = eduNum(perDay, 'مقدار الحفظ اليومي');
+    if (daily <= 0 || daily > totalUnits) err('مقدار الحفظ اليومي لازم يكون أكبر من صفر وميزيدش عن الإجمالي.');
+    var studyDaysPerWeek = eduInt(daysPerWeek == null || String(daysPerWeek).trim() === '' ? 6 : daysPerWeek,
+      'أيام الحفظ في الأسبوع', 1, 7);
+    var start = eduParseDate(startDateIso, 'تاريخ بداية الحفظ');
+    var studyDaysNeeded = Math.ceil(totalUnits / daily);
+    if (studyDaysNeeded > 365 * 30) err('الخطة دي أطول من 30 سنة بالمقدار اليومي ده — زوّد المقدار اليومي.');
+    /* walk the calendar: study on the first N days of each 7-day block
+       starting from the start date, rest the remainder */
+    var date = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    var done = 0, calendarDays = 0, finish = null;
+    var milestones = [];
+    var nextMilestoneAt = Math.ceil(totalUnits / 10);
+    while (done < studyDaysNeeded) {
+      var dayInBlock = calendarDays % 7;
+      if (dayInBlock < studyDaysPerWeek) {
+        done += 1;
+        var cumulative = Math.min(totalUnits, Math.round(done * daily * 100) / 100);
+        if (cumulative >= nextMilestoneAt && done < studyDaysNeeded) {
+          milestones.push({ percent: Math.round(cumulative / totalUnits * 100),
+            cumulative: cumulative, date: new Date(date), iso: eduIsoDate(date) });
+          nextMilestoneAt += Math.ceil(totalUnits / 10);
+        }
+        if (done >= studyDaysNeeded) finish = new Date(date);
+      }
+      calendarDays += 1;
+      date = eduAddDays(date, 1);
+    }
+    return {
+      mode: mode, unit: unit, total: totalUnits, perDay: daily,
+      daysPerWeek: studyDaysPerWeek, start: start, finish: finish,
+      finishIso: eduIsoDate(finish), studyDaysNeeded: studyDaysNeeded,
+      calendarDays: calendarDays, milestones: milestones
+    };
+  }
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -973,11 +1574,217 @@
         return { text: lines.join('\n'), filename: 'absence-allowance.txt',
           note: 'الحساب بيقرّب الحد المسموح لتحت (كسور المحاضرة مش بتتحسب)، وبعض الجهات بتحسب النسبة من المحاضرات اللي اتعقدت فعلًا أو بتعد الغياب بعذر بشكل مختلف — اعتمد لائحة جهتك.' };
       } },
+    { id: 'gpa-scale-converter', cat: 'edu', name: 'محوّل مقاييس المعدل GPA (تقريبي)', desc: 'حوّل معدلك تقريبيًا بين مقياس 4 ومقياس 5 والنسبة المئوية — تحويل خطي تقريبي معلن، مش معادلة رسمية.',
+      keywords: 'gpa scale converter 4.0 5.0 percent تحويل معدل تراكمي مقياس نسبة مئوية تقريبي جامعة',
+      fields: [F('value', 'المعدل', 'number', { value: 3.5, min: 0, step: 'any' }),
+        SEL('fromScale', 'المقياس الحالي', [OPT('4', 'من 4'), OPT('5', 'من 5'), OPT('100', 'نسبة مئوية من 100')], '4')],
+      run: function (v) {
+        var r = gpaScaleConvert(v.value, v.fromScale);
+        return { text: 'معدلك ' + fmt(r.value) + ' من ' + r.fromScale + ' يعادل تقريبيًا:\n' +
+            'النسبة المئوية: ' + fmt(r.percent, 1) + '%\n' +
+            'على مقياس 4: ' + fmt(r.gpa4) + '\n' +
+            'على مقياس 5: ' + fmt(r.gpa5) + '\n' +
+            'التقدير الشائع للنسبة دي: ' + r.band.arabic + ' (' + r.band.letter + ')',
+          filename: 'gpa-scale-converter.txt',
+          note: 'ده تحويل خطي تقريبي (نسبة من المقياس) — الجامعات بتستخدم جداول معادلة مختلفة، فاعتمد جدول جامعتك أو جهة التقديم الرسمي.' };
+      } },
+    { id: 'class-timetable-generator', cat: 'edu', name: 'مولّد جدول حصص أسبوعي', desc: 'وزّع حصص موادك الأسبوعية على أيام الدراسة وحصص اليوم في جدول جاهز للنسخ والطباعة.',
+      keywords: 'class timetable generator school schedule periods جدول حصص أسبوعي مدرسة مواد توزيع',
+      fields: [F('subjects', 'المواد (سطر لكل مادة: الاسم، الحصص أسبوعيًا)', 'textarea',
+          { wide: true, value: 'عربي، 6\nرياضيات، 5\nإنجليزي، 5\nعلوم، 4\nدراسات، 3\nدين، 2\nحاسب، 2\nرياضة، 1\nفن، 1\nموسيقى، 1',
+            hint: 'مثال: رياضيات، 5 — يعني 5 حصص رياضيات في الأسبوع' }),
+        F('days', 'أيام الدراسة في الأسبوع', 'number', { value: 5, min: 1, max: 7 }),
+        F('periods', 'الحصص في اليوم', 'number', { value: 6, min: 1, max: 12 }),
+        SEL('startDay', 'أول يوم دراسة', [OPT('0', 'السبت'), OPT('1', 'الأحد'), OPT('2', 'الاثنين'),
+          OPT('3', 'الثلاثاء'), OPT('4', 'الأربعاء'), OPT('5', 'الخميس'), OPT('6', 'الجمعة')], '1')],
+      run: function (v) {
+        var r = classTimetableGenerate(v.subjects, v.days, v.periods, v.startDay);
+        var lines = ['جدول الحصص الأسبوعي (' + r.totalPeriods + ' حصة من سعة ' + r.capacity + ')', ''];
+        r.days.forEach(function (day) {
+          lines.push(day.dayName + ':');
+          day.periods.forEach(function (name, i) {
+            lines.push('  الحصة ' + (i + 1) + ': ' + name);
+          });
+          lines.push('');
+        });
+        lines.push('توزيع الحصص: ' + r.subjects.map(function (s) {
+          return s.name + ' ' + (r.counts[s.name] || 0);
+        }).join(' · '));
+        return { text: lines.join('\n'), filename: 'class-timetable.txt',
+          note: 'التوزيع حسابي بيوازن المواد على الأيام وبيتجنب تكرار المادة في نفس اليوم على قد ما يقدر — عدّله حسب معلمينك وقاعاتك ومواعيدك الحقيقية.' };
+      } },
+    { id: 'arabic-dictation-test', cat: 'edu', name: 'اختبار إملاء عربي', desc: 'كلمات من قائمة جاهزة بمستويات أو كلمات يدخلها المعلم: اعرضها، اخفيها، اكتبها من ذاكرتك، وتصحيح فوري.',
+      keywords: 'arabic dictation test spelling words إملاء عربي اختبار كلمات همزة تاء مربوطة معلم',
+      fields: [SEL('source', 'مصدر الكلمات', [OPT('builtin', 'قائمة جاهزة'), OPT('custom', 'كلمات من المعلم')], 'builtin'),
+        SEL('level', 'مستوى القائمة الجاهزة', [OPT('easy', 'سهل — كلمات يومية'),
+          OPT('medium', 'متوسط — همزات وتاء مربوطة'), OPT('hard', 'صعب — همزات متوسطة ومتطرفة')], 'easy'),
+        F('customWords', 'كلمات المعلم (لو اخترت مصدر المعلم)', 'textarea',
+          { wide: true, placeholder: 'اكتب الكلمات مفصولة بمسافات أو كل كلمة في سطر' }),
+        F('count', 'عدد كلمات الاختبار', 'number', { value: 10, min: 1, max: 50 })],
+      customRun: dictationCustomRun },
+    { id: 'arithmetic-drill', cat: 'edu', name: 'تدريب عمليات حسابية', desc: 'أسئلة جمع وطرح وضرب وقسمة بمستويات سهل ومتوسط وصعب، سؤال سؤال مع تصحيح فوري ونتيجة.',
+      keywords: 'arithmetic drill math practice addition subtraction multiplication division تدريب عمليات حسابية جمع طرح ضرب قسمة رياضيات اطفال',
+      fields: [SEL('level', 'المستوى', [OPT('easy', 'سهل'), OPT('medium', 'متوسط'), OPT('hard', 'صعب')], 'easy'),
+        SEL('operation', 'العملية', [OPT('mixed', 'مختلط — كل العمليات'), OPT('add', 'جمع'),
+          OPT('sub', 'طرح'), OPT('mul', 'ضرب'), OPT('div', 'قسمة')], 'mixed'),
+        F('count', 'عدد الأسئلة', 'number', { value: 10, min: 1, max: 50 })],
+      customRun: arithmeticCustomRun },
+    { id: 'cumulative-grade-estimator', cat: 'edu', name: 'مقدّر المعدل التراكمي', desc: 'قدّر معدلك التراكمي الجديد من معدلك السابق ومواد متوقعة بساعاتها، واعرف متوسط النقاط اللازم لهدفك.',
+      keywords: 'cumulative gpa estimator target credits تقدير معدل تراكمي مواد ساعات نقاط هدف جامعة',
+      fields: [F('prevGpa', 'معدلك التراكمي السابق من 4 (اختياري)', 'number', { min: 0, max: 4, step: 'any', placeholder: 'مثال: 3.2' }),
+        F('prevCredits', 'ساعاتك السابقة (اختياري)', 'number', { min: 0, step: 'any', placeholder: 'مثال: 60' }),
+        F('subjects', 'المواد المتوقعة (سطر لكل مادة: الاسم، الساعات، النقاط المتوقعة من 4)', 'textarea',
+          { wide: true, value: 'فيزياء، 3، 3.7\nبرمجة، 3، 4\nعربي، 2، 3.3',
+            hint: 'النقاط المتوقعة تقديرك انت لدرجتك في المادة' }),
+        F('target', 'المعدل التراكمي المستهدف (اختياري)', 'number', { min: 0, max: 4, step: 'any', placeholder: 'مثال: 3.5' })],
+      run: function (v) {
+        var r = cumulativeGradeEstimate(v.prevGpa, v.prevCredits, v.subjects, v.target);
+        var lines = [];
+        if (r.prevGpa != null) lines.push('السابق: ' + fmt(r.prevGpa) + ' على ' + fmt(r.prevCredits, 0) + ' ساعة');
+        lines.push('معدل المواد الجديدة وحده: ' + fmt(r.termGpa) + ' على ' + fmt(r.newCredits, 0) + ' ساعة');
+        lines.push('------------------------');
+        lines.push('المعدل التراكمي المقدّر: ' + fmt(r.estimatedCumulative) + ' من 4 (على ' + fmt(r.totalCredits, 0) + ' ساعة)');
+        if (r.targetGpa != null) {
+          if (r.requiredAvgPoints <= 0) {
+            lines.push('هدفك ' + fmt(r.targetGpa) + ' مضمون حتى لو جبت صفر في المواد الجديدة — بس متجربش.');
+          } else if (r.targetFeasible) {
+            lines.push('عشان توصل لهدف ' + fmt(r.targetGpa) + ' محتاج متوسط نقاط ' + fmt(r.requiredAvgPoints) + ' في المواد الجديدة.');
+          } else {
+            lines.push('هدف ' + fmt(r.targetGpa) + ' مش ممكن بالمواد دي وحدها — محتاج متوسط ' + fmt(r.requiredAvgPoints) + ' وهو أعلى من 4. أقصى تراكمي ممكن دلوقتي ' +
+              fmt((r.prevGpa * r.prevCredits + 4 * r.newCredits) / r.totalCredits) + '.');
+          }
+        }
+        return { text: lines.join('\n'), filename: 'cumulative-gpa-estimate.txt',
+          note: 'ده تقدير على نقاط متوقعة انت كتبتها ومقياس 4 — النتيجة الفعلية حسب درجاتك ولائحة جامعتك.' };
+      } },
+    { id: 'spaced-repetition-scheduler', cat: 'edu', name: 'جدولة مراجعة متباعدة (قالب)', desc: 'قالب مواعيد مراجعة متباعدة لدرس واحد: مذاكرة أولى ثم مراجعات بعد أيام متزايدة بتواريخ حقيقية.',
+      keywords: 'spaced repetition scheduler review schedule template مراجعة متباعدة جدولة حفظ ذاكرة قالب تواريخ',
+      fields: [F('topic', 'الدرس أو الموضوع', 'text', { placeholder: 'مثال: درس الهمزة المتوسطة' }),
+        F('startDate', 'تاريخ أول مذاكرة (فاضي يعني النهاردة)', 'date'),
+        SEL('plan', 'خطة التباعد', [OPT('standard', 'قياسية — لحد 60 يوم'),
+          OPT('intensive', 'مكثفة — قبل امتحان قريب'), OPT('light', 'خفيفة — طويلة المدى')], 'standard')],
+      run: function (v) {
+        var startIso = String(v.startDate || '').trim() || eduIsoDate(new Date());
+        var r = spacedRepetitionSchedule(v.topic, startIso, v.plan);
+        var lines = ['قالب مراجعة متباعدة — ' + r.topic + ' (خطة ' + r.planLabel + ')', ''];
+        r.sessions.forEach(function (s) {
+          lines.push(s.session + '. ' + s.label + ': ' + eduDateText(s.date));
+        });
+        lines.push('', 'في كل مراجعة: حاول تفتكر الأول من غير ما تبص، وبعدين راجع اللي نسيته بس.');
+        return { text: lines.join('\n'), filename: 'spaced-repetition.txt',
+          note: 'دي مواعيد قالب بفترات ثابتة معروفة في المراجعة المتباعدة — لو نسيت درس في مراجعة، قرّب المراجعة اللي بعدها بدل ما تستنى الموعد.' };
+      } },
+    { id: 'english-verb-forms', cat: 'edu', name: 'مرجع تصريفات أفعال إنجليزية', desc: 'جدول بحث في أفعال إنجليزية شائعة: المصدر والماضي والتصريف الثالث والمعنى بالعربي.',
+      keywords: 'english verb forms irregular past participle reference تصريفات أفعال إنجليزية ماضي تصريف ثالث قاموس',
+      fields: [F('query', 'الفعل بالإنجليزية (فاضي لعرض الكل)', 'text', { dir: 'ltr', placeholder: 'go / teach / went' })],
+      run: function (v) {
+        var r = englishVerbForms(v.query);
+        var lines;
+        if (r.matches.length) {
+          lines = [(r.query ? 'نتائج البحث عن «' + r.query + '»' : 'أفعال إنجليزية شائعة (' + r.total + ' فعل)') + ':', '',
+            'المصدر — الماضي — التصريف الثالث — المعنى'];
+          r.matches.forEach(function (verb) {
+            lines.push(verb.base + ' — ' + verb.past + ' — ' + verb.participle + ' — ' + verb.meaning);
+          });
+        } else {
+          lines = ['الفعل «' + r.query + '» مش في جدول الأفعال الشاذة الشائعة عندنا.',
+            'لو هو فعل منتظم (regular) فتصريفه التقريبي: ' + r.regularGuess.base + ' — ' +
+            r.regularGuess.past + ' — ' + r.regularGuess.participle];
+        }
+        return { text: lines.join('\n'), filename: 'english-verb-forms.txt',
+          note: r.matches.length
+            ? 'الجدول فيه ' + r.total + ' فعل شائع — ابحث بالمصدر أو الماضي أو التصريف الثالث.'
+            : 'التصريف المنتظم ده قاعدة تقريبية عامة — تأكد من قاموس لو الفعل شاذ أو مضاعف الحرف الأخير.' };
+      } },
+    { id: 'multiplication-table-generator', cat: 'edu', name: 'مولّد جدول الضرب الكامل', desc: 'جدول ضرب رقم معين أو كل الجداول من 1 لـ12، جاهز للنسخ أو التحميل والطباعة.',
+      keywords: 'multiplication table generator times tables جدول ضرب كامل طباعة اطفال رياضيات حفظ',
+      fields: [F('number', 'جدول رقم كام (0 يعني كل الجداول 1–12)', 'number', { value: 7, min: 0, max: 100 }),
+        F('upTo', 'لحد رقم كام', 'number', { value: 12, min: 1, max: 100 })],
+      run: function (v) {
+        var r = multiplicationTableGenerate(v.number, v.upTo);
+        return { text: r.text, filename: 'multiplication-table.txt',
+          note: r.number ? 'جدول ضرب ' + r.number + ' لحد ' + r.upTo + ' — انسخه أو حمّله للطباعة.'
+            : 'كل جداول الضرب من 1 لـ12 لحد ' + r.upTo + ' — انسخها أو حمّلها للطباعة.' };
+      } },
+    { id: 'fraction-visualizer', cat: 'edu', name: 'مبسّط وممثّل الكسور بصريًا', desc: 'بسّط أي كسر وشوفه مرسومًا كشريط ملوّن، مع قيمته العشرية ونسبته وكسور مكافئة وعدد كسري.',
+      keywords: 'fraction visualizer simplify equivalent mixed number كسر تبسيط مكافئ عدد كسري تمثيل بصري بسط مقام',
+      fields: [F('numerator', 'البسط (الرقم اللي فوق)', 'number', { value: 6, step: '1' }),
+        F('denominator', 'المقام (الرقم اللي تحت)', 'number', { value: 8, step: '1' })],
+      run: function (v) {
+        var r = fractionVisualize(v.numerator, v.denominator);
+        var lines = ['الكسر: ' + r.numerator + '/' + r.denominator];
+        lines.push(r.isSimplified
+          ? 'هو في أبسط صورة خلاص: ' + r.simplified.numerator + '/' + r.simplified.denominator
+          : 'أبسط صورة: ' + r.simplified.numerator + '/' + r.simplified.denominator +
+            ' (قسمنا البسط والمقام على ' + r.gcd + ')');
+        if (r.mixed) lines.push('كعدد كسري: ' + r.mixed.whole + ' و' + Math.abs(r.mixed.numerator) + '/' + r.mixed.denominator);
+        lines.push('القيمة العشرية: ' + fmt(r.value, 4) + ' — النسبة المئوية: ' + fmt(r.percent, 1) + '%');
+        lines.push('التمثيل النصي للجزء الكسري: ' + r.bar + ' (' + r.filledCells + ' من 20)');
+        lines.push('كسور مكافئة: ' + r.equivalents.map(function (e) {
+          return e.numerator + '/' + e.denominator;
+        }).join(' = '));
+        lines.push('', 'كود SVG للرسم:', r.svg);
+        return { text: lines.join('\n'), filename: 'fraction.txt',
+          preview: { type: 'svgimg', svg: r.svg },
+          note: 'الشريط الملوّن فوق بيمثل الكسر المبسط — لو المقام كبير، الخلايا بتتقرب لأقرب خلية.' };
+      } },
+    { id: 'exam-score-needed', cat: 'edu', name: 'حاسبة الدرجة المطلوبة في النهائي', desc: 'محتاج كام في الامتحان النهائي عشان توصل لنسبتك المستهدفة، وهل الهدف ممكن أصلًا؟',
+      keywords: 'exam score needed final grade target calculator درجة مطلوبة امتحان نهائي هدف نسبة أعمال سنة',
+      fields: [F('obtained', 'درجاتك لحد دلوقتي (أعمال سنة واختبارات)', 'number', { value: 35, min: 0, step: 'any' }),
+        F('maxSoFar', 'الدرجة الكاملة لحد دلوقتي', 'number', { value: 40, min: 0, step: 'any' }),
+        F('finalMax', 'درجة الامتحان النهائي الكاملة', 'number', { value: 60, min: 0, step: 'any' }),
+        F('target', 'النسبة الكلية المستهدفة %', 'number', { value: 85, min: 0, max: 100, step: 'any' })],
+      run: function (v) {
+        var r = examScoreNeeded(v.obtained, v.maxSoFar, v.finalMax, v.target);
+        var lines = ['درجاتك الحالية: ' + fmt(r.obtained) + ' من ' + fmt(r.maxSoFar) +
+          ' — والمجموع الكلي للمادة ' + fmt(r.totalMax) + ' (النهائي من ' + fmt(r.finalMax) + ')',
+          'هدفك: ' + fmt(r.targetPercent, 1) + '% من المجموع الكلي', '------------------------'];
+        if (r.status === 'already') {
+          lines.push('هدفك مضمون خلاص حتى لو جبت صفر في النهائي — درجاتك الحالية وحدها ' +
+            fmt(r.currentPercentOfTotal, 1) + '% من المجموع. برضه ذاكر، التقدير الأعلى يستاهل.');
+        } else if (r.status === 'impossible') {
+          lines.push('الهدف ده مش ممكن حسابيًا — حتى لو جبت الدرجة الكاملة في النهائي، أقصى نسبة توصلها ' +
+            fmt(r.maxPossiblePercent, 1) + '%. ركّز على أقرب هدف ممكن.');
+        } else {
+          lines.push('محتاج في النهائي: ' + fmt(r.needed) + ' درجة من ' + fmt(r.finalMax) +
+            ' — يعني ' + fmt(r.neededPercentOfFinal, 1) + '% من ورقة النهائي.');
+          lines.push('أقصى نسبة ممكنة لو جبت الدرجة الكاملة: ' + fmt(r.maxPossiblePercent, 1) + '%');
+        }
+        return { text: lines.join('\n'), filename: 'exam-score-needed.txt',
+          note: 'الحساب على الدرجات اللي كتبتها — لو فيه درجات إضافية أو رأفة أو توزيع مختلف في لائحتك، عدّل الأرقام.' };
+      } },
+    { id: 'quran-memorization-scheduler', cat: 'edu', name: 'مخطط جدول حفظ القرآن', desc: 'خطة حفظ بعدد صفحات أو آيات يوميًا وأيام حفظ أسبوعيًا وتاريخ إتمام متوقع — خطة ومواعيد فقط، بدون نص قرآني.',
+      keywords: 'quran memorization scheduler plan pages ayahs جدول حفظ قرآن خطة صفحات آيات تاريخ إتمام',
+      fields: [SEL('mode', 'وحدة الحفظ اليومية', [OPT('pages', 'صفحات يوميًا'), OPT('ayahs', 'آيات يوميًا')], 'pages'),
+        F('total', 'إجمالي المطلوب حفظه (صفحات أو آيات)', 'number', { value: 604, min: 1, step: '1',
+          hint: '604 صفحة هو الشائع في مصحف المدينة — عدّل الرقم حسب مصحفك أو الجزء اللي هتحفظه' }),
+        F('perDay', 'مقدار الحفظ في اليوم الواحد', 'number', { value: 1, min: 0, step: 'any' }),
+        F('daysPerWeek', 'أيام الحفظ في الأسبوع', 'number', { value: 6, min: 1, max: 7 }),
+        F('startDate', 'تاريخ بداية الحفظ (فاضي يعني النهاردة)', 'date')],
+      run: function (v) {
+        var startIso = String(v.startDate || '').trim() || eduIsoDate(new Date());
+        var r = quranMemorizationSchedule(v.mode, v.total, v.perDay, startIso, v.daysPerWeek);
+        var lines = ['خطة حفظ: ' + fmt(r.total, 0) + ' ' + r.unit + ' بمقدار ' + fmt(r.perDay) + ' ' + r.unit +
+          ' في يوم الحفظ، ' + r.daysPerWeek + ' أيام أسبوعيًا',
+          'البداية: ' + eduDateText(r.start),
+          'أيام الحفظ اللازمة: ' + fmt(r.studyDaysNeeded, 0) + ' يوم حفظ (' + fmt(r.calendarDays, 0) + ' يوم على التقويم مع أيام الراحة)',
+          'تاريخ الإتمام المتوقع: ' + eduDateText(r.finish)];
+        if (r.milestones.length) {
+          lines.push('', 'محطات على الطريق:');
+          r.milestones.forEach(function (m) {
+            lines.push('- حوالي ' + m.percent + '% (' + fmt(m.cumulative, 0) + ' ' + r.unit + ') بحلول ' + eduDateText(m.date));
+          });
+        }
+        lines.push('', 'نصيحة للثبات: اربط الحفظ بوقت ثابت، وراجع القديم قبل الجديد كل يوم — المراجعة هي اللي بتثبّت الحفظ.');
+        return { text: lines.join('\n'), filename: 'quran-memorization-plan.txt',
+          note: 'دي خطة مواعيد بس من أرقامك — مفيهاش أي نص قرآني. الإجمالي الافتراضي قابل للتعديل حسب مصحفك، وتاريخ الإتمام بيفترض الالتزام من غير انقطاع.' };
+      } },
     /*__MORE_TOOLS__*/
   ];
 
   return { cat: 'edu', TOOLS: TOOLS, logic: {
     eduNum, eduRange, eduInt, eduLines, eduSplit, eduShuffle, eduClock, eduParseDate, eduIsoDate, eduDateText, eduGradeBand, eduMinutesText, gradePercentage, gpaCalculator, studySchedule, pomodoroPlan, flashcardsGenerate, arabicTypingText, arabicTypingScore, multiplicationTrainer, gradeConverter, examRevisionPlan, examCountdown, mcqGenerator, absenceAllowance,
+    gpaScaleConvert, classTimetableGenerate, dictationPick, dictationScore, arithmeticDrillGenerate, arithmeticCheck, cumulativeGradeEstimate, spacedRepetitionSchedule, englishVerbForms, multiplicationTableGenerate, fractionVisualize, examScoreNeeded, quranMemorizationSchedule,
     /*__MORE_LOGIC_EXPORT__*/
   } };
 });

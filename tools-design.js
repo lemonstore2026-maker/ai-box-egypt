@@ -508,6 +508,431 @@
       canvas.toBlob(function (blob) { resolve(blob); }, format, quality == null ? 0.92 : quality);
     });
   }
+  /* ---- design batch 300: pure logic ---- */
+  function cleanLine(v, what, max, required) {
+    var s = String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+    if (required && !s) err('اكتب ' + what + ' الأول.');
+    if (s.length > (max || 120)) err(what + ' طويل زيادة — الحد الأقصى ' + (max || 120) + ' حرف.');
+    return s;
+  }
+  function hasArabic(s) { return /[\u0600-\u06FF]/.test(String(s || '')); }
+
+  /* simple original stroke icons on a 24x24 grid, drawn for this tool */
+  var SVG_ICON_PATHS = {
+    home: '<path d="M4 11.5 12 4l8 7.5"/><path d="M6.5 9.8V20h11V9.8"/><path d="M10 20v-5h4v5"/>',
+    heart: '<path d="M12 20s-7.5-4.6-9.3-9C1.4 7.6 3.4 4.5 6.6 4.5c2 0 3.9 1.1 5.4 3 1.5-1.9 3.4-3 5.4-3 3.2 0 5.2 3.1 3.9 6.5C19.5 15.4 12 20 12 20Z"/>',
+    star: '<path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.5 9.7l5.9-.9Z"/>',
+    search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/>',
+    user: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c1.2-3.6 4-5.5 7.5-5.5s6.3 1.9 7.5 5.5"/>',
+    settings: '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/>',
+    mail: '<rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="m4 7 8 6 8-6"/>',
+    phone: '<path d="M5 3.5h4l1.5 5-2.5 2a13 13 0 0 0 5.5 5.5l2-2.5 5 1.5v4c0 .8-.7 1.5-1.5 1.4C10.6 19.6 4.4 13.4 3.6 5 3.5 4.2 4.2 3.5 5 3.5Z"/>',
+    camera: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8.5 7 10 4h4l1.5 3"/><circle cx="12" cy="13.5" r="3.6"/>',
+    download: '<path d="M12 3.5v11M7 10l5 5 5-5"/><path d="M4 19.5h16"/>',
+    check: '<path d="m4.5 12.5 5 5L19.5 6.5"/>',
+    'arrow-right': '<path d="M4 12h15M13.5 6l6 6-6 6"/>',
+    bell: '<path d="M6 16.5v-5a6 6 0 0 1 12 0v5l1.5 3h-15Z"/><path d="M10 21a2.2 2.2 0 0 0 4 0"/>',
+    calendar: '<rect x="3.5" y="5" width="17" height="16" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+    pin: '<path d="M12 21s-6.5-5.4-6.5-10.5a6.5 6.5 0 0 1 13 0C18.5 15.6 12 21 12 21Z"/><circle cx="12" cy="10.5" r="2.4"/>',
+    play: '<path d="M7 4.5v15l13-7.5Z"/>',
+    cart: '<path d="M3 4h2.5l2.2 11h10.5l2-8H7"/><circle cx="9" cy="20" r="1.4"/><circle cx="17" cy="20" r="1.4"/>',
+    edit: '<path d="M4 20h4.5L20 8.5a2.1 2.1 0 0 0-3-3L5.5 17Z"/><path d="m14.5 7 3 3"/>'
+  };
+  var SVG_ICON_NAMES = Object.keys(SVG_ICON_PATHS);
+  function svgIconSvg(icon, color, size, strokeWidth) {
+    if (!SVG_ICON_PATHS[icon]) err('اختر أيقونة صحيحة من القائمة.');
+    var hex = rgbToHex(parseColor(color));
+    var s = Math.round(num(size == null ? 48 : size, 'حجم الأيقونة'));
+    if (s < 12 || s > 1024) err('حجم الأيقونة لازم يكون بين 12 و1024 بكسل.');
+    var sw = num(strokeWidth == null ? 2 : strokeWidth, 'سمك الخط');
+    if (sw < 0.5 || sw > 4) err('سمك الخط لازم يكون بين 0.5 و4.');
+    sw = Math.round(sw * 10) / 10;
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="' +
+      hex + '" stroke-width="' + sw + '" stroke-linecap="round" stroke-linejoin="round">' + SVG_ICON_PATHS[icon] + '</svg>';
+  }
+
+  function businessCardData(name, title, company, phone, email, website, template) {
+    var templates = ['classic', 'modern', 'minimal'];
+    if (templates.indexOf(template) < 0) err('اختر قالب بطاقة أعمال صحيح: كلاسيك أو عصري أو بسيط.');
+    var data = {
+      width: 1050, height: 600, template: template,
+      name: cleanLine(name, 'الاسم', 60, true),
+      title: cleanLine(title, 'المسمى الوظيفي', 70),
+      company: cleanLine(company, 'اسم الشركة أو العلامة', 70),
+      contacts: [cleanLine(phone, 'رقم الهاتف', 40), cleanLine(email, 'البريد الإلكتروني', 70),
+        cleanLine(website, 'الموقع أو حساب التواصل', 80)].filter(Boolean)
+    };
+    if (data.contacts.length > 3) err('بيانات التواصل كتيرة على بطاقة واحدة.');
+    return data;
+  }
+  function bookCoverData(title, author, subtitle, format, template) {
+    var sizes = { book: { width: 1600, height: 2400 }, post: { width: 1080, height: 1350 }, square: { width: 1080, height: 1080 } };
+    if (!sizes[format]) err('اختر مقاس الغلاف: كتاب أو منشور أو مربع.');
+    if (['bands', 'circle', 'frame'].indexOf(template) < 0) err('اختر قالب غلاف صحيح: أشرطة أو دائرة أو إطار.');
+    return {
+      width: sizes[format].width, height: sizes[format].height, format: format, template: template,
+      title: cleanLine(title, 'عنوان الكتاب أو المنشور', 120, true),
+      author: cleanLine(author, 'اسم المؤلف', 70),
+      subtitle: cleanLine(subtitle, 'العنوان الفرعي', 140)
+    };
+  }
+
+  function checkPixels(data, width, height) {
+    var w = positiveDim(width, 'عرض الصورة'), h = positiveDim(height, 'ارتفاع الصورة');
+    if (w * h > 25000000) err('الصورة كبيرة زيادة على المعالجة دي — صغّرها الأول (الحد 25 مليون بكسل).');
+    if (!data || data.length !== w * h * 4) err('بيانات بكسلات الصورة غير مكتملة.');
+    return { width: w, height: h };
+  }
+  function sharpenKernel(strength) {
+    var s = num(strength == null ? 45 : strength, 'قوة تحسين الحدة');
+    if (s < 0 || s > 100) err('قوة تحسين الحدة لازم تكون بين 0 و100.');
+    var k = s / 50, nk = k ? -k : 0;
+    return [0, nk, 0, nk, 1 + 4 * k, nk, 0, nk, 0];
+  }
+  function convolvePixels(data, width, height, kernel) {
+    var d = checkPixels(data, width, height), w = d.width, h = d.height;
+    if (!kernel || kernel.length !== 9 || kernel.some(function (v) { return !isFinite(Number(v)); })) {
+      err('مصفوفة الفلتر (Kernel) لازم تكون 9 أرقام صالحة.');
+    }
+    var out = new Uint8ClampedArray(data.length);
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        var idx = (y * w + x) * 4;
+        for (var ch = 0; ch < 3; ch++) {
+          var sum = 0, ki = 0;
+          for (var dy = -1; dy <= 1; dy++) {
+            var yy = Math.max(0, Math.min(h - 1, y + dy));
+            for (var dx = -1; dx <= 1; dx++, ki++) {
+              var xx = Math.max(0, Math.min(w - 1, x + dx));
+              sum += data[(yy * w + xx) * 4 + ch] * Number(kernel[ki]);
+            }
+          }
+          out[idx + ch] = sum;
+        }
+        out[idx + 3] = data[idx + 3];
+      }
+    }
+    return out;
+  }
+  function denoisePixels(data, width, height, method, strength) {
+    var d = checkPixels(data, width, height), w = d.width, h = d.height;
+    if (method !== 'median' && method !== 'blur') err('اختر طريقة تقليل الضوضاء: وسيط (Median) أو تمويه خفيف.');
+    var s = num(strength == null ? 60 : strength, 'قوة تقليل الضوضاء');
+    if (s < 0 || s > 100) err('قوة تقليل الضوضاء لازم تكون بين 0 و100.');
+    var blend = s / 100;
+    var out = new Uint8ClampedArray(data.length);
+    var vals = new Array(9);
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        var idx = (y * w + x) * 4;
+        for (var ch = 0; ch < 3; ch++) {
+          var n = 0, sum = 0;
+          for (var dy = -1; dy <= 1; dy++) {
+            var yy = Math.max(0, Math.min(h - 1, y + dy));
+            for (var dx = -1; dx <= 1; dx++) {
+              var xx = Math.max(0, Math.min(w - 1, x + dx));
+              var v = data[(yy * w + xx) * 4 + ch];
+              vals[n++] = v; sum += v;
+            }
+          }
+          var filtered;
+          if (method === 'median') {
+            var sorted = vals.slice().sort(function (a, b) { return a - b; });
+            filtered = sorted[4];
+          } else filtered = sum / 9;
+          out[idx + ch] = data[idx + ch] * (1 - blend) + filtered * blend;
+        }
+        out[idx + 3] = data[idx + 3];
+      }
+    }
+    return out;
+  }
+  function selectiveColorPixels(data, width, height, target, tolerance, feather) {
+    var d = checkPixels(data, width, height);
+    var t = parseColor(target);
+    var tol = num(tolerance == null ? 70 : tolerance, 'تسامح اللون');
+    var fe = num(feather == null ? 40 : feather, 'تنعيم الانتقال');
+    if (tol < 0 || tol > 300) err('تسامح اللون لازم يكون بين 0 و300.');
+    if (fe < 0 || fe > 200) err('تنعيم الانتقال لازم يكون بين 0 و200.');
+    var out = new Uint8ClampedArray(data.length), kept = 0, total = d.width * d.height;
+    for (var i = 0; i < data.length; i += 4) {
+      var r = data[i], g = data[i + 1], b = data[i + 2];
+      var gray = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+      var dist = Math.sqrt((r - t.r) * (r - t.r) + (g - t.g) * (g - t.g) + (b - t.b) * (b - t.b));
+      var keep;
+      if (dist <= tol) keep = 1;
+      else if (!fe || dist >= tol + fe) keep = 0;
+      else keep = 1 - (dist - tol) / fe;
+      if (keep > 0.5) kept++;
+      out[i] = gray + (r - gray) * keep;
+      out[i + 1] = gray + (g - gray) * keep;
+      out[i + 2] = gray + (b - gray) * keep;
+      out[i + 3] = data[i + 3];
+    }
+    return { data: out, keptPercent: Math.round(kept / total * 1000) / 10, targetHex: rgbToHex(t) };
+  }
+  function histogramData(data, width, height) {
+    var d = checkPixels(data, width, height), total = d.width * d.height;
+    var bins = { r: new Array(256).fill(0), g: new Array(256).fill(0), b: new Array(256).fill(0), lum: new Array(256).fill(0) };
+    var sums = { r: 0, g: 0, b: 0, lum: 0 };
+    for (var i = 0; i < data.length; i += 4) {
+      var r = data[i], g = data[i + 1], b = data[i + 2];
+      var lum = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+      bins.r[r]++; bins.g[g]++; bins.b[b]++; bins.lum[lum]++;
+      sums.r += r; sums.g += g; sums.b += b; sums.lum += lum;
+    }
+    function avg(v) { return Math.round(v / total * 10) / 10; }
+    var maxBin = 0;
+    ['r', 'g', 'b', 'lum'].forEach(function (k) {
+      bins[k].forEach(function (v) { if (v > maxBin) maxBin = v; });
+    });
+    return {
+      bins: bins, total: total, maxBin: maxBin,
+      averages: { r: avg(sums.r), g: avg(sums.g), b: avg(sums.b), lum: avg(sums.lum) }
+    };
+  }
+  function histogramText(stats) {
+    if (!stats || !stats.averages) err('مفيش بيانات هيستوجرام لسه — اختر صورة الأول.');
+    var a = stats.averages;
+    var tone = a.lum < 85 ? 'الصورة غامقة عمومًا' : a.lum > 170 ? 'الصورة فاتحة عمومًا' : 'إضاءة الصورة متوسطة عمومًا';
+    return [
+      'متوسط الأحمر (R): ' + a.r + ' / 255',
+      'متوسط الأخضر (G): ' + a.g + ' / 255',
+      'متوسط الأزرق (B): ' + a.b + ' / 255',
+      'متوسط السطوع: ' + a.lum + ' / 255 — ' + tone + '.',
+      'عدد البكسلات المحللة: ' + fmt(stats.total, 0)
+    ].join('\n');
+  }
+  function dominantColors(data, width, height, count) {
+    var d = checkPixels(data, width, height);
+    var n = Math.round(num(count == null ? 6 : count, 'عدد الألوان'));
+    if (n < 1 || n > 12) err('عدد الألوان المهيمنة لازم يكون بين 1 و12.');
+    var buckets = {};
+    var total = 0;
+    for (var i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 16) continue;
+      var key = (data[i] >> 4) + ',' + (data[i + 1] >> 4) + ',' + (data[i + 2] >> 4);
+      var bk = buckets[key] || (buckets[key] = { count: 0, r: 0, g: 0, b: 0 });
+      bk.count++; bk.r += data[i]; bk.g += data[i + 1]; bk.b += data[i + 2];
+      total++;
+    }
+    if (!total) err('الصورة كلها شفافة تقريبًا — مفيش ألوان نستخرجها.');
+    return Object.keys(buckets).map(function (key) {
+      var bk = buckets[key];
+      var c = { r: Math.round(bk.r / bk.count), g: Math.round(bk.g / bk.count), b: Math.round(bk.b / bk.count) };
+      return { hex: rgbToHex(c), r: c.r, g: c.g, b: c.b, count: bk.count,
+        percent: Math.round(bk.count / total * 1000) / 10 };
+    }).sort(function (a, b) { return b.count - a.count; }).slice(0, n);
+  }
+
+  function cssGridCss(columns, rows, columnGap, rowGap) {
+    var cols = Math.round(num(columns, 'عدد الأعمدة'));
+    var rws = Math.round(num(rows, 'عدد الصفوف'));
+    if (cols < 1 || cols > 12) err('عدد الأعمدة لازم يكون بين 1 و12.');
+    if (rws < 1 || rws > 12) err('عدد الصفوف لازم يكون بين 1 و12.');
+    var cg = clampPx(columnGap == null ? 16 : columnGap, 'فجوة الأعمدة', 200);
+    var rg = clampPx(rowGap == null ? cg : rowGap, 'فجوة الصفوف', 200);
+    var css = ['.grid {', '  display: grid;',
+      '  grid-template-columns: repeat(' + cols + ', 1fr);',
+      '  grid-template-rows: repeat(' + rws + ', 1fr);',
+      '  column-gap: ' + cg + 'px;', '  row-gap: ' + rg + 'px;', '}'].join('\n');
+    return { css: css, columns: cols, rows: rws, columnGap: cg, rowGap: rg, items: cols * rws };
+  }
+  function cssAnimationCss(type, durationMs, iterations, timing) {
+    var framesMap = {
+      fade: { name: 'fade-in', frames: [{ opacity: '0' }, { opacity: '1' }],
+        cssFrames: ['  from { opacity: 0; }', '  to { opacity: 1; }'] },
+      slide: { name: 'slide-up', frames: [{ transform: 'translateY(40px)', opacity: '0' }, { transform: 'translateY(0)', opacity: '1' }],
+        cssFrames: ['  from { transform: translateY(40px); opacity: 0; }', '  to { transform: translateY(0); opacity: 1; }'] },
+      bounce: { name: 'bounce-soft',
+        frames: [{ transform: 'translateY(0)' }, { transform: 'translateY(-36px)' }, { transform: 'translateY(0)' },
+          { transform: 'translateY(-16px)' }, { transform: 'translateY(0)' }],
+        cssFrames: ['  0%, 100% { transform: translateY(0); }', '  35% { transform: translateY(-36px); }',
+          '  55% { transform: translateY(0); }', '  75% { transform: translateY(-16px); }'] },
+      zoom: { name: 'zoom-in', frames: [{ transform: 'scale(0.6)', opacity: '0' }, { transform: 'scale(1)', opacity: '1' }],
+        cssFrames: ['  from { transform: scale(0.6); opacity: 0; }', '  to { transform: scale(1); opacity: 1; }'] }
+    };
+    if (!framesMap[type]) err('اختر نوع حركة صحيح: ظهور أو انزلاق أو قفز أو تكبير.');
+    var dur = Math.round(num(durationMs == null ? 900 : durationMs, 'مدة الحركة'));
+    if (dur < 100 || dur > 10000) err('مدة الحركة لازم تكون بين 100 و10000 مللي ثانية.');
+    var timings = ['ease', 'linear', 'ease-in', 'ease-out', 'ease-in-out'];
+    if (timings.indexOf(timing) < 0) err('اختر توقيت حركة صحيح (Timing).');
+    var iter;
+    if (iterations === 'infinite') iter = 'infinite';
+    else {
+      var it = Math.round(num(iterations == null ? 1 : iterations, 'عدد مرات التكرار'));
+      if (it < 1 || it > 20) err('عدد مرات التكرار لازم يكون بين 1 و20 أو لا نهائي.');
+      iter = String(it);
+    }
+    var f = framesMap[type];
+    var css = ['@keyframes ' + f.name + ' {'].concat(f.cssFrames).concat(['}', '',
+      '.animated {',
+      '  animation: ' + f.name + ' ' + dur + 'ms ' + timing + ' ' + iter + ';',
+      '}']).join('\n');
+    return { css: css, name: f.name, frames: f.frames, durationMs: dur, timing: timing,
+      iterations: iter === 'infinite' ? Infinity : Number(iter) };
+  }
+  function cssClipPathCss(shape, param) {
+    var p = param == null ? 5 : num(param, 'بارامتر الشكل');
+    function pt(x, y) { return (Math.round(x * 10) / 10) + '% ' + (Math.round(y * 10) / 10) + '%'; }
+    var clip;
+    if (shape === 'triangle') clip = 'polygon(' + pt(50, 0) + ', ' + pt(100, 100) + ', ' + pt(0, 100) + ')';
+    else if (shape === 'diamond') clip = 'polygon(' + pt(50, 0) + ', ' + pt(100, 50) + ', ' + pt(50, 100) + ', ' + pt(0, 50) + ')';
+    else if (shape === 'hexagon') {
+      var hp = [];
+      for (var i = 0; i < 6; i++) {
+        var a = Math.PI / 3 * i - Math.PI / 2;
+        hp.push(pt(50 + 50 * Math.cos(a), 50 + 50 * Math.sin(a)));
+      }
+      clip = 'polygon(' + hp.join(', ') + ')';
+    } else if (shape === 'star') {
+      var points = Math.round(p);
+      if (points < 3 || points > 12) err('عدد رؤوس النجمة لازم يكون بين 3 و12.');
+      var sp = [];
+      for (var j = 0; j < points * 2; j++) {
+        var r = j % 2 === 0 ? 50 : 21;
+        var sa = -Math.PI / 2 + j * Math.PI / points;
+        sp.push(pt(50 + r * Math.cos(sa), 50 + r * Math.sin(sa)));
+      }
+      clip = 'polygon(' + sp.join(', ') + ')';
+    } else if (shape === 'wave') {
+      var amp = p;
+      if (amp < 2 || amp > 30) err('ارتفاع الموجة لازم يكون بين 2 و30 (%).');
+      var wp = [pt(0, 0), pt(100, 0)];
+      for (var x = 100; x >= 0; x -= 5) {
+        wp.push(pt(x, 100 - amp / 2 - amp / 2 * Math.sin(x / 100 * Math.PI * 2)));
+      }
+      clip = 'polygon(' + wp.join(', ') + ')';
+    } else if (shape === 'circle') {
+      var radius = p;
+      if (radius < 10 || radius > 50) err('نصف قطر الدائرة لازم يكون بين 10 و50 (%).');
+      clip = 'circle(' + (Math.round(radius * 10) / 10) + '% at 50% 50%)';
+    } else err('اختر شكل قص صحيح: مثلث أو سداسي أو نجمة أو موجة أو معيّن أو دائرة.');
+    return { css: '.clipped {\n  clip-path: ' + clip + ';\n}', clipPath: clip };
+  }
+  function glassmorphismCss(color, opacity, blur, borderOpacity, radius) {
+    var c = parseColor(color);
+    var op = num(opacity == null ? 18 : opacity, 'شفافية الخلفية');
+    var bl = num(blur == null ? 14 : blur, 'قوة التمويه الزجاجي');
+    var bo = num(borderOpacity == null ? 35 : borderOpacity, 'شفافية الحدود');
+    if (op < 0 || op > 90) err('شفافية الخلفية لازم تكون بين 0 و90%.');
+    if (bl < 0 || bl > 60) err('قوة التمويه لازم تكون بين 0 و60 بكسل.');
+    if (bo < 0 || bo > 100) err('شفافية الحدود لازم تكون بين 0 و100%.');
+    var rad = clampPx(radius == null ? 20 : radius, 'انحناء الزوايا', 80);
+    var bg = 'rgba(' + c.r + ', ' + c.g + ', ' + c.b + ', ' + fmt(op / 100) + ')';
+    var border = '1px solid rgba(255, 255, 255, ' + fmt(bo / 100) + ')';
+    var filter = 'blur(' + Math.round(bl) + 'px) saturate(140%)';
+    var css = ['.glass {', '  background: ' + bg + ';',
+      '  backdrop-filter: ' + filter + ';',
+      '  -webkit-backdrop-filter: ' + filter + ';',
+      '  border: ' + border + ';',
+      '  border-radius: ' + rad + 'px;',
+      '  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.18);', '}'].join('\n');
+    return { css: css, background: bg, backdropFilter: filter, border: border, borderRadius: rad + 'px' };
+  }
+  function gradientTextCss(c1, c2, c3, angle, fontSize, useThird) {
+    var stops = [rgbToHex(parseColor(c1)), rgbToHex(parseColor(c2))];
+    if (useThird) stops.push(rgbToHex(parseColor(c3)));
+    var a = Math.round(num(angle == null ? 90 : angle, 'زاوية التدرج'));
+    if (a < -360 || a > 360) err('زاوية التدرج لازم تكون بين -360 و360 درجة.');
+    var size = Math.round(num(fontSize == null ? 56 : fontSize, 'حجم الخط'));
+    if (size < 12 || size > 160) err('حجم الخط لازم يكون بين 12 و160 بكسل.');
+    var bg = 'linear-gradient(' + a + 'deg, ' + stops.join(', ') + ')';
+    var css = ['.gradient-text {', '  background: ' + bg + ';',
+      '  -webkit-background-clip: text;', '  background-clip: text;',
+      '  color: transparent;', '  font-size: ' + size + 'px;', '  font-weight: 800;', '}'].join('\n');
+    return { css: css, background: bg, fontSize: size };
+  }
+  /* approximate simulation matrices (commonly published simplified model) */
+  var COLOR_BLIND_MATRICES = {
+    protanopia: [0.567, 0.433, 0, 0.558, 0.442, 0, 0, 0.242, 0.758],
+    deuteranopia: [0.625, 0.375, 0, 0.7, 0.3, 0, 0, 0.3, 0.7],
+    tritanopia: [0.95, 0.05, 0, 0, 0.433, 0.567, 0, 0.475, 0.525],
+    achromatopsia: [0.299, 0.587, 0.114, 0.299, 0.587, 0.114, 0.299, 0.587, 0.114]
+  };
+  function simulateColorBlindness(input, type) {
+    var m = COLOR_BLIND_MATRICES[type];
+    if (!m) err('اختر نوع عمى ألوان صحيح من القائمة.');
+    var c = parseColor(input);
+    return rgbToHex({
+      r: m[0] * c.r + m[1] * c.g + m[2] * c.b,
+      g: m[3] * c.r + m[4] * c.g + m[5] * c.b,
+      b: m[6] * c.r + m[7] * c.g + m[8] * c.b
+    });
+  }
+  function parsePaletteInput(text) {
+    var parts = String(text || '').split(/[\s,;]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+    if (!parts.length) err('اكتب لون واحد على الأقل بصيغة HEX مثل #D9A441.');
+    if (parts.length > 12) err('الحد الأقصى 12 لون في اللوحة الواحدة.');
+    return parts.map(function (p) { return rgbToHex(parseColor(p)); });
+  }
+  function colorBlindnessPalette(text, type) {
+    if (!COLOR_BLIND_MATRICES[type]) err('اختر نوع عمى ألوان صحيح من القائمة.');
+    return parsePaletteInput(text).map(function (hex) {
+      return { original: hex, simulated: simulateColorBlindness(hex, type) };
+    });
+  }
+  function typographyScale(base, ratio, steps) {
+    var b = num(base == null ? 16 : base, 'حجم الخط الأساسي');
+    if (b < 10 || b > 24) err('حجم الخط الأساسي لازم يكون بين 10 و24 بكسل.');
+    var r = num(ratio == null ? 1.25 : ratio, 'نسبة السلم');
+    if (r < 1.05 || r > 1.8) err('نسبة السلم لازم تكون بين 1.05 و1.8.');
+    var n = Math.round(num(steps == null ? 8 : steps, 'عدد درجات السلم'));
+    if (n < 4 || n > 10) err('عدد درجات السلم لازم يكون بين 4 و10.');
+    var names = ['xs', 'sm', 'base', 'lg', 'xl', '2xl', '3xl', '4xl', '5xl', '6xl'];
+    var start = -2;
+    if (n <= 5) start = -1;
+    var entries = [];
+    for (var i = 0; i < n; i++) {
+      var exp = start + i;
+      var px = Math.round(b * Math.pow(r, exp) * 10) / 10;
+      entries.push({ name: names[i + (start === -2 ? 0 : 1)] || ('step-' + i), exponent: exp,
+        px: px, rem: Math.round(px / 16 * 1000) / 1000 });
+    }
+    var lines = [':root {'];
+    entries.forEach(function (e) { lines.push('  --text-' + e.name + ': ' + e.rem + 'rem; /* ' + e.px + 'px */'); });
+    lines.push('}', '');
+    entries.forEach(function (e) { lines.push('.text-' + e.name + ' { font-size: var(--text-' + e.name + '); }'); });
+    return { entries: entries, css: lines.join('\n'), base: b, ratio: r };
+  }
+
+  /* ---- design batch 300: browser-only canvas helpers ---- */
+  function scaledImageCanvas(img, maxDim, whiteBg) {
+    var scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+    var canvas = makeCanvas(img.naturalWidth * scale, img.naturalHeight * scale);
+    var c = canvas.getContext('2d');
+    if (whiteBg) { c.fillStyle = '#ffffff'; c.fillRect(0, 0, canvas.width, canvas.height); }
+    c.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return { canvas: canvas, ctx: c, scaled: scale < 1, scale: scale };
+  }
+  function fitCanvasFont(c, text, maxWidth, startSize, weight) {
+    var size = startSize;
+    while (size > 14) {
+      c.font = weight + ' ' + size + 'px Cairo, Tahoma, sans-serif';
+      if (c.measureText(text).width <= maxWidth) break;
+      size -= Math.max(2, Math.round(size * 0.06));
+    }
+    c.font = weight + ' ' + size + 'px Cairo, Tahoma, sans-serif';
+    return size;
+  }
+  function pixelToolResult(ctx, img, val, maxDim, suffix, note, transform) {
+    var prep = scaledImageCanvas(img, maxDim, val.format === 'image/jpeg');
+    var canvas = prep.canvas, c = prep.ctx;
+    var imageData = c.getImageData(0, 0, canvas.width, canvas.height);
+    var extra = transform(imageData.data, canvas.width, canvas.height);
+    c.putImageData(imageData, 0, 0);
+    var fullNote = note + (extra ? ' ' + extra : '') +
+      (prep.scaled ? ' ملحوظة: الصورة اتصغرت لـ' + canvas.width + '×' + canvas.height +
+        ' قبل المعالجة عشان متعلّقش الجهاز.' : '');
+    ctx.canvasToResult(canvas, val.format || 'image/png', suffix, 0.92, fullNote);
+  }
+  function previewBox(ctx, node) {
+    var box = ctx.el('div', 'pv-box');
+    box.style.padding = '18px';
+    box.appendChild(node);
+    ctx.previewEl.replaceChildren(box);
+  }
+
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -1148,11 +1573,510 @@
               ? 'الميم جاهز — حمّله وانشره.' : 'اكتب نص علوي أو سفلي وهيظهر على الصورة فورًا.');
         });
       } },
+    { id: 'svg-icon-customizer', cat: 'design', name: 'مخصّص أيقونات SVG', desc: 'مكتبة أيقونات بسيطة مرسومة بمسارات أصلية — اختر الأيقونة واللون والحجم وسمك الخط، وانسخ كود SVG أو حمّله ملفًا.',
+      keywords: 'svg icon customizer library stroke ايقونة ايقونات مكتبة نسخ تحميل',
+      fields: [SEL('icon', 'الأيقونة', [OPT('home', 'بيت'), OPT('heart', 'قلب'), OPT('star', 'نجمة'),
+        OPT('search', 'بحث'), OPT('user', 'مستخدم'), OPT('settings', 'إعدادات'), OPT('mail', 'بريد'),
+        OPT('phone', 'هاتف'), OPT('camera', 'كاميرا'), OPT('download', 'تحميل'), OPT('check', 'صح'),
+        OPT('arrow-right', 'سهم'), OPT('bell', 'تنبيه'), OPT('calendar', 'تقويم'), OPT('pin', 'موقع'),
+        OPT('play', 'تشغيل'), OPT('cart', 'سلة شراء'), OPT('edit', 'تعديل')], 'heart'),
+        F('color', 'لون الأيقونة', 'color', { value: '#12283A' }),
+        F('size', 'الحجم (px)', 'range', { min: 12, max: 512, value: 96 }),
+        F('strokeWidth', 'سمك الخط', 'range', { min: 0.5, max: 4, step: 0.1, value: 2 })],
+      run: function (v) {
+        var svg = svgIconSvg(v.icon, v.color, v.size, v.strokeWidth);
+        return { text: svg, filename: 'icon-' + v.icon + '.svg', mime: 'image/svg+xml',
+          note: 'انسخ الكود والصقه في مشروعك، أو حمّله ملف SVG. الأيقونات بسيطة ومرسومة خصيصًا للأداة دي.',
+          preview: { type: 'svgimg', svg: svg } };
+      } },
+    { id: 'business-card-generator', cat: 'design', name: 'مولّد بطاقة أعمال', desc: 'بطاقة أعمال 1050×600 (مقاس طباعة شائع) باسمك ومسمّاك وبيانات التواصل، بثلاثة قوالب وألوانك — تحميل PNG.',
+      keywords: 'business card generator name card print بطاقة اعمال كارت شخصي اسم تواصل طباعة',
+      fields: [F('name', 'الاسم', 'text', { wide: true, value: 'محمود زكريا' }),
+        F('title', 'المسمى الوظيفي', 'text', { value: 'Art Director' }),
+        F('company', 'الشركة أو العلامة', 'text', { value: '' }),
+        F('phone', 'الهاتف / واتساب', 'text', { dir: 'ltr', value: '' }),
+        F('email', 'البريد الإلكتروني', 'text', { dir: 'ltr', value: '' }),
+        F('website', 'الموقع أو حساب التواصل', 'text', { dir: 'ltr', value: '' }),
+        SEL('template', 'القالب', [OPT('classic', 'كلاسيك — شريط جانبي'), OPT('modern', 'عصري — دوائر'),
+          OPT('minimal', 'بسيط — إطار رفيع')], 'classic'),
+        F('bg', 'لون الخلفية', 'color', { value: '#12283A' }),
+        F('fg', 'لون النص', 'color', { value: '#F4EAD5' }),
+        F('accent', 'اللون المميز', 'color', { value: '#D9A441' })],
+      customRun: function (ctx, v) {
+        var d = businessCardData(v.name, v.title, v.company, v.phone, v.email, v.website, v.template);
+        var canvas = makeCanvas(d.width, d.height);
+        var c = canvas.getContext('2d');
+        c.fillStyle = v.bg; c.fillRect(0, 0, d.width, d.height);
+        if (d.template === 'classic') { c.fillStyle = v.accent; c.fillRect(d.width - 26, 0, 26, d.height); }
+        else if (d.template === 'modern') {
+          c.globalAlpha = 0.2; c.fillStyle = v.accent;
+          c.beginPath(); c.arc(d.width - 60, 40, 260, 0, Math.PI * 2); c.fill();
+          c.beginPath(); c.arc(40, d.height - 20, 170, 0, Math.PI * 2); c.fill();
+          c.globalAlpha = 1;
+        } else {
+          c.strokeStyle = v.accent; c.lineWidth = 3;
+          c.strokeRect(34, 34, d.width - 68, d.height - 68);
+        }
+        var rtl = hasArabic(d.name);
+        var alignX = d.template === 'minimal' ? d.width / 2 : (rtl ? d.width - 90 : 90);
+        c.direction = rtl ? 'rtl' : 'ltr';
+        c.textAlign = d.template === 'minimal' ? 'center' : (rtl ? 'right' : 'left');
+        c.textBaseline = 'middle';
+        var y = d.contacts.length ? 170 : 220;
+        fitCanvasFont(c, d.name, d.width - 220, 92, '900');
+        c.fillStyle = v.fg; c.fillText(d.name, alignX, y, d.width - 180);
+        if (d.title) {
+          y += 82;
+          fitCanvasFont(c, d.title, d.width - 260, 46, '700');
+          c.fillStyle = v.accent; c.fillText(d.title, alignX, y, d.width - 220);
+        }
+        if (d.company) {
+          y += 64;
+          fitCanvasFont(c, d.company, d.width - 260, 40, '700');
+          c.globalAlpha = 0.85; c.fillStyle = v.fg;
+          c.fillText(d.company, alignX, y, d.width - 220);
+          c.globalAlpha = 1;
+        }
+        if (d.contacts.length) {
+          c.fillStyle = v.accent;
+          var lineW = 150;
+          c.fillRect(d.template === 'minimal' ? d.width / 2 - lineW / 2 : (rtl ? alignX - lineW : alignX), 392, lineW, 6);
+          c.font = '600 36px Cairo, Tahoma, sans-serif';
+          c.fillStyle = v.fg;
+          d.contacts.forEach(function (line, i) {
+            c.direction = hasArabic(line) ? 'rtl' : 'ltr';
+            c.fillText(line, alignX, 448 + i * 52, d.width - 180);
+          });
+        }
+        ctx.imageState.name = 'business-card'; ctx.imageState.fileSize = null;
+        ctx.canvasToResult(canvas, 'image/png', '-1050x600', null,
+          'البطاقة 1050×600 بكسل (3.5×2 بوصة عند 300dpi تقريبًا). راجع بيانات التواصل بعينك قبل الطباعة.');
+      } },
+    { id: 'book-cover-generator', cat: 'design', name: 'مولّد غلاف كتاب ومنشور', desc: 'غلاف كتاب 1600×2400 أو منشور سوشيال بعنوان ومؤلف وعنوان فرعي، بثلاثة قوالب بسيطة وألوانك — تحميل PNG.',
+      keywords: 'book cover generator post cover title author غلاف كتاب منشور عنوان مؤلف تصميم',
+      fields: [F('title', 'العنوان', 'textarea', { wide: true, value: 'حكايات من التاريخ' }),
+        F('subtitle', 'عنوان فرعي (اختياري)', 'text', { wide: true, value: '' }),
+        F('author', 'اسم المؤلف', 'text', { value: '' }),
+        SEL('format', 'المقاس', [OPT('book', 'غلاف كتاب 1600×2400'), OPT('post', 'منشور 1080×1350'),
+          OPT('square', 'مربع 1080×1080')], 'book'),
+        SEL('template', 'القالب', [OPT('bands', 'أشرطة علوية وسفلية'), OPT('circle', 'دائرة مميزة'),
+          OPT('frame', 'إطار مزدوج')], 'bands'),
+        F('bg', 'لون الخلفية', 'color', { value: '#0E2A47' }),
+        F('fg', 'لون النص', 'color', { value: '#F4EAD5' }),
+        F('accent', 'اللون المميز', 'color', { value: '#D9A441' })],
+      customRun: function (ctx, v) {
+        var d = bookCoverData(v.title, v.author, v.subtitle, v.format, v.template);
+        var W = d.width, H = d.height;
+        var canvas = makeCanvas(W, H);
+        var c = canvas.getContext('2d');
+        c.fillStyle = v.bg; c.fillRect(0, 0, W, H);
+        if (d.template === 'bands') {
+          c.fillStyle = v.accent;
+          c.fillRect(0, 0, W, H * 0.045); c.fillRect(0, H * 0.955, W, H * 0.045);
+          c.globalAlpha = 0.5; c.fillRect(0, H * 0.065, W, 4); c.fillRect(0, H * 0.93, W, 4);
+          c.globalAlpha = 1;
+        } else if (d.template === 'circle') {
+          c.globalAlpha = 0.22; c.fillStyle = v.accent;
+          c.beginPath(); c.arc(W / 2, H * 0.4, W * 0.42, 0, Math.PI * 2); c.fill();
+          c.globalAlpha = 1;
+          c.strokeStyle = v.accent; c.lineWidth = Math.max(3, W * 0.004);
+          c.beginPath(); c.arc(W / 2, H * 0.4, W * 0.42, 0, Math.PI * 2); c.stroke();
+        } else {
+          c.strokeStyle = v.accent; c.lineWidth = Math.max(4, W * 0.006);
+          c.strokeRect(W * 0.05, H * 0.04, W * 0.9, H * 0.92);
+          c.lineWidth = 2;
+          c.strokeRect(W * 0.075, H * 0.055, W * 0.85, H * 0.89);
+        }
+        c.textAlign = 'center'; c.textBaseline = 'middle';
+        c.direction = hasArabic(d.title) ? 'rtl' : 'ltr';
+        var maxW = W * 0.8, fontSize = W * 0.115, lines = [];
+        while (fontSize > W * 0.04) {
+          c.font = '900 ' + fontSize + 'px Cairo, Tahoma, sans-serif';
+          lines = wrapCanvasLines(c, d.title, maxW);
+          if (lines.length <= 4 && lines.length * fontSize * 1.35 <= H * 0.36) break;
+          fontSize -= W * 0.008;
+        }
+        c.fillStyle = v.fg;
+        var startY = H * 0.4 - (lines.length - 1) * fontSize * 0.675;
+        lines.forEach(function (line, i) { c.fillText(line, W / 2, startY + i * fontSize * 1.35, maxW); });
+        var ruleY = H * 0.4 + lines.length * fontSize * 0.675 + H * 0.045;
+        c.fillStyle = v.accent;
+        c.fillRect(W / 2 - W * 0.07, ruleY, W * 0.14, Math.max(5, H * 0.004));
+        if (d.subtitle) {
+          c.direction = hasArabic(d.subtitle) ? 'rtl' : 'ltr';
+          fitCanvasFont(c, d.subtitle, maxW, W * 0.042, '600');
+          c.globalAlpha = 0.9; c.fillStyle = v.fg;
+          c.fillText(d.subtitle, W / 2, ruleY + H * 0.055, maxW);
+          c.globalAlpha = 1;
+        }
+        if (d.author) {
+          c.direction = hasArabic(d.author) ? 'rtl' : 'ltr';
+          fitCanvasFont(c, d.author, maxW, W * 0.05, '800');
+          c.fillStyle = v.accent;
+          c.fillText(d.author, W / 2, H * 0.86, maxW);
+        }
+        ctx.imageState.name = 'book-cover'; ctx.imageState.fileSize = null;
+        ctx.canvasToResult(canvas, 'image/png', '-' + W + 'x' + H, null,
+          'قالب بسيط للبداية — لو الغلاف للنشر التجاري راجع مقاسات ومتطلبات دار النشر أو المنصة.');
+      } },
+    { id: 'image-sharpen', cat: 'design', name: 'تحسين حدة الصورة', desc: 'فلتر حدة بسيط (Convolution) بقوة من اختيارك يبرز التفاصيل والحواف. تنبيه: القوة العالية ممكن تعمل هالات حوالين الحواف وتبرز الضوضاء.',
+      keywords: 'image sharpen convolution enhance details حدة صورة تحسين تفاصيل وضوح',
+      fields: [F('file', 'الصورة (حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        F('strength', 'قوة الحدة', 'range', { min: 0, max: 100, value: 45 }),
+        SEL('format', 'صيغة التحميل', [OPT('image/png', 'PNG'), OPT('image/jpeg', 'JPEG')], 'image/png')],
+      customRun: function (ctx, v) {
+        singleImage(ctx, v, function (img, val) {
+          var kernel = sharpenKernel(val.strength);
+          pixelToolResult(ctx, img, val, 3000, '-sharpened',
+            Number(val.strength) === 0 ? 'القوة صفر — الناتج زي الأصلي.' :
+              'اتطبق فلتر حدة بقوة ' + val.strength + '. لو ظهرت هالات أو ضوضاء قلّل القوة.',
+            function (data, w, h) {
+              var out = convolvePixels(data, w, h, kernel);
+              data.set(out);
+              return '';
+            });
+        });
+      } },
+    { id: 'image-denoise', cat: 'design', name: 'تقليل ضوضاء الصورة (بسيط)', desc: 'تقليل ضوضاء بسيط بفلتر وسيط (Median) أو تمويه خفيف 3×3 — مش إزالة ضوضاء ذكية، وبيخفف التفاصيل الدقيقة مع الضوضاء.',
+      keywords: 'image denoise noise reduction median blur تقليل ضوضاء تنعيم صورة حبيبات',
+      fields: [F('file', 'الصورة (حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        SEL('method', 'الطريقة', [OPT('median', 'وسيط Median — أحسن للضوضاء النقطية'),
+          OPT('blur', 'تمويه خفيف — أنعم وأبسط')], 'median'),
+        F('strength', 'قوة التقليل %', 'range', { min: 0, max: 100, value: 60 }),
+        SEL('format', 'صيغة التحميل', [OPT('image/png', 'PNG'), OPT('image/jpeg', 'JPEG')], 'image/png')],
+      customRun: function (ctx, v) {
+        singleImage(ctx, v, function (img, val) {
+          pixelToolResult(ctx, img, val, 1600, '-denoised',
+            'تقليل ضوضاء بسيط بطريقة ' + (val.method === 'median' ? 'الوسيط' : 'التمويه الخفيف') +
+              ' وقوة ' + val.strength + '%. لو التفاصيل بقت طرية قلّل القوة.',
+            function (data, w, h) {
+              data.set(denoisePixels(data, w, h, val.method, val.strength));
+              return '';
+            });
+        });
+      } },
+    { id: 'selective-color-image', cat: 'design', name: 'لون واحد في صورة أبيض وأسود', desc: 'حوّل الصورة لأبيض وأسود وسيب لون واحد بس زي ما هو — بتسامح وتنعيم انتقال من اختيارك.',
+      keywords: 'selective color black white keep color splash ابيض اسود لون واحد ابقاء لون',
+      fields: [F('file', 'الصورة (حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        F('color', 'اللون اللي يفضل', 'color', { value: '#C63D38' }),
+        F('tolerance', 'تسامح اللون', 'range', { min: 0, max: 220, value: 70 }),
+        F('feather', 'تنعيم الانتقال', 'range', { min: 0, max: 120, value: 40 }),
+        SEL('format', 'صيغة التحميل', [OPT('image/png', 'PNG'), OPT('image/jpeg', 'JPEG')], 'image/png')],
+      customRun: function (ctx, v) {
+        singleImage(ctx, v, function (img, val) {
+          pixelToolResult(ctx, img, val, 3000, '-selective-color',
+            'اللون المستهدف فضل ملوّن وباقي الصورة أبيض وأسود.',
+            function (data, w, h) {
+              var r = selectiveColorPixels(data, w, h, val.color, val.tolerance, val.feather);
+              data.set(r.data);
+              return 'حوالي ' + r.keptPercent + '% من الصورة فضل ملوّن. لو اللون ناقص زوّد التسامح، ولو ألوان تانية دخلت قلّله.';
+            });
+        });
+      } },
+    { id: 'image-histogram', cat: 'design', name: 'هيستوجرام الصورة', desc: 'رسم توزيع الأحمر والأخضر والأزرق والسطوع في صورتك مع متوسط كل قناة — وحمّل الرسم PNG.',
+      keywords: 'image histogram rgb luminance distribution هيستوجرام توزيع الوان سطوع صورة',
+      fields: [F('file', 'الصورة (حتى 25MB)', 'file', { wide: true, accept: 'image/*' })],
+      customRun: function (ctx, v) {
+        singleImage(ctx, v, function (img, val) {
+          var prep = scaledImageCanvas(img, 1000, false);
+          var data = prep.ctx.getImageData(0, 0, prep.canvas.width, prep.canvas.height).data;
+          var stats = histogramData(data, prep.canvas.width, prep.canvas.height);
+          var W = 1000, H = 600, padL = 50, padB = 46, padT = 56;
+          var canvas = makeCanvas(W, H);
+          var c = canvas.getContext('2d');
+          c.fillStyle = '#ffffff'; c.fillRect(0, 0, W, H);
+          c.fillStyle = '#12283A';
+          c.font = '800 30px Cairo, Tahoma, sans-serif';
+          c.textAlign = 'center'; c.textBaseline = 'middle';
+          c.fillText('هيستوجرام RGB والسطوع', W / 2, 30);
+          var plotW = W - padL - 24, plotH = H - padT - padB;
+          c.strokeStyle = '#cccccc'; c.lineWidth = 1;
+          for (var gy = 0; gy <= 4; gy++) {
+            var yy = padT + plotH * gy / 4;
+            c.beginPath(); c.moveTo(padL, yy); c.lineTo(padL + plotW, yy); c.stroke();
+          }
+          var series = [
+            { key: 'lum', color: 'rgba(90,90,90,0.45)' },
+            { key: 'r', color: 'rgba(220,50,50,0.55)' },
+            { key: 'g', color: 'rgba(40,170,80,0.55)' },
+            { key: 'b', color: 'rgba(50,90,230,0.55)' }
+          ];
+          series.forEach(function (s) {
+            c.fillStyle = s.color;
+            c.beginPath();
+            c.moveTo(padL, padT + plotH);
+            for (var i = 0; i < 256; i++) {
+              var x = padL + plotW * i / 255;
+              var y = padT + plotH - (stats.bins[s.key][i] / stats.maxBin) * plotH;
+              c.lineTo(x, y);
+            }
+            c.lineTo(padL + plotW, padT + plotH);
+            c.closePath(); c.fill();
+          });
+          c.fillStyle = '#444444';
+          c.font = '600 20px Cairo, Tahoma, sans-serif';
+          c.fillText('0 (غامق)', padL + 44, H - 22);
+          c.fillText('255 (فاتح)', padL + plotW - 50, H - 22);
+          var note = histogramText(stats) +
+            (prep.scaled ? '\nاتحلل على نسخة مصغرة ' + prep.canvas.width + '×' + prep.canvas.height + ' — المتوسطات تقريبية بس قريبة جدًا.' : '');
+          ctx.canvasToResult(canvas, 'image/png', '-histogram', null, note);
+        });
+      } },
+    { id: 'dominant-color-extractor', cat: 'design', name: 'استخراج الألوان المهيمنة', desc: 'أكتر ألوان مسيطرة على صورتك بعدد من اختيارك مع أكواد HEX ونسبة كل لون تقريبًا — ومعاينة وحمّل لوحة الألوان PNG.',
+      keywords: 'dominant colors extractor palette from image الوان مهيمنة استخراج لوحة صورة hex',
+      fields: [F('file', 'الصورة (حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        F('count', 'عدد الألوان', 'range', { min: 2, max: 10, value: 6 })],
+      customRun: function (ctx, v) {
+        singleImage(ctx, v, function (img, val) {
+          var prep = scaledImageCanvas(img, 600, false);
+          var data = prep.ctx.getImageData(0, 0, prep.canvas.width, prep.canvas.height).data;
+          var colors = dominantColors(data, prep.canvas.width, prep.canvas.height, val.count);
+          var W = 1000;
+          var imgH = Math.min(620, Math.round(W * img.naturalHeight / img.naturalWidth));
+          var stripH = 170;
+          var canvas = makeCanvas(W, imgH + stripH);
+          var c = canvas.getContext('2d');
+          c.fillStyle = '#ffffff'; c.fillRect(0, 0, W, canvas.height);
+          drawCover(c, img, 0, 0, W, imgH);
+          var sw = W / colors.length;
+          colors.forEach(function (col, i) {
+            c.fillStyle = col.hex;
+            c.fillRect(i * sw, imgH, sw, stripH - 52);
+            c.fillStyle = '#12283A';
+            c.font = '800 24px Cairo, Tahoma, sans-serif';
+            c.textAlign = 'center'; c.textBaseline = 'middle';
+            c.fillText(col.hex, i * sw + sw / 2, imgH + stripH - 26, sw - 8);
+          });
+          var lines = colors.map(function (col, i) {
+            return (i + 1) + '. ' + col.hex + ' — حوالي ' + col.percent + '% من الصورة';
+          });
+          ctx.canvasToResult(canvas, 'image/png', '-dominant-colors', null,
+            'الألوان المهيمنة (تقريبية، من تجميع درجات قريبة):\n' + lines.join('\n'));
+        });
+      } },
+    { id: 'css-grid-generator', cat: 'design', name: 'مولّد CSS Grid', desc: 'شبكة أعمدة وصفوف وفجوات من اختيارك مع معاينة حية وكود CSS جاهز للنسخ.',
+      keywords: 'css grid generator columns rows gap شبكة اعمدة صفوف فجوات تخطيط',
+      fields: [F('columns', 'عدد الأعمدة', 'range', { min: 1, max: 12, value: 3 }),
+        F('rows', 'عدد الصفوف', 'range', { min: 1, max: 12, value: 2 }),
+        F('columnGap', 'فجوة الأعمدة (px)', 'range', { min: 0, max: 80, value: 16 }),
+        F('rowGap', 'فجوة الصفوف (px)', 'range', { min: 0, max: 80, value: 16 })],
+      customRun: function (ctx, v) {
+        var r = cssGridCss(v.columns, v.rows, v.columnGap, v.rowGap);
+        var grid = ctx.el('div');
+        grid.style.display = 'grid';
+        grid.style.gridTemplateColumns = 'repeat(' + r.columns + ', 1fr)';
+        grid.style.gridTemplateRows = 'repeat(' + r.rows + ', 56px)';
+        grid.style.columnGap = r.columnGap + 'px';
+        grid.style.rowGap = r.rowGap + 'px';
+        grid.style.width = '100%';
+        for (var i = 1; i <= r.items; i++) {
+          var cell = ctx.el('span', null, String(i));
+          cell.style.display = 'flex';
+          cell.style.alignItems = 'center';
+          cell.style.justifyContent = 'center';
+          cell.style.borderRadius = '12px';
+          cell.style.background = '#D9A441';
+          cell.style.color = '#12283A';
+          cell.style.fontWeight = '900';
+          grid.appendChild(cell);
+        }
+        previewBox(ctx, grid);
+        ctx.setResult({ text: r.css, filename: 'grid.css', mime: 'text/css' });
+      } },
+    { id: 'css-animation-generator', cat: 'design', name: 'مولّد حركات CSS', desc: 'حركات جاهزة: ظهور وانزلاق وقفز وتكبير، بمدة وتكرار وتوقيت من اختيارك مع معاينة حية وكود keyframes.',
+      keywords: 'css animation generator keyframes fade slide bounce zoom حركة انيميشن ظهور قفز',
+      fields: [SEL('type', 'نوع الحركة', [OPT('fade', 'ظهور تدريجي Fade'), OPT('slide', 'انزلاق لأعلى Slide'),
+        OPT('bounce', 'قفز Bounce'), OPT('zoom', 'تكبير Zoom')], 'bounce'),
+        F('duration', 'المدة (مللي ثانية)', 'range', { min: 200, max: 5000, step: 100, value: 900 }),
+        SEL('iterations', 'التكرار', [OPT('infinite', 'لا نهائي'), OPT('1', 'مرة واحدة'),
+          OPT('2', 'مرتين'), OPT('3', '3 مرات'), OPT('5', '5 مرات')], 'infinite'),
+        SEL('timing', 'التوقيت (Timing)', [OPT('ease', 'ease'), OPT('linear', 'linear'),
+          OPT('ease-in', 'ease-in'), OPT('ease-out', 'ease-out'), OPT('ease-in-out', 'ease-in-out')], 'ease')],
+      customRun: function (ctx, v) {
+        var r = cssAnimationCss(v.type, v.duration, v.iterations, v.timing);
+        var stage = ctx.el('div');
+        stage.style.minHeight = '170px';
+        stage.style.display = 'flex';
+        stage.style.alignItems = 'center';
+        stage.style.justifyContent = 'center';
+        stage.style.width = '100%';
+        var ball = ctx.el('div', null, 'حركة');
+        ball.style.width = '110px'; ball.style.height = '110px';
+        ball.style.borderRadius = '28px';
+        ball.style.background = '#246BFD';
+        ball.style.color = '#ffffff';
+        ball.style.display = 'flex';
+        ball.style.alignItems = 'center';
+        ball.style.justifyContent = 'center';
+        ball.style.fontWeight = '900';
+        ball.style.fontSize = '22px';
+        stage.appendChild(ball);
+        previewBox(ctx, stage);
+        if (ball.animate) {
+          ball.animate(r.frames, { duration: r.durationMs, iterations: r.iterations, easing: r.timing });
+        }
+        ctx.setResult({ text: r.css, filename: 'animation.css', mime: 'text/css',
+          note: 'المعاينة شغالة بنفس إعدادات الكود. حط كلاس animated على العنصر اللي عايز تحركه.' });
+      } },
+    { id: 'css-clip-path-generator', cat: 'design', name: 'مولّد قص CSS Clip-Path', desc: 'أشكال قص جاهزة: مثلث وسداسي ونجمة وموجة ومعيّن ودائرة، مع معاينة وكود clip-path للنسخ.',
+      keywords: 'css clip-path generator triangle hexagon star wave قص شكل مثلث سداسي نجمة موجة',
+      fields: [SEL('shape', 'الشكل', [OPT('triangle', 'مثلث'), OPT('hexagon', 'سداسي'),
+        OPT('star', 'نجمة'), OPT('wave', 'موجة سفلية'), OPT('diamond', 'معيّن'), OPT('circle', 'دائرة')], 'hexagon'),
+        F('param', 'بارامتر الشكل', 'range', { min: 2, max: 50, value: 5,
+          hint: 'للنجمة: عدد الرؤوس (3–12). للموجة: ارتفاعها % (2–30). للدائرة: نصف القطر % (10–50). باقي الأشكال مش محتاجاه.' }),
+        F('color', 'لون المعاينة', 'color', { value: '#246BFD' })],
+      customRun: function (ctx, v) {
+        var r = cssClipPathCss(v.shape, v.param);
+        var box = ctx.el('div');
+        box.style.width = 'min(320px, 80vw)';
+        box.style.height = '240px';
+        box.style.background = 'linear-gradient(135deg, ' + rgbToHex(parseColor(v.color)) + ', #D9A441)';
+        box.style.clipPath = r.clipPath;
+        previewBox(ctx, box);
+        ctx.setResult({ text: r.css, filename: 'clip-path.css', mime: 'text/css',
+          note: 'حط كلاس clipped على صورة أو عنصر وهيتقص بنفس الشكل.' });
+      } },
+    { id: 'glassmorphism-generator', cat: 'design', name: 'مولّد التأثير الزجاجي', desc: 'بطاقة زجاجية شفافة بتمويه خلفية وحدود وانحناء من اختيارك، مع معاينة على خلفية ملونة وكود CSS.',
+      keywords: 'glassmorphism generator glass blur transparent زجاجي شفافية تمويه بطاقة',
+      fields: [F('color', 'لون الزجاج', 'color', { value: '#ffffff' }),
+        F('opacity', 'شفافية الخلفية %', 'range', { min: 0, max: 90, value: 18 }),
+        F('blur', 'قوة التمويه (px)', 'range', { min: 0, max: 60, value: 14 }),
+        F('borderOpacity', 'شفافية الحدود %', 'range', { min: 0, max: 100, value: 35 }),
+        F('radius', 'انحناء الزوايا (px)', 'range', { min: 0, max: 80, value: 20 })],
+      customRun: function (ctx, v) {
+        var r = glassmorphismCss(v.color, v.opacity, v.blur, v.borderOpacity, v.radius);
+        var stage = ctx.el('div');
+        stage.style.width = '100%';
+        stage.style.minHeight = '220px';
+        stage.style.borderRadius = '18px';
+        stage.style.background = 'linear-gradient(135deg, #246BFD, #B5462A 55%, #D9A441)';
+        stage.style.display = 'flex';
+        stage.style.alignItems = 'center';
+        stage.style.justifyContent = 'center';
+        stage.style.padding = '28px';
+        var card = ctx.el('div', null, 'بطاقة زجاجية');
+        card.style.background = r.background;
+        card.style.backdropFilter = r.backdropFilter;
+        card.style.webkitBackdropFilter = r.backdropFilter;
+        card.style.border = r.border;
+        card.style.borderRadius = r.borderRadius;
+        card.style.boxShadow = '0 8px 32px rgba(0, 0, 0, 0.18)';
+        card.style.color = '#ffffff';
+        card.style.fontWeight = '900';
+        card.style.fontSize = '24px';
+        card.style.padding = '34px 52px';
+        stage.appendChild(card);
+        ctx.previewEl.replaceChildren(stage);
+        ctx.setResult({ text: r.css, filename: 'glass.css', mime: 'text/css',
+          note: 'التأثير بيبان فوق خلفية ملونة أو صورة — على خلفية سادة مش هيبان.' });
+      } },
+    { id: 'gradient-text-generator', cat: 'design', name: 'مولّد نص بتدرج لوني', desc: 'عنوان بتدرج لوني من لونين أو تلاتة بزاوية وحجم من اختيارك، مع معاينة حية وكود CSS.',
+      keywords: 'gradient text generator css heading نص تدرج لوني عنوان الوان',
+      fields: [F('text', 'نص المعاينة', 'text', { wide: true, value: 'عنوان بتدرج لوني' }),
+        F('c1', 'اللون الأول', 'color', { value: '#246BFD' }),
+        F('c2', 'اللون الثاني', 'color', { value: '#B5462A' }),
+        F('c3', 'اللون الثالث', 'color', { value: '#D9A441' }),
+        F('useThird', 'استخدم اللون الثالث', 'checkbox'),
+        F('angle', 'زاوية التدرج (درجة)', 'range', { min: -180, max: 180, value: 90 }),
+        F('size', 'حجم الخط (px)', 'range', { min: 16, max: 120, value: 56 })],
+      customRun: function (ctx, v) {
+        var text = cleanLine(v.text, 'نص المعاينة', 120, true);
+        var r = gradientTextCss(v.c1, v.c2, v.c3, v.angle, v.size, v.useThird);
+        var el = ctx.el('div', null, text);
+        el.style.background = r.background;
+        el.style.webkitBackgroundClip = 'text';
+        el.style.backgroundClip = 'text';
+        el.style.color = 'transparent';
+        el.style.fontSize = r.fontSize + 'px';
+        el.style.fontWeight = '900';
+        el.style.textAlign = 'center';
+        el.style.lineHeight = '1.4';
+        previewBox(ctx, el);
+        ctx.setResult({ text: r.css, filename: 'gradient-text.css', mime: 'text/css',
+          note: 'حط كلاس gradient-text على العنوان. خلي بالك: تباين النص المتدرج مع الخلفية مسؤوليتك.' });
+      } },
+    { id: 'color-blindness-simulator', cat: 'design', name: 'محاكاة عمى الألوان', desc: 'شوف لوحة ألوانك زي ما ممكن يشوفها مصاب بأنواع عمى الألوان الشائعة — محاكاة تقريبية بمصفوفات تحويل معلنة، مش تشخيص طبي.',
+      keywords: 'color blindness simulator protanopia deuteranopia tritanopia accessibility عمى الوان محاكاة لوحة',
+      fields: [F('palette', 'ألوان اللوحة (HEX مفصولة بمسافة أو فاصلة)', 'textarea',
+          { wide: true, dir: 'ltr', value: '#C63D38 #2E9E5B #246BFD #D9A441 #7B4FA6' }),
+        SEL('type', 'نوع عمى الألوان', [OPT('deuteranopia', 'أخضر — Deuteranopia (الأشيع)'),
+          OPT('protanopia', 'أحمر — Protanopia'), OPT('tritanopia', 'أزرق — Tritanopia'),
+          OPT('achromatopsia', 'كلي — أبيض وأسود')], 'deuteranopia')],
+      customRun: function (ctx, v) {
+        var rows = colorBlindnessPalette(v.palette, v.type);
+        var wrap = ctx.el('div');
+        wrap.style.width = '100%';
+        function rowEl(label, key) {
+          var row = ctx.el('div');
+          row.style.display = 'flex'; row.style.gap = '8px'; row.style.alignItems = 'stretch';
+          row.style.marginBottom = '10px';
+          var lab = ctx.el('span', null, label);
+          lab.style.minWidth = '74px'; lab.style.fontWeight = '900';
+          lab.style.display = 'flex'; lab.style.alignItems = 'center';
+          row.appendChild(lab);
+          rows.forEach(function (r) {
+            var sw = ctx.el('div', null, r[key]);
+            sw.style.flex = '1'; sw.style.minHeight = '64px';
+            sw.style.borderRadius = '12px';
+            sw.style.background = r[key];
+            sw.style.color = '#ffffff';
+            sw.style.textShadow = '0 1px 3px rgba(0,0,0,0.65)';
+            sw.style.fontSize = '12px'; sw.style.fontWeight = '800';
+            sw.style.display = 'flex'; sw.style.alignItems = 'flex-end';
+            sw.style.justifyContent = 'center'; sw.style.padding = '5px 2px';
+            sw.style.direction = 'ltr';
+            row.appendChild(sw);
+          });
+          return row;
+        }
+        wrap.appendChild(rowEl('الأصلي', 'original'));
+        wrap.appendChild(rowEl('المحاكاة', 'simulated'));
+        previewBox(ctx, wrap);
+        var lines = rows.map(function (r) { return r.original + ' ← ' + r.simulated; });
+        ctx.setResult({
+          text: 'محاكاة تقريبية (' + v.type + ') — الأصلي ← كما يظهر:\n' + lines.join('\n') +
+            '\nملحوظة: دي محاكاة بمصفوفة تحويل مبسطة للمساعدة في التصميم، مش قياس طبي دقيق.',
+          filename: 'color-blindness-simulation.txt', mime: 'text/plain'
+        });
+      } },
+    { id: 'typography-scale-generator', cat: 'design', name: 'مولّد سلم أحجام الخطوط', desc: 'سلم خطوط متناسق من حجم أساسي ونسبة، بقيم px وrem ومتغيرات CSS جاهزة — مع معاينة لكل درجة.',
+      keywords: 'typography scale generator font sizes rem modular scale سلم خطوط احجام نصوص',
+      fields: [F('base', 'الحجم الأساسي (px)', 'range', { min: 12, max: 22, value: 16 }),
+        F('ratio', 'نسبة السلم', 'range', { min: 1.05, max: 1.8, step: 0.01, value: 1.25 }),
+        F('steps', 'عدد الدرجات', 'range', { min: 4, max: 10, value: 8 }),
+        F('sample', 'نص المعاينة', 'text', { wide: true, value: 'نص تجريبي للمعاينة' })],
+      customRun: function (ctx, v) {
+        var sample = cleanLine(v.sample, 'نص المعاينة', 80) || 'نص تجريبي';
+        var r = typographyScale(v.base, v.ratio, v.steps);
+        var wrap = ctx.el('div');
+        wrap.style.width = '100%';
+        r.entries.slice().reverse().forEach(function (e) {
+          var row = ctx.el('div');
+          row.style.display = 'flex'; row.style.gap = '14px';
+          row.style.alignItems = 'baseline'; row.style.marginBottom = '8px';
+          var meta = ctx.el('span', null, e.name + ' · ' + e.px + 'px · ' + e.rem + 'rem');
+          meta.style.minWidth = '170px'; meta.style.fontSize = '13px';
+          meta.style.fontWeight = '800'; meta.style.opacity = '0.75';
+          meta.style.direction = 'ltr'; meta.style.textAlign = 'left';
+          var text = ctx.el('span', null, sample);
+          text.style.fontSize = Math.min(e.px, 64) + 'px';
+          text.style.fontWeight = '800'; text.style.lineHeight = '1.3';
+          row.appendChild(meta); row.appendChild(text);
+          wrap.appendChild(row);
+        });
+        previewBox(ctx, wrap);
+        ctx.setResult({ text: r.css, filename: 'typography-scale.css', mime: 'text/css',
+          note: 'قيم rem محسوبة على أساس 16px للجذر. الدرجات الكبيرة في المعاينة متصغرة لحد 64px عشان متزحمش الشاشة.' });
+      } },
     /*__MORE_TOOLS__*/
   ];
 
   return { cat: 'design', TOOLS: TOOLS, logic: {
     colorConvert, paletteGenerate, gradientCss, shadowCss, contrastRatio, radiusCss, flexCss, mashrabiyaSvg, placeholderDims
     , watermarkPoint, collageLayout, alphaForColorDistance, batchCompressedName, frameCanvasSize, quoteCardSize, centerCropRect, SOCIAL_SIZES, socialSizesText, cssPatternCss, svgShapeSvg, colorShades, imageInfoText, pixelateRect, memeFontSize, formatBytesAr
+    , svgIconSvg, SVG_ICON_NAMES, businessCardData, bookCoverData, sharpenKernel, convolvePixels, denoisePixels,
+    selectiveColorPixels, histogramData, histogramText, dominantColors, cssGridCss, cssAnimationCss,
+    cssClipPathCss, glassmorphismCss, gradientTextCss, simulateColorBlindness, parsePaletteInput,
+    colorBlindnessPalette, COLOR_BLIND_MATRICES, typographyScale
   } };
 });

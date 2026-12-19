@@ -459,6 +459,382 @@
       canvas.toBlob(function (blob) { resolve(blob); }, format, quality == null ? 0.92 : quality);
     });
   }
+  /* ---- files tools (batch 300): pure logic ---- */
+  function flBytesToLatin1(bytes) {
+    var out = '', CHUNK = 32768;
+    for (var i = 0; i < bytes.length; i += CHUNK) {
+      out += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+    }
+    return out;
+  }
+  function flDecodePdfStringBytes(bytes) {
+    if (bytes.length >= 2 && bytes[0] === 0xFE && bytes[1] === 0xFF) {
+      var out = '';
+      for (var i = 2; i + 1 < bytes.length; i += 2) {
+        out += String.fromCharCode((bytes[i] << 8) | bytes[i + 1]);
+      }
+      return out;
+    }
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+    catch (e) { return flBytesToLatin1(bytes); }
+  }
+  function flPdfMetaValue(raw, key) {
+    var re = new RegExp('/' + key + '\\s*(\\((?:\\\\.|[^\\\\()])*\\)|<([0-9A-Fa-f\\s]+)>)');
+    var m = re.exec(raw);
+    if (!m) return null;
+    if (m[2] != null) {
+      var hex = m[2].replace(/\s/g, '');
+      if (hex.length % 2) hex += '0';
+      var hb = new Uint8Array(hex.length / 2);
+      for (var i = 0; i < hb.length; i++) hb[i] = parseInt(hex.substr(i * 2, 2), 16);
+      return flDecodePdfStringBytes(hb).trim() || null;
+    }
+    var body = m[1].slice(1, -1), bytes = [];
+    for (var j = 0; j < body.length; j++) {
+      var ch = body[j];
+      if (ch === '\\' && j + 1 < body.length) {
+        var next = body[++j];
+        if (next >= '0' && next <= '7') {
+          var oct = next;
+          while (oct.length < 3 && j + 1 < body.length && body[j + 1] >= '0' && body[j + 1] <= '7') {
+            oct += body[++j];
+          }
+          bytes.push(parseInt(oct, 8) & 0xFF);
+        } else if (next === 'n') bytes.push(10);
+        else if (next === 'r') bytes.push(13);
+        else if (next === 't') bytes.push(9);
+        else if (next !== '\n' && next !== '\r') bytes.push(next.charCodeAt(0) & 0xFF);
+      } else bytes.push(ch.charCodeAt(0) & 0xFF);
+    }
+    return flDecodePdfStringBytes(new Uint8Array(bytes)).trim() || null;
+  }
+  function flPdfDate(raw) {
+    if (!raw) return null;
+    var m = /^D:(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?/.exec(raw);
+    if (!m) return raw;
+    var out = m[1] + '-' + (m[2] || '01') + '-' + (m[3] || '01');
+    if (m[4]) out += ' ' + m[4] + ':' + (m[5] || '00') + ':' + (m[6] || '00');
+    return out;
+  }
+  /* Simplified PDF reader: header, page-object count, info-dict metadata.
+     Compressed object streams (PDF 1.5+) can hide pages/metadata — declared. */
+  function pdfInfoParse(bytes) {
+    if (bytes instanceof ArrayBuffer) bytes = new Uint8Array(bytes);
+    if (!(bytes instanceof Uint8Array) || !bytes.length) err('اختر ملف PDF صالح الأول.');
+    if (bytes.length > 100 * 1024 * 1024) err('الملف أكبر من 100MB — القارئ المبسط ده للملفات الأصغر.');
+    var head = flBytesToLatin1(bytes.subarray(0, Math.min(bytes.length, 1024)));
+    var headerAt = head.indexOf('%PDF-');
+    if (headerAt < 0) err('الملف ده مش PDF — مفيش توقيع %PDF في أوله.');
+    var vm = /%PDF-(\d+\.\d+)/.exec(head.slice(headerAt));
+    var raw = flBytesToLatin1(bytes);
+    var pageObjects = (raw.match(/\/Type\s*\/Page(?![\w])/g) || []).length;
+    var counts = [], cm, countRe = /\/Type\s*\/Pages[\s\S]{0,400}?\/Count\s+(\d+)/g;
+    while ((cm = countRe.exec(raw)) !== null) counts.push(Number(cm[1]));
+    var declared = counts.length ? Math.max.apply(null, counts) : 0;
+    var pages = pageObjects || declared || null;
+    return {
+      version: vm ? vm[1] : null,
+      size: bytes.length,
+      pagesApprox: pages,
+      pagesMethod: pageObjects ? 'عدّ كائنات الصفحات في بنية الملف' :
+        declared ? 'قيمة /Count المعلنة في بنية الملف' : 'مش باين من البنية غير المضغوطة',
+      title: flPdfMetaValue(raw, 'Title'),
+      author: flPdfMetaValue(raw, 'Author'),
+      creator: flPdfMetaValue(raw, 'Creator'),
+      producer: flPdfMetaValue(raw, 'Producer'),
+      created: flPdfDate(flPdfMetaValue(raw, 'CreationDate')),
+      modified: flPdfDate(flPdfMetaValue(raw, 'ModDate')),
+      encrypted: /\/Encrypt\b/.test(raw)
+    };
+  }
+
+  function mergeCsvFilesLogic(parts) {
+    if (!Array.isArray(parts) || parts.length < 2) err('اختر ملفين CSV على الأقل للدمج.');
+    if (parts.length > 30) err('الحد الأقصى 30 ملفًا في الدمج الواحد.');
+    var headers = [], seenHeader = {}, warnings = [], parsed = [];
+    parts.forEach(function (part, idx) {
+      var name = (part && part.name) || 'ملف ' + (idx + 1);
+      var text = String((part && part.text) == null ? '' : part.text).replace(/^\uFEFF/, '');
+      if (text.length > 500000) err('الملف «' + name + '» كبير زيادة — الحد الأقصى 500 ألف حرف للملف الواحد.');
+      if (!text.trim()) err('الملف «' + name + '» فاضي.');
+      var rows = parseCsv(text);
+      if (!rows.length) err('الملف «' + name + '» مفيهوش صفوف بيانات.');
+      var head = rows[0].map(function (h) { return String(h).trim(); });
+      if (head.some(function (h) { return !h; })) {
+        err('الملف «' + name + '» فيه اسم عمود فاضي في أول صف — سمّي كل الأعمدة الأول.');
+      }
+      var local = {};
+      head.forEach(function (h) {
+        if (local[h]) err('الملف «' + name + '» فيه عمود مكرر باسم «' + h + '».');
+        local[h] = 1;
+        if (!seenHeader[h]) { seenHeader[h] = 1; headers.push(h); }
+      });
+      if (idx > 0) {
+        var first = parsed[0].head;
+        var same = head.length === first.length && head.every(function (h, i) { return h === first[i]; });
+        if (!same) {
+          warnings.push('الملف «' + name + '» أعمدته مختلفة عن أول ملف (' +
+            head.join('، ') + ') — اتدمج بتوحيد الأعمدة، والخانات الناقصة اتسابت فاضية.');
+        }
+      }
+      parsed.push({ name: name, head: head, rows: rows.slice(1) });
+    });
+    if (headers.length > 500) err('عدد الأعمدة الموحدة كبير زيادة — الحد الأقصى 500 عمود.');
+    var outRows = [], totalRows = 0;
+    parsed.forEach(function (p) {
+      p.rows.forEach(function (row, ri) {
+        if (row.length > p.head.length) {
+          err('الملف «' + p.name + '» الصف ' + (ri + 2) + ' فيه خانات أكتر من عدد الأعمدة.');
+        }
+        var byHeader = {};
+        p.head.forEach(function (h, i) { byHeader[h] = row[i] == null ? '' : row[i]; });
+        outRows.push(headers.map(function (h) { return csvCell(byHeader[h] == null ? '' : byHeader[h]); }).join(','));
+        totalRows++;
+      });
+    });
+    if (totalRows > 100000) err('عدد الصفوف المدمجة كبير زيادة — الحد الأقصى 100,000 صف.');
+    return {
+      csv: '\uFEFF' + [headers.map(csvCell).join(',')].concat(outRows).join('\n') + '\n',
+      headers: headers, rowCount: totalRows, fileCount: parts.length, warnings: warnings
+    };
+  }
+
+  function splitTextFileParts(text, mode, value) {
+    var s = String(text == null ? '' : text).replace(/^\uFEFF/, '')
+      .replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    if (!s.trim()) err('الملف النصي فاضي — مفيش حاجة تتقسم.');
+    if (s.length > 2000000) err('الملف كبير زيادة — الحد الأقصى 2 مليون حرف للتقسيم.');
+    var lines = s.split('\n');
+    if (lines.length && lines[lines.length - 1] === '') lines.pop();
+    var v = num(value == null || value === '' ? (mode === 'size' ? 100 : 500) : value,
+      mode === 'size' ? 'حجم الجزء بالكيلوبايت' : 'عدد الأسطر في الجزء');
+    var groups = [];
+    if (mode === 'lines') {
+      var per = Math.round(v);
+      if (per < 1 || per > 100000) err('عدد الأسطر في الجزء لازم يكون بين 1 و100,000.');
+      for (var i = 0; i < lines.length; i += per) groups.push(lines.slice(i, i + per));
+    } else if (mode === 'size') {
+      if (v < 1 || v > 10240) err('حجم الجزء لازم يكون بين 1 و10,240 كيلوبايت.');
+      var limitBytes = Math.round(v * 1024);
+      var encoder = new TextEncoder();
+      var current = [], currentBytes = 0;
+      lines.forEach(function (line) {
+        var lineBytes = encoder.encode(line).length + 1;
+        if (current.length && currentBytes + lineBytes > limitBytes) {
+          groups.push(current); current = []; currentBytes = 0;
+        }
+        current.push(line); currentBytes += lineBytes;
+      });
+      if (current.length) groups.push(current);
+    } else err('اختر طريقة التقسيم: بعدد الأسطر أو بالحجم.');
+    if (groups.length > 200) {
+      err('التقسيم ده هيطلع ' + fmt(groups.length, 0) + ' جزء — الحد الأقصى 200 جزء. كبّر حجم الجزء.');
+    }
+    var pad = String(groups.length).length;
+    var encoder2 = new TextEncoder();
+    var parts = groups.map(function (group, i) {
+      var body = group.join('\n') + '\n';
+      return { name: 'part-' + String(i + 1).padStart(Math.max(2, pad), '0') + '.txt',
+        text: body, lines: group.length, bytes: encoder2.encode(body).length };
+    });
+    return { parts: parts, partCount: parts.length, totalLines: lines.length };
+  }
+
+  function jsonNestedToCsv(text) {
+    var s = capText(text, 'نص JSON', 500000);
+    var data = jsonParseFriendly(s);
+    var records;
+    if (Array.isArray(data)) records = data;
+    else if (data !== null && typeof data === 'object') records = [data];
+    else err('JSON لازم يكون مصفوفة سجلات أو كائن واحد — القيم المفردة ملهاش أعمدة.');
+    if (!records.length) err('المصفوفة فاضية — مفيش سجلات تتحول لجدول.');
+    if (records.length > 10000) err('عدد السجلات كبير زيادة — الحد الأقصى 10,000 سجل.');
+    var headers = [], seen = {};
+    function flatten(value, prefix, out) {
+      if (value === null || value === undefined) { out[prefix] = ''; return; }
+      if (Array.isArray(value)) {
+        if (!value.length) { out[prefix] = ''; return; }
+        var allPrimitive = value.every(function (x) { return x === null || typeof x !== 'object'; });
+        if (allPrimitive) {
+          out[prefix] = value.map(function (x) { return x == null ? '' : String(x); }).join('؛ ');
+          return;
+        }
+        value.forEach(function (item, i) { flatten(item, prefix + '.' + i, out); });
+        return;
+      }
+      if (typeof value === 'object') {
+        var keys = Object.keys(value);
+        if (!keys.length) { out[prefix] = ''; return; }
+        keys.forEach(function (k) { flatten(value[k], prefix ? prefix + '.' + k : k, out); });
+        return;
+      }
+      out[prefix] = String(value);
+    }
+    var flatRows = records.map(function (record) {
+      var out = {};
+      if (record !== null && typeof record === 'object' && !Array.isArray(record)) {
+        Object.keys(record).forEach(function (k) { flatten(record[k], k, out); });
+      } else flatten(record, 'value', out);
+      Object.keys(out).forEach(function (k) {
+        if (!seen[k]) { seen[k] = 1; headers.push(k); }
+      });
+      return out;
+    });
+    if (headers.length > 500) err('عدد الأعمدة بعد التسطيح كبير زيادة — الحد الأقصى 500 عمود.');
+    var lines = [headers.map(csvCell).join(',')];
+    flatRows.forEach(function (row) {
+      lines.push(headers.map(function (h) { return csvCell(row[h] == null ? '' : row[h]); }).join(','));
+    });
+    return { csv: '\uFEFF' + lines.join('\n') + '\n', rows: records.length,
+      columns: headers.length, headers: headers };
+  }
+
+  function duplicateLinesInText(text, opts) {
+    opts = opts || {};
+    var s = String(text == null ? '' : text);
+    if (s.length > 2000000) err('الملف كبير زيادة — الحد الأقصى 2 مليون حرف.');
+    if (!s.trim()) err('الملف فاضي — مفيش أسطر أفحصها.');
+    var lines = s.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    var counts = {}, order = {}, display = {}, total = 0;
+    lines.forEach(function (line, i) {
+      var value = opts.trim === false ? line : line.trim();
+      if (!opts.includeEmpty && !value) return;
+      total++;
+      var key = opts.ignoreCase ? value.toLowerCase() : value;
+      if (!Object.prototype.hasOwnProperty.call(counts, key)) {
+        counts[key] = 0; order[key] = i; display[key] = value;
+      }
+      counts[key]++;
+    });
+    var duplicates = Object.keys(counts).filter(function (k) { return counts[k] > 1; })
+      .map(function (k) { return { line: display[k], count: counts[k], firstIndex: order[k] }; })
+      .sort(function (a, b) { return b.count - a.count || a.firstIndex - b.firstIndex; });
+    var extraCopies = duplicates.reduce(function (a, d) { return a + d.count - 1; }, 0);
+    return { totalLines: total, unique: Object.keys(counts).length,
+      duplicates: duplicates, extraCopies: extraCopies };
+  }
+
+  function sha256HexOfBytes(bytes) {
+    if (bytes instanceof ArrayBuffer) bytes = new Uint8Array(bytes);
+    if (!(bytes instanceof Uint8Array)) err('بيانات الملف غير صالحة لحساب البصمة.');
+    if (bytes.length > 100 * 1024 * 1024) err('الملف أكبر من 100MB — حد الأداة دي.');
+    if (!globalThis.crypto || !globalThis.crypto.subtle) {
+      err('المتصفح ده مش بيدعم حساب SHA-256 محليًا (Web Crypto).');
+    }
+    return globalThis.crypto.subtle.digest('SHA-256', bytes).then(function (digest) {
+      return Array.from(new Uint8Array(digest)).map(function (b) {
+        return b.toString(16).padStart(2, '0');
+      }).join('');
+    });
+  }
+  function compareExpectedHash(expected, actual) {
+    var exp = String(expected == null ? '' : expected).replace(/\s/g, '').toLowerCase();
+    if (!exp) return { provided: false, match: null, expected: '' };
+    if (!/^[0-9a-f]{64}$/.test(exp)) {
+      err('البصمة المتوقعة لازم تكون 64 حرفًا ست عشري (0-9 وa-f) — دي بصمة SHA-256.');
+    }
+    return { provided: true, match: exp === String(actual).toLowerCase(), expected: exp };
+  }
+
+  function flSrtTime(ms) {
+    var total = Math.max(0, Math.round(ms));
+    var h = Math.floor(total / 3600000);
+    var m = Math.floor(total % 3600000 / 60000);
+    var sec = Math.floor(total % 60000 / 1000);
+    var milli = total % 1000;
+    return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' +
+      String(sec).padStart(2, '0') + ',' + String(milli).padStart(3, '0');
+  }
+  function srtShift(text, seconds) {
+    var s = String(text == null ? '' : text).replace(/^\uFEFF/, '');
+    if (s.length > 2000000) err('ملف الترجمة كبير زيادة — الحد الأقصى 2 مليون حرف.');
+    if (!s.trim()) err('ملف الترجمة فاضي.');
+    var shift = num(seconds == null || seconds === '' ? 0 : seconds, 'الإزاحة بالثواني');
+    if (shift < -86400 || shift > 86400) err('الإزاحة لازم تكون بين -86400 و86400 ثانية (يوم كامل).');
+    var shiftMs = Math.round(shift * 1000);
+    var cues = 0, clamped = 0;
+    var re = /(\d{1,3}):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,3}):(\d{2}):(\d{2})[,.](\d{1,3})/g;
+    var out = s.replace(re, function (match, h1, m1, s1, ms1, h2, m2, s2, ms2) {
+      function toMs(h, m, sec, ms) {
+        return ((Number(h) * 60 + Number(m)) * 60 + Number(sec)) * 1000 +
+          Number(String(ms).padEnd(3, '0'));
+      }
+      var start = toMs(h1, m1, s1, ms1) + shiftMs;
+      var end = toMs(h2, m2, s2, ms2) + shiftMs;
+      if (start < 0 || end < 0) clamped++;
+      cues++;
+      return flSrtTime(start) + ' --> ' + flSrtTime(Math.max(end, start, 0));
+    });
+    if (!cues) err('مش لاقي أي توقيتات SRT صالحة (HH:MM:SS,mmm --> HH:MM:SS,mmm) في الملف.');
+    return { text: out, cues: cues, clamped: clamped, shiftSeconds: shift };
+  }
+
+  function flVcfUnescape(s) {
+    return String(s).replace(/\\n/gi, '\n').replace(/\\,/g, ',').replace(/\\;/g, ';')
+      .replace(/\\\\/g, '\\').trim();
+  }
+  function flVcfDecodeValue(value, params) {
+    var v = value;
+    if (/ENCODING=QUOTED-PRINTABLE/i.test(params)) {
+      var bytes = [];
+      var clean = v.replace(/=\r?\n/g, '');
+      for (var i = 0; i < clean.length; i++) {
+        if (clean[i] === '=' && /^[0-9A-Fa-f]{2}$/.test(clean.substr(i + 1, 2))) {
+          bytes.push(parseInt(clean.substr(i + 1, 2), 16)); i += 2;
+        } else bytes.push(clean.charCodeAt(i) & 0xFF);
+      }
+      try { v = new TextDecoder('utf-8').decode(new Uint8Array(bytes)); }
+      catch (e) { v = flBytesToLatin1(new Uint8Array(bytes)); }
+    }
+    return flVcfUnescape(v);
+  }
+  function vcfParse(text) {
+    var s = String(text == null ? '' : text).replace(/^\uFEFF/, '');
+    if (s.length > 2000000) err('ملف جهات الاتصال كبير زيادة — الحد الأقصى 2 مليون حرف.');
+    if (!/BEGIN:VCARD/i.test(s)) err('الملف ده مش vCard — مفيش BEGIN:VCARD فيه.');
+    var unfolded = s.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n[ \t]/g, '');
+    var blocks = unfolded.split(/BEGIN:VCARD/i).slice(1);
+    if (blocks.length > 5000) err('عدد جهات الاتصال كبير زيادة — الحد الأقصى 5,000 جهة.');
+    var contacts = [];
+    blocks.forEach(function (block) {
+      var body = block.split(/END:VCARD/i)[0];
+      var contact = { name: '', phones: [], emails: [], org: '' };
+      var structuredName = '';
+      body.split('\n').forEach(function (line) {
+        var colon = line.indexOf(':');
+        if (colon < 0) return;
+        var left = line.slice(0, colon), value = line.slice(colon + 1);
+        var semi = left.indexOf(';');
+        var prop = (semi < 0 ? left : left.slice(0, semi)).toUpperCase()
+          .replace(/^[^.]+\./, '');
+        var params = semi < 0 ? '' : left.slice(semi + 1);
+        if (prop === 'FN') contact.name = flVcfDecodeValue(value, params);
+        else if (prop === 'N') {
+          var parts = value.split(';').map(function (p) { return flVcfDecodeValue(p, params); });
+          structuredName = [parts[1], parts[0]].filter(Boolean).join(' ');
+        } else if (prop === 'TEL') {
+          var tel = flVcfDecodeValue(value, params).replace(/^tel:/i, '');
+          if (tel) contact.phones.push(tel);
+        } else if (prop === 'EMAIL') {
+          var email = flVcfDecodeValue(value, params);
+          if (email) contact.emails.push(email);
+        } else if (prop === 'ORG') {
+          contact.org = value.split(';').map(function (p) {
+            return flVcfDecodeValue(p, params);
+          }).filter(Boolean).join(' — ');
+        }
+      });
+      if (!contact.name) contact.name = structuredName;
+      if (contact.name || contact.phones.length || contact.emails.length) contacts.push(contact);
+    });
+    if (!contacts.length) err('ملف الـ vCard مفيهوش جهات اتصال فيها اسم أو هاتف أو إيميل.');
+    var lines = [['الاسم', 'الهواتف', 'الإيميلات', 'الجهة'].map(csvCell).join(',')];
+    contacts.forEach(function (c) {
+      lines.push([c.name, c.phones.join('؛ '), c.emails.join('؛ '), c.org].map(csvCell).join(','));
+    });
+    return { contacts: contacts, count: contacts.length,
+      csv: '\uFEFF' + lines.join('\n') + '\n' };
+  }
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -623,10 +999,199 @@
           blob: null, filename: 'file-info.txt', mime: 'text/plain'
         });
       } },
+    { id: 'pdf-info-reader', cat: 'files', name: 'قارئ معلومات PDF (مبسّط)', desc: 'اعرف حجم ملف PDF وعدد صفحاته التقريبي وعنوانه ومؤلفه من بنية الملف نفسه — قارئ مبسّط على جهازك، من غير رفع لأي مكان.',
+      keywords: 'pdf info reader metadata pages title author معلومات ملف صفحات عنوان مؤلف بيانات وصفية',
+      fields: [F('file', 'ملف PDF (حتى 50MB)', 'file',
+        { wide: true, accept: '.pdf,application/pdf',
+          fileNote: 'الملف بيتقرأ على جهازك بس — مش بيترفع لأي مكان.' })],
+      customRun: async function (ctx, v) {
+        if (!v.file) { emptyCustom(ctx, 'pdf-info.txt'); return; }
+        if (v.file.size > 50 * 1024 * 1024) err('الملف أكبر من 50MB — القارئ المبسط ده للملفات الأصغر.');
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var bytes = new Uint8Array(await v.file.arrayBuffer());
+        if (token !== ctx.imageState._token) return;
+        var r = pdfInfoParse(bytes);
+        var lines = [
+          'الملف: ' + v.file.name,
+          'الحجم: ' + formatBytesAr(r.size) + ' (' + fmt(r.size, 0) + ' بايت)',
+          'إصدار PDF: ' + (r.version || 'غير معروف'),
+          'عدد الصفحات (تقريبي): ' + (r.pagesApprox != null ? fmt(r.pagesApprox, 0) : 'مش معروف') +
+            ' — ' + r.pagesMethod
+        ];
+        if (r.title) lines.push('العنوان: ' + r.title);
+        if (r.author) lines.push('المؤلف: ' + r.author);
+        if (r.creator) lines.push('أُنشئ بـ: ' + r.creator);
+        if (r.producer) lines.push('المنتج: ' + r.producer);
+        if (r.created) lines.push('تاريخ الإنشاء: ' + r.created);
+        if (r.modified) lines.push('آخر تعديل: ' + r.modified);
+        lines.push('محمي/مشفر: ' + (r.encrypted ? 'أيوه — فيه تشفير' : 'لأ'));
+        ctx.renderPreview(null);
+        ctx.setResult({
+          text: lines.join('\n'), blob: null, filename: 'pdf-info.txt', mime: 'text/plain',
+          note: 'قارئ مبسّط بيقرأ بنية الملف غير المضغوطة بس: ملفات PDF الحديثة ممكن تخبي الصفحات والبيانات في أجزاء مضغوطة، فعدد الصفحات تقريبي والبيانات الناقصة ممكن تكون موجودة ومش باينة هنا.'
+        });
+      } },
+    { id: 'merge-csv-files', cat: 'files', name: 'دمج ملفات CSV', desc: 'ادمج ملفات CSV كتير في ملف واحد بنفس الأعمدة — ولو الأعمدة اختلفت، بتتوحد مع تحذير واضح بدل ما البيانات تضيع.',
+      keywords: 'merge csv files combine spreadsheet union columns دمج ملفات جدول اعمدة اكسل',
+      fields: [F('files', 'ملفات CSV (من 2 لحد 30 ملفًا، كل واحد حتى 5MB)', 'file',
+          { wide: true, accept: '.csv,text/csv', multiple: true,
+            fileNote: 'الملفات بتتقرأ على جهازك بس — مش بتترفع لأي مكان. أول صف في كل ملف لازم يكون أسماء الأعمدة.' })],
+      customRun: async function (ctx, v) {
+        var files = v.files || [];
+        if (!files.length) { emptyCustom(ctx, 'merged.csv'); return; }
+        if (files.length < 2) err('اختر ملفين CSV على الأقل للدمج.');
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var parts = await readTextFilesCached(ctx, files);
+        if (token !== ctx.imageState._token) return;
+        var r = mergeCsvFilesLogic(parts);
+        ctx.renderPreview(null);
+        ctx.setResult({
+          text: r.csv,
+          blob: new Blob([r.csv], { type: 'text/csv;charset=utf-8' }),
+          filename: 'merged.csv', mime: 'text/csv',
+          note: 'اتدمج ' + r.fileCount + ' ملفات في ' + fmt(r.rowCount, 0) + ' صف و' +
+            r.headers.length + ' عمود (' + r.headers.join('، ') + ').' +
+            (r.warnings.length ? ' تحذيرات: ' + r.warnings.join(' ') : ' كل الملفات بنفس الأعمدة.') +
+            ' الملف بيبدأ بـ BOM عشان Excel يقرأ العربي صح.'
+        });
+      } },
+    { id: 'split-text-file', cat: 'files', name: 'تقسيم ملف نصي', desc: 'قسّم ملفًا نصيًا كبيرًا لأجزاء بعدد أسطر أو بحجم بالكيلوبايت، وكل جزء معنون باسمه وعدد أسطره في نتيجة واحدة قابلة للتحميل.',
+      keywords: 'split text file parts lines size chunk تقسيم ملف نصي اجزاء اسطر حجم',
+      fields: [F('file', 'الملف النصي (حتى 5MB)', 'file',
+          { wide: true, accept: '.txt,.md,.csv,.tsv,.log,text/*',
+            fileNote: 'الملف بيتقرأ على جهازك بس — مش بيترفع لأي مكان.' }),
+        SEL('mode', 'طريقة التقسيم', [OPT('lines', 'بعدد الأسطر في الجزء'), OPT('size', 'بالحجم (كيلوبايت للجزء)')], 'lines'),
+        F('value', 'القيمة (أسطر أو كيلوبايت حسب الطريقة)', 'number', { value: 500, min: 1, max: 100000 })],
+      customRun: async function (ctx, v) {
+        if (!v.file) { emptyCustom(ctx, 'split-parts.txt'); return; }
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var parts = await readTextFilesCached(ctx, [v.file]);
+        if (token !== ctx.imageState._token) return;
+        var val = ctx.values();
+        var r = splitTextFileParts(parts[0].text, val.mode, val.value);
+        var text = r.parts.map(function (p) {
+          return '===== ' + p.name + ' (' + fmt(p.lines, 0) + ' سطر، ' +
+            formatBytesAr(p.bytes) + ') =====\n' + p.text.replace(/\n$/, '');
+        }).join('\n\n') + '\n';
+        ctx.renderPreview(null);
+        ctx.setResult({
+          text: text,
+          blob: new Blob([text], { type: 'text/plain;charset=utf-8' }),
+          filename: 'split-parts.txt', mime: 'text/plain',
+          note: 'الملف اتقسم ' + r.partCount + ' جزء من أصل ' + fmt(r.totalLines, 0) +
+            ' سطر. التحميل ملف نصي واحد فيه الأجزاء مفصولة بعناوين واضحة (مش ZIP) — انسخ كل جزء في ملف لوحده عند الحاجة.' +
+            (val.mode === 'size' ? ' التقسيم بالحجم بيحترم حدود الأسطر، فالسطر الواحد الأطول من الحد بيبقى جزء لوحده.' : '')
+        });
+      } },
+    { id: 'json-to-excel-csv', cat: 'files', name: 'JSON متداخل إلى CSV لإكسل', desc: 'سطّح JSON المتداخل لأعمدة بنقاط (user.name) وحوّله CSV بـ BOM عشان Excel يفتحه والعربي يبان صح.',
+      keywords: 'json to csv excel flatten nested convert تحويل جيسون جدول اكسل متداخل تسطيح عربي',
+      fields: [F('text', 'نص JSON (مصفوفة سجلات أو كائن واحد)', 'textarea',
+        { wide: true, dir: 'ltr', placeholder: '[{"name":"أحمد","address":{"city":"القاهرة"},"tags":["vip","جديد"]}]' })],
+      run: function (v) {
+        var r = jsonNestedToCsv(v.text);
+        return { text: r.csv, filename: 'data.csv', mime: 'text/csv',
+          note: 'طلع ' + fmt(r.rows, 0) + ' صف و' + r.columns + ' عمود (' + r.headers.join('، ') +
+            '). الكائنات المتداخلة بقت أعمدة بنقاط، وقوائم القيم البسيطة اتجمعت في خانة واحدة بفاصل «؛». الملف بيبدأ بـ BOM عشان Excel والعربي.' };
+      } },
+    { id: 'duplicate-lines-in-file', cat: 'files', name: 'الأسطر المكررة في ملف', desc: 'ارفع ملفًا نصيًا واعرف أسطره المكررة وكل سطر اتكرر كام مرة، مرتبة من الأكثر تكرارًا.',
+      keywords: 'duplicate lines in file repeated find اسطر مكررة ملف تكرار كشف',
+      fields: [F('file', 'الملف النصي (حتى 5MB)', 'file',
+          { wide: true, accept: '.txt,.md,.csv,.tsv,.log,text/*',
+            fileNote: 'الملف بيتقرأ على جهازك بس — مش بيترفع لأي مكان.' }),
+        F('ignoreCase', 'تجاهل حالة الحروف (A = a)', 'checkbox', { value: true })],
+      customRun: async function (ctx, v) {
+        if (!v.file) { emptyCustom(ctx, 'duplicate-lines.txt'); return; }
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var parts = await readTextFilesCached(ctx, [v.file]);
+        if (token !== ctx.imageState._token) return;
+        var r = duplicateLinesInText(parts[0].text, { ignoreCase: ctx.values().ignoreCase });
+        var text = r.duplicates.length ?
+          r.duplicates.map(function (d, i) {
+            return (i + 1) + '. اتكرر ' + fmt(d.count, 0) + ' مرات: ' + d.line;
+          }).join('\n') :
+          'مفيش أسطر مكررة في الملف ده.';
+        ctx.renderPreview(null);
+        ctx.setResult({
+          text: text, blob: null, filename: 'duplicate-lines.txt', mime: 'text/plain',
+          note: 'الملف فيه ' + fmt(r.totalLines, 0) + ' سطر غير فاضي، والمختلف منها ' +
+            fmt(r.unique, 0) + '، والمكرر ' + fmt(r.duplicates.length, 0) + ' سطر بنسخ زايدة ' +
+            fmt(r.extraCopies, 0) + '. المقارنة بتتجاهل مسافات أول وآخر السطر.'
+        });
+      } },
+    { id: 'file-hash-checker', cat: 'files', name: 'بصمة ملف SHA-256', desc: 'احسب بصمة SHA-256 لأي ملف على جهازك، وقارنها اختياريًا ببصمة متوقعة للتأكد إن الملف سليم ومش متعدّل.',
+      keywords: 'file hash sha256 checksum verify integrity بصمة ملف تحقق سلامة مقارنة',
+      fields: [F('file', 'الملف (حتى 50MB)', 'file',
+          { wide: true, fileNote: 'الملف بيتحسب على جهازك بس — مش بيترفع لأي مكان.' }),
+        F('expected', 'البصمة المتوقعة (اختياري)', 'text',
+          { dir: 'ltr', placeholder: 'الصق بصمة SHA-256 للمقارنة (64 حرفًا)' })],
+      customRun: async function (ctx, v) {
+        if (!v.file) { emptyCustom(ctx, 'file-hash.txt'); return; }
+        if (v.file.size > 50 * 1024 * 1024) err('الملف أكبر من 50MB — حد الأداة دي.');
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var bytes = new Uint8Array(await v.file.arrayBuffer());
+        var hash = await sha256HexOfBytes(bytes);
+        if (token !== ctx.imageState._token) return;
+        var cmp = compareExpectedHash(ctx.values().expected, hash);
+        var lines = ['الملف: ' + v.file.name,
+          'الحجم: ' + formatBytesAr(v.file.size),
+          'SHA-256: ' + hash];
+        if (cmp.provided) {
+          lines.push('البصمة المتوقعة: ' + cmp.expected);
+          lines.push(cmp.match ? 'النتيجة: مطابقة ✓ — الملف مطابق للبصمة المتوقعة.' :
+            'النتيجة: غير مطابقة ✗ — الملف مختلف عن البصمة المتوقعة (ممكن يكون اتعدّل أو البصمة لملف تاني).');
+        }
+        ctx.renderPreview(null);
+        ctx.setResult({
+          text: lines.join('\n'), blob: null, filename: 'file-hash.txt', mime: 'text/plain',
+          note: 'البصمة اتحسبت محليًا بـ Web Crypto من غير أي رفع. أي تغيير ولو بحرف واحد في الملف بيغيّر البصمة كلها.'
+        });
+      } },
+    { id: 'subtitle-srt-shifter', cat: 'files', name: 'إزاحة توقيت ترجمة SRT', desc: 'قدّم أو أخّر كل توقيتات ملف ترجمة SRT بثوانٍ موجبة أو سالبة (بكسور كمان) عشان تظبطها مع الفيديو.',
+      keywords: 'subtitle srt shift timing delay sync ترجمة ازاحة توقيت تقديم تاخير مزامنة',
+      fields: [F('file', 'ملف الترجمة SRT (حتى 5MB)', 'file',
+          { wide: true, accept: '.srt,text/plain',
+            fileNote: 'الملف بيتقرأ على جهازك بس — مش بيترفع لأي مكان.' }),
+        F('seconds', 'الإزاحة بالثواني (سالب = تقديم الترجمة)', 'number',
+          { value: 1, min: -86400, max: 86400, hint: 'مثال: 2.5 يعني تأخير ثانيتين ونص، و-1.5 يعني تقديم ثانية ونص.' })],
+      customRun: async function (ctx, v) {
+        if (!v.file) { emptyCustom(ctx, 'subtitles-shifted.srt'); return; }
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var parts = await readTextFilesCached(ctx, [v.file]);
+        if (token !== ctx.imageState._token) return;
+        var r = srtShift(parts[0].text, ctx.values().seconds);
+        ctx.renderPreview(null);
+        ctx.setResult({
+          text: r.text,
+          blob: new Blob([r.text], { type: 'text/plain;charset=utf-8' }),
+          filename: 'subtitles-shifted.srt', mime: 'text/plain',
+          note: 'اتزاح توقيت ' + fmt(r.cues, 0) + ' سطر ترجمة بـ ' + r.shiftSeconds + ' ثانية.' +
+            (r.clamped ? ' تنبيه: ' + r.clamped + ' سطر كان هيبقى قبل الصفر فاتثبت عند 00:00:00,000.' : '')
+        });
+      } },
+    { id: 'vcf-contacts-parser', cat: 'files', name: 'تحويل جهات اتصال vCard إلى جدول', desc: 'حوّل ملف vCard (.vcf) لجدول CSV بالأسماء والهواتف والإيميلات والجهة — جاهز يفتح في Excel والعربي مظبوط.',
+      keywords: 'vcf vcard contacts parser csv phone email جهات اتصال تحويل جدول هواتف ايميلات اسماء',
+      fields: [F('file', 'ملف جهات الاتصال .vcf (حتى 5MB)', 'file',
+          { wide: true, accept: '.vcf,text/vcard,text/x-vcard',
+            fileNote: 'الملف بيتقرأ على جهازك بس — مش بيترفع لأي مكان. أرقامك بتفضل على جهازك.' })],
+      customRun: async function (ctx, v) {
+        if (!v.file) { emptyCustom(ctx, 'contacts.csv'); return; }
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var parts = await readTextFilesCached(ctx, [v.file]);
+        if (token !== ctx.imageState._token) return;
+        var r = vcfParse(parts[0].text);
+        ctx.renderPreview(null);
+        ctx.setResult({
+          text: r.csv,
+          blob: new Blob([r.csv], { type: 'text/csv;charset=utf-8' }),
+          filename: 'contacts.csv', mime: 'text/csv',
+          note: 'اتحوّلت ' + fmt(r.count, 0) + ' جهة اتصال لجدول CSV (الاسم، الهواتف، الإيميلات، الجهة) — الهواتف والإيميلات المتعددة في خانة واحدة بفاصل «؛». قارئ مبسّط: الصور والحقول الغريبة بتتتجاهل.'
+        });
+      } },
     /*__MORE_TOOLS__*/
   ];
 
   return { cat: 'files', TOOLS: TOOLS, logic: {
     buildPdfFromJpegs, csvTsvConvert, mergeTexts, countDocumentText, jsonToYaml, parseYamlSimple, jsonYamlConvert, extractLinksEmails, bulkRenameList, formatFileInfo, formatBytesAr
+, pdfInfoParse, mergeCsvFilesLogic, splitTextFileParts, jsonNestedToCsv, duplicateLinesInText, sha256HexOfBytes, compareExpectedHash, srtShift, vcfParse
   } };
 });

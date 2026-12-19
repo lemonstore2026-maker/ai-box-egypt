@@ -2125,6 +2125,1595 @@
     out.push('</urlset>');
     return { xml: out.join('\n') + '\n', count: urls.length, duplicatesRemoved: duplicatesRemoved };
   }
+
+  /* ---- developer (batch 300) ---- */
+  function dev300Count(v, what, min, max) {
+    var n = Math.floor(num(v, what));
+    if (n < min || n > max) err(what + ' لازم يكون من ' + fmt(min, 0) + ' لـ' + fmt(max, 0) + '.');
+    return n;
+  }
+  function dev300Lines(raw, maxLines, what) {
+    var lines = String(raw || '').split('\n')
+      .map(function (l) { return l.trim(); }).filter(function (l) { return l; });
+    if (lines.length > maxLines) err(what + ' كتير زيادة — الحد الأقصى ' + fmt(maxLines, 0) + ' سطر.');
+    return lines;
+  }
+  function dev300SeedRandom(seedText) {
+    var s = String(seedText == null ? '' : seedText).trim();
+    var h = 2166136261;
+    if (s) {
+      for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    } else {
+      h = secureRandomInt(4294967295) + 1;
+    }
+    var state = h >>> 0;
+    return function () {
+      state = (state + 0x6D2B79F5) >>> 0;
+      var t = state;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /* ---- mock API JSON from a user field template ---- */
+  var MOCK_NAMES = ['أحمد سامي', 'سارة محمود', 'محمد علي', 'فاطمة الزهراء', 'عمر خالد',
+    'مريم حسن', 'يوسف إبراهيم', 'نور الدين', 'هبة الله', 'كريم عادل', 'دينا وليد', 'طارق منصور'];
+  var MOCK_CITIES = ['القاهرة', 'الجيزة', 'الإسكندرية', 'الزقازيق', 'المنصورة', 'طنطا', 'أسيوط', 'بورسعيد'];
+  var MOCK_COMPANIES = ['شركة النور', 'مجموعة الأفق', 'استوديو مدار', 'تقنيات الوادي', 'متجر ليمون', 'وكالة البوصلة'];
+  var MOCK_WORDS = ['تطوير', 'تصميم', 'بيانات', 'واجهة', 'خادم', 'تجربة', 'منتج', 'فريق', 'مشروع', 'خدمة'];
+  function mockApiJsonGenerate(template, count, seed) {
+    var lines = dev300Lines(capText(template, 'قالب الحقول', 20000), 50, 'حقول القالب');
+    if (!lines.length) err('اكتب حقل واحد على الأقل بصيغة الاسم:النوع — مثال: id:id');
+    var n = dev300Count(count == null || count === '' ? 5 : count, 'عدد السجلات', 1, 500);
+    var fields = [], seen = {};
+    var TYPES = ['id', 'uuid', 'name', 'email', 'phone', 'city', 'company', 'int', 'float',
+      'price', 'bool', 'date', 'word', 'sentence', 'url', 'enum'];
+    lines.forEach(function (line, idx) {
+      var parts = line.split(':');
+      var name = (parts[0] || '').trim();
+      var type = (parts[1] || '').trim().toLowerCase();
+      var arg = parts.slice(2).join(':').trim();
+      if (!/^[\p{L}_][\p{L}\p{N}_]*$/u.test(name)) {
+        err('اسم الحقل في السطر ' + (idx + 1) + ' غير صالح: «' + name + '» — حروف وأرقام و_ بس، وميبدأش برقم.');
+      }
+      if (seen[name]) err('الحقل «' + name + '» متكرر في القالب — كل حقل مرة واحدة بس.');
+      seen[name] = 1;
+      if (TYPES.indexOf(type) < 0) {
+        err('نوع الحقل «' + name + '» غير معروف: «' + (type || '(فاضي)') + '» — الأنواع المتاحة: ' + TYPES.join('، ') + '.');
+      }
+      var field = { name: name, type: type };
+      if (type === 'int' || type === 'float' || type === 'price') {
+        var m = /^(-?\d+(?:\.\d+)?)\s*-\s*(-?\d+(?:\.\d+)?)$/.exec(arg || (type === 'price' ? '10-1000' : '1-100'));
+        if (!m) err('مدى الحقل «' + name + '» لازم يكون بصيغة min-max — مثال: age:int:18-60');
+        field.min = Number(m[1]); field.max = Number(m[2]);
+        if (field.min > field.max) err('مدى الحقل «' + name + '» مقلوب — الحد الأدنى أكبر من الأقصى.');
+      }
+      if (type === 'enum') {
+        field.values = arg.split('|').map(function (x) { return x.trim(); }).filter(Boolean);
+        if (field.values.length < 2) err('حقل enum «' + name + '» محتاج قيمتين على الأقل مفصولين بـ| — مثال: role:enum:admin|user|guest');
+      }
+      fields.push(field);
+    });
+    var rnd = dev300SeedRandom(seed);
+    function pick(arr) { return arr[Math.floor(rnd() * arr.length)]; }
+    function hex(len) {
+      var out = '';
+      for (var i = 0; i < len; i++) out += '0123456789abcdef'[Math.floor(rnd() * 16)];
+      return out;
+    }
+    var records = [];
+    for (var r = 0; r < n; r++) {
+      var rec = {};
+      fields.forEach(function (f) {
+        switch (f.type) {
+          case 'id': rec[f.name] = r + 1; break;
+          case 'uuid':
+            rec[f.name] = hex(8) + '-' + hex(4) + '-4' + hex(3) + '-' +
+              '89ab'[Math.floor(rnd() * 4)] + hex(3) + '-' + hex(12);
+            break;
+          case 'name': rec[f.name] = pick(MOCK_NAMES); break;
+          case 'email': rec[f.name] = 'user' + (r + 1) + '.' + Math.floor(rnd() * 900 + 100) + '@example.com'; break;
+          case 'phone': rec[f.name] = '01' + pick(['0', '1', '2', '5']) + String(Math.floor(rnd() * 90000000 + 10000000)); break;
+          case 'city': rec[f.name] = pick(MOCK_CITIES); break;
+          case 'company': rec[f.name] = pick(MOCK_COMPANIES); break;
+          case 'int': rec[f.name] = Math.floor(rnd() * (f.max - f.min + 1)) + f.min; break;
+          case 'float': case 'price':
+            rec[f.name] = Math.round((f.min + rnd() * (f.max - f.min)) * 100) / 100; break;
+          case 'bool': rec[f.name] = rnd() < 0.5; break;
+          case 'date': {
+            var d = new Date(Date.UTC(2026, 0, 1) - Math.floor(rnd() * 365) * 86400000);
+            rec[f.name] = d.toISOString().slice(0, 10);
+            break;
+          }
+          case 'word': rec[f.name] = pick(MOCK_WORDS); break;
+          case 'sentence':
+            rec[f.name] = pick(MOCK_WORDS) + ' ' + pick(MOCK_WORDS) + ' ' + pick(MOCK_WORDS) + '.';
+            break;
+          case 'url': rec[f.name] = 'https://example.com/items/' + (r + 1); break;
+          case 'enum': rec[f.name] = pick(f.values); break;
+        }
+      });
+      records.push(rec);
+    }
+    return { records: records, json: JSON.stringify(records, null, 2), count: n,
+      fields: fields.map(function (f) { return f.name; }),
+      seeded: String(seed == null ? '' : seed).trim() !== '' };
+  }
+
+  /* ---- regex explainer (simplified, declared) ---- */
+  function regexExplain(pattern, flags) {
+    var p = capText(pattern, 'النمط (Pattern)', 500).trim();
+    var cleanFlags = String(flags || '').replace(/[^gimsuy]/g, '');
+    cleanFlags = Array.from(new Set(cleanFlags.split(''))).join('');
+    try { new RegExp(p, cleanFlags); }
+    catch (e) { err('النمط غير صالح — راجع الأقواس والرموز الخاصة.'); }
+    var ESCAPES = {
+      d: 'أي رقم (0-9)', D: 'أي حرف مش رقم', w: 'حرف كلمة: حرف أو رقم أو _',
+      W: 'أي حرف مش من حروف الكلمات', s: 'مسافة بيضاء (مسافة أو Tab أو سطر جديد)',
+      S: 'أي حرف مش مسافة بيضاء', b: 'حدّ كلمة (بداية أو نهاية كلمة)',
+      B: 'مش حدّ كلمة', n: 'سطر جديد', t: 'Tab', r: 'رجوع لأول السطر',
+      '0': 'الحرف الفارغ NUL'
+    };
+    var parts = [], i = 0, groupNo = 0;
+    function add(token, meaning) { parts.push({ token: token, meaning: meaning }); }
+    while (i < p.length) {
+      var ch = p[i];
+      if (ch === '\\') {
+        var nxt = p[i + 1];
+        if (nxt == null) err('النمط بينتهي بـ\\ من غير حرف بعدها.');
+        if ((nxt === 'p' || nxt === 'P') && p[i + 2] === '{') {
+          var closeP = p.indexOf('}', i + 3);
+          if (closeP < 0) err('خاصية Unicode ناقصها قوس إغلاق }.');
+          add(p.slice(i, closeP + 1), (nxt === 'p' ? 'حرف من خاصية Unicode: ' : 'حرف مش من خاصية Unicode: ') + p.slice(i + 3, closeP));
+          i = closeP + 1;
+        } else if (/[1-9]/.test(nxt)) {
+          add('\\' + nxt, 'نفس النص اللي التقطته المجموعة رقم ' + nxt + ' قبل كده');
+          i += 2;
+        } else if (nxt === 'k' && p[i + 2] === '<') {
+          var closeK = p.indexOf('>', i + 3);
+          if (closeK < 0) err('مرجع المجموعة المسماة ناقصه >.');
+          add(p.slice(i, closeK + 1), 'نفس النص اللي التقطته المجموعة «' + p.slice(i + 3, closeK) + '»');
+          i = closeK + 1;
+        } else {
+          add('\\' + nxt, ESCAPES[nxt] || ('الحرف «' + nxt + '» حرفيًا (الهروب بيلغي معناه الخاص)'));
+          i += 2;
+        }
+      } else if (ch === '[') {
+        var j = i + 1, negated = false;
+        if (p[j] === '^') { negated = true; j++; }
+        if (p[j] === ']') j++;
+        while (j < p.length && p[j] !== ']') { if (p[j] === '\\') j++; j++; }
+        if (j >= p.length) err('مجموعة الحروف [ ناقصها قوس إغلاق ].');
+        var body = p.slice(i + (negated ? 2 : 1), j);
+        var ranges = body.match(/.-./g);
+        add(p.slice(i, j + 1), (negated ? 'أي حرف واحد مش من: ' : 'حرف واحد من: ') + body +
+          (ranges ? ' (وفيها مدى زي ' + ranges.join('، ') + ')' : ''));
+        i = j + 1;
+      } else if (ch === '(') {
+        if (p.slice(i, i + 3) === '(?:') { add('(?:', 'مجموعة تجميع من غير التقاط'); i += 3; }
+        else if (p.slice(i, i + 3) === '(?=') { add('(?=', 'لازم اللي جاي يطابق اللي جوه، من غير ما يستهلكه (Lookahead)'); i += 3; }
+        else if (p.slice(i, i + 3) === '(?!') { add('(?!', 'لازم اللي جاي ما يطابقش اللي جوه (Negative Lookahead)'); i += 3; }
+        else if (p.slice(i, i + 4) === '(?<=') { add('(?<=', 'لازم اللي قبل يطابق اللي جوه، من غير ما يستهلكه (Lookbehind)'); i += 4; }
+        else if (p.slice(i, i + 4) === '(?<!') { add('(?<!', 'لازم اللي قبل ما يطابقش اللي جوه (Negative Lookbehind)'); i += 4; }
+        else if (p.slice(i, i + 3) === '(?<') {
+          var closeG = p.indexOf('>', i + 3);
+          if (closeG < 0) err('المجموعة المسماة ناقصها >.');
+          groupNo++;
+          add(p.slice(i, closeG + 1), 'بداية مجموعة التقاط مسماة «' + p.slice(i + 3, closeG) + '» (رقم ' + groupNo + ')');
+          i = closeG + 1;
+        } else { groupNo++; add('(', 'بداية مجموعة التقاط رقم ' + groupNo); i++; }
+      } else if (ch === ')') { add(')', 'نهاية المجموعة'); i++; }
+      else if (ch === '|') { add('|', 'أو — بديل تاني للمطابقة'); i++; }
+      else if (ch === '^') { add('^', 'بداية النص' + (cleanFlags.indexOf('m') >= 0 ? ' أو بداية أي سطر (بسبب Flag m)' : '')); i++; }
+      else if (ch === '$') { add('$', 'نهاية النص' + (cleanFlags.indexOf('m') >= 0 ? ' أو نهاية أي سطر (بسبب Flag m)' : '')); i++; }
+      else if (ch === '.') { add('.', 'أي حرف واحد' + (cleanFlags.indexOf('s') >= 0 ? ' بما فيه السطر الجديد (بسبب Flag s)' : ' ما عدا السطر الجديد')); i++; }
+      else if (ch === '*' || ch === '+' || ch === '?') {
+        var lazy = p[i + 1] === '?';
+        var meaning = ch === '*' ? 'اللي قبله يتكرر صفر مرة أو أكتر'
+          : ch === '+' ? 'اللي قبله يتكرر مرة واحدة على الأقل'
+          : 'اللي قبله اختياري: صفر أو مرة واحدة';
+        add(ch + (lazy ? '?' : ''), meaning + (lazy ? ' — وبأقل قدر ممكن (Lazy)' : ''));
+        i += lazy ? 2 : 1;
+      } else if (ch === '{') {
+        var mQ = /^\{(\d+)(,(\d*))?\}(\?)?/.exec(p.slice(i));
+        if (mQ) {
+          var qMeaning = mQ[2] == null ? 'اللي قبله يتكرر ' + mQ[1] + ' مرة بالظبط'
+            : mQ[3] === '' ? 'اللي قبله يتكرر ' + mQ[1] + ' مرة على الأقل'
+            : 'اللي قبله يتكرر من ' + mQ[1] + ' لـ' + mQ[3] + ' مرة';
+          add(mQ[0], qMeaning + (mQ[4] ? ' — وبأقل قدر ممكن (Lazy)' : ''));
+          i += mQ[0].length;
+        } else { add('{', 'الحرف «{» حرفيًا (مش صيغة تكرار صالحة هنا)'); i++; }
+      } else {
+        var lit = '';
+        while (i < p.length && '\\[]()|^$.*+?{}'.indexOf(p[i]) < 0) { lit += p[i]; i++; }
+        if (!lit) { lit = p[i]; i++; }
+        add(lit, 'النص «' + lit + '» حرفيًا');
+      }
+    }
+    var FLAG_MEANINGS = { g: 'g: كل المطابقات مش أول واحدة بس', i: 'i: تجاهل حالة الحروف',
+      m: 'm: ^ و$ لبداية ونهاية كل سطر', s: 's: النقطة تشمل السطر الجديد',
+      u: 'u: وضع Unicode', y: 'y: المطابقة من الموضع الحالي بالظبط (Sticky)' };
+    return { pattern: p, flags: cleanFlags, parts: parts, groups: groupNo,
+      flagMeanings: cleanFlags.split('').map(function (f) { return FLAG_MEANINGS[f]; }) };
+  }
+
+  /* ---- HTML to JSX (simplified, declared) ---- */
+  function htmlToJsx(text) {
+    var s = capText(text, 'كود HTML', 200000);
+    if (s.indexOf('<') < 0) err('ملقيتش وسوم HTML — الصق كود فيه وسوم زي <div class="box">…</div>');
+    if (/<[^>]*$/.test(s.trim())) err('فيه وسم مفتوح ومش مقفول بـ> في آخر الكود.');
+    var warnings = [];
+    var out = s.replace(/<!--([\s\S]*?)-->/g, function (m, body) {
+      return '{/*' + body.replace(/\*\//g, '* /') + '*/}';
+    });
+    if (/<script[\s>]/i.test(out)) warnings.push('فيه وسم <script> — في React السكربتات بتتحط بره JSX عادة، راجعه يدويًا.');
+    var ATTR_MAP = { 'class': 'className', 'for': 'htmlFor', 'tabindex': 'tabIndex',
+      'readonly': 'readOnly', 'maxlength': 'maxLength', 'minlength': 'minLength',
+      'colspan': 'colSpan', 'rowspan': 'rowSpan', 'cellpadding': 'cellPadding',
+      'cellspacing': 'cellSpacing', 'frameborder': 'frameBorder',
+      'allowfullscreen': 'allowFullScreen', 'autocomplete': 'autoComplete',
+      'autofocus': 'autoFocus', 'enctype': 'encType', 'formaction': 'formAction',
+      'srcset': 'srcSet', 'crossorigin': 'crossOrigin', 'datetime': 'dateTime',
+      'accesskey': 'accessKey', 'contenteditable': 'contentEditable',
+      'spellcheck': 'spellCheck', 'inputmode': 'inputMode', 'playsinline': 'playsInline',
+      'novalidate': 'noValidate', 'usemap': 'useMap', 'hreflang': 'hrefLang',
+      'charset': 'charSet', 'http-equiv': 'httpEquiv', 'accept-charset': 'acceptCharset' };
+    var EVENT_MAP = { onclick: 'onClick', onchange: 'onChange', onsubmit: 'onSubmit',
+      oninput: 'onInput', onkeydown: 'onKeyDown', onkeyup: 'onKeyUp', onmouseover: 'onMouseOver',
+      onmouseout: 'onMouseOut', onfocus: 'onFocus', onblur: 'onBlur', onload: 'onLoad' };
+    function styleToObject(css) {
+      var decls = [];
+      css.split(';').forEach(function (part) {
+        var idx = part.indexOf(':');
+        if (idx < 0) { if (part.trim()) warnings.push('جزء style مش مفهوم واتساب بره التحويل: «' + part.trim() + '»'); return; }
+        var prop = part.slice(0, idx).trim();
+        var val = part.slice(idx + 1).trim();
+        if (!prop || !val) return;
+        var camel = prop.indexOf('--') === 0 ? prop
+          : prop.replace(/^-ms-/, 'ms-').replace(/-([a-z])/g, function (m, c) { return c.toUpperCase(); });
+        var rendered;
+        if (/^-?\d+(\.\d+)?$/.test(val)) rendered = val;
+        else if (/^-?\d+(\.\d+)?px$/.test(val) && prop.indexOf('--') !== 0) rendered = val.slice(0, -2);
+        else rendered = "'" + val.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
+        decls.push((prop.indexOf('--') === 0 ? "'" + prop + "'" : camel) + ': ' + rendered);
+      });
+      return '{{ ' + decls.join(', ') + ' }}';
+    }
+    var VOID = { img: 1, br: 1, hr: 1, input: 1, meta: 1, link: 1, area: 1, base: 1,
+      col: 1, embed: 1, source: 1, track: 1, wbr: 1 };
+    out = out.replace(/<\/?[a-zA-Z][^>]*>/g, function (tag) {
+      var nameM = /^<\/?([a-zA-Z][\w-]*)/.exec(tag);
+      var tagName = nameM ? nameM[1].toLowerCase() : '';
+      var isClose = tag.charAt(1) === '/';
+      var converted = tag;
+      if (!isClose) {
+        converted = converted.replace(/\sstyle\s*=\s*"([^"]*)"/gi, function (m, css) {
+          return ' style=' + styleToObject(css);
+        }).replace(/\sstyle\s*=\s*'([^']*)'/gi, function (m, css) {
+          return ' style=' + styleToObject(css);
+        });
+        Object.keys(ATTR_MAP).forEach(function (attr) {
+          var re = new RegExp('(\\s)' + attr.replace(/-/g, '\\-') + '(\\s*=|\\s|/?>)', 'gi');
+          converted = converted.replace(re, function (m, pre, post) { return pre + ATTR_MAP[attr] + post; });
+        });
+        Object.keys(EVENT_MAP).forEach(function (attr) {
+          var re = new RegExp('(\\s)' + attr + '(\\s*=)', 'gi');
+          if (re.test(converted)) {
+            warnings.push('معالج حدث ' + attr + ' اتحوّل اسمه لـ' + EVENT_MAP[attr] +
+              ' بس قيمته النصية لازم تبقى دالة JavaScript يدويًا.');
+            converted = converted.replace(re, '$1' + EVENT_MAP[attr] + '$2');
+          }
+        });
+        if (VOID[tagName] && !/\/>$/.test(converted)) {
+          converted = converted.replace(/\s*>$/, ' />');
+        }
+      }
+      return converted;
+    });
+    return { jsx: out, warnings: warnings };
+  }
+
+  /* ---- CSS to Tailwind (approximate, declared) ---- */
+  function cssToTailwindApprox(text) {
+    var s = capText(text, 'كود CSS', 100000).replace(/\/\*[\s\S]*?\*\//g, '');
+    var body = s;
+    if (s.indexOf('{') >= 0) {
+      var blocks = [], reBlock = /\{([^{}]*)\}/g, bm;
+      while ((bm = reBlock.exec(s)) !== null) blocks.push(bm[1]);
+      if (!blocks.length) err('ملقيتش خصائص جوه أقواس { } — الصق خصائص CSS أو قاعدة كاملة.');
+      body = blocks.join(';');
+    }
+    function spacing(prefix, value) {
+      var v = value.trim().toLowerCase();
+      if (v === '0' || v === '0px') return prefix + '-0';
+      if (v === 'auto') return prefix + '-auto';
+      var m = /^(-?\d+(?:\.\d+)?)(px|rem|em)$/.exec(v);
+      if (m) {
+        var px = m[2] === 'px' ? Number(m[1]) : Number(m[1]) * 16;
+        if (px >= 0 && px % 4 === 0 && px / 4 <= 96) return prefix + '-' + (px / 4);
+        return prefix + '-[' + v + ']';
+      }
+      if (/^-?\d+(\.\d+)?%$/.test(v)) return prefix + '-[' + v + ']';
+      return null;
+    }
+    function sizeClass(prefix, value) {
+      var v = value.trim().toLowerCase();
+      if (v === '100%') return prefix + '-full';
+      if (v === 'auto') return prefix + '-auto';
+      if (v === '100vw') return prefix + '-screen';
+      if (v === '100vh') return prefix + '-screen';
+      if (v === '50%') return prefix + '-1/2';
+      if (v === '33.333%' || v === '33.33%') return prefix + '-1/3';
+      if (v === '25%') return prefix + '-1/4';
+      return spacing(prefix, v);
+    }
+    function colorClass(prefix, value) {
+      var v = value.trim().toLowerCase();
+      var named = { white: 'white', black: 'black', transparent: 'transparent', currentcolor: 'current' };
+      if (named[v]) return prefix + '-' + named[v];
+      if (/^#[0-9a-f]{3,8}$/.test(v)) return prefix + '-[' + v + ']';
+      if (/^(rgb|rgba|hsl|hsla)\([\d\s.,%\/]+\)$/.test(v)) {
+        return prefix + '-[' + v.replace(/\s+/g, '') + ']';
+      }
+      return null;
+    }
+    var KEYWORD_MAP = {
+      'display': { flex: 'flex', block: 'block', 'inline-block': 'inline-block', inline: 'inline',
+        grid: 'grid', none: 'hidden', 'inline-flex': 'inline-flex', 'inline-grid': 'inline-grid' },
+      'position': { relative: 'relative', absolute: 'absolute', fixed: 'fixed', sticky: 'sticky', static: 'static' },
+      'flex-direction': { row: 'flex-row', column: 'flex-col', 'row-reverse': 'flex-row-reverse', 'column-reverse': 'flex-col-reverse' },
+      'flex-wrap': { wrap: 'flex-wrap', nowrap: 'flex-nowrap', 'wrap-reverse': 'flex-wrap-reverse' },
+      'justify-content': { center: 'justify-center', 'flex-start': 'justify-start', 'flex-end': 'justify-end',
+        'space-between': 'justify-between', 'space-around': 'justify-around', 'space-evenly': 'justify-evenly', start: 'justify-start', end: 'justify-end' },
+      'align-items': { center: 'items-center', 'flex-start': 'items-start', 'flex-end': 'items-end',
+        stretch: 'items-stretch', baseline: 'items-baseline', start: 'items-start', end: 'items-end' },
+      'text-align': { center: 'text-center', left: 'text-left', right: 'text-right', justify: 'text-justify', start: 'text-start', end: 'text-end' },
+      'font-style': { italic: 'italic', normal: 'not-italic' },
+      'text-transform': { uppercase: 'uppercase', lowercase: 'lowercase', capitalize: 'capitalize', none: 'normal-case' },
+      'overflow': { hidden: 'overflow-hidden', auto: 'overflow-auto', scroll: 'overflow-scroll', visible: 'overflow-visible' },
+      'overflow-x': { hidden: 'overflow-x-hidden', auto: 'overflow-x-auto', scroll: 'overflow-x-scroll' },
+      'overflow-y': { hidden: 'overflow-y-hidden', auto: 'overflow-y-auto', scroll: 'overflow-y-scroll' },
+      'object-fit': { cover: 'object-cover', contain: 'object-contain', fill: 'object-fill', none: 'object-none' },
+      'cursor': { pointer: 'cursor-pointer', default: 'cursor-default', 'not-allowed': 'cursor-not-allowed', text: 'cursor-text', move: 'cursor-move' },
+      'visibility': { hidden: 'invisible', visible: 'visible' },
+      'white-space': { nowrap: 'whitespace-nowrap', normal: 'whitespace-normal', pre: 'whitespace-pre', 'pre-wrap': 'whitespace-pre-wrap' },
+      'list-style': { none: 'list-none', disc: 'list-disc', decimal: 'list-decimal' },
+      'list-style-type': { none: 'list-none', disc: 'list-disc', decimal: 'list-decimal' },
+      'box-sizing': { 'border-box': 'box-border', 'content-box': 'box-content' },
+      'pointer-events': { none: 'pointer-events-none', auto: 'pointer-events-auto' },
+      'user-select': { none: 'select-none', text: 'select-text', all: 'select-all', auto: 'select-auto' },
+      'background-size': { cover: 'bg-cover', contain: 'bg-contain', auto: 'bg-auto' },
+      'background-position': { center: 'bg-center', top: 'bg-top', bottom: 'bg-bottom', left: 'bg-left', right: 'bg-right' },
+      'background-repeat': { 'no-repeat': 'bg-no-repeat', repeat: 'bg-repeat' },
+      'vertical-align': { middle: 'align-middle', top: 'align-top', bottom: 'align-bottom', baseline: 'align-baseline' },
+      'float': { left: 'float-left', right: 'float-right', none: 'float-none' },
+      'clear': { both: 'clear-both', left: 'clear-left', right: 'clear-right', none: 'clear-none' },
+      'word-break': { 'break-all': 'break-all', 'break-word': 'break-words', normal: 'break-normal' }
+    };
+    var FONT_SIZES = { '12px': 'text-xs', '14px': 'text-sm', '16px': 'text-base', '18px': 'text-lg',
+      '20px': 'text-xl', '24px': 'text-2xl', '30px': 'text-3xl', '36px': 'text-4xl',
+      '48px': 'text-5xl', '60px': 'text-6xl' };
+    var FONT_WEIGHTS = { '100': 'font-thin', '200': 'font-extralight', '300': 'font-light',
+      '400': 'font-normal', '500': 'font-medium', '600': 'font-semibold', '700': 'font-bold',
+      '800': 'font-extrabold', '900': 'font-black', normal: 'font-normal', bold: 'font-bold' };
+    var RADII = { '0': 'rounded-none', '0px': 'rounded-none', '2px': 'rounded-sm', '4px': 'rounded',
+      '6px': 'rounded-md', '8px': 'rounded-lg', '12px': 'rounded-xl', '16px': 'rounded-2xl',
+      '24px': 'rounded-3xl', '9999px': 'rounded-full', '50%': 'rounded-full' };
+    var classes = [], unconverted = [], seenDecl = 0;
+    function push(cls, important) {
+      if (!cls) return false;
+      var c = important ? '!' + cls : cls;
+      if (classes.indexOf(c) < 0) classes.push(c);
+      return true;
+    }
+    body.split(';').forEach(function (part) {
+      var decl = part.trim();
+      if (!decl) return;
+      var idx = decl.indexOf(':');
+      if (idx < 0) { unconverted.push({ property: decl, value: '', reason: 'مش صيغة خاصية: قيمة' }); return; }
+      seenDecl++;
+      var prop = decl.slice(0, idx).trim().toLowerCase();
+      var value = decl.slice(idx + 1).trim();
+      var important = /!important\s*$/i.test(value);
+      value = value.replace(/!important\s*$/i, '').trim();
+      var vLow = value.toLowerCase();
+      var ok = false;
+      if (KEYWORD_MAP[prop] && KEYWORD_MAP[prop][vLow]) ok = push(KEYWORD_MAP[prop][vLow], important);
+      else if (prop === 'padding' || prop === 'margin') {
+        var base = prop === 'padding' ? 'p' : 'm';
+        var vals = value.split(/\s+/);
+        if (vals.length >= 1 && vals.length <= 4) {
+          var top = vals[0], right = vals.length > 1 ? vals[1] : vals[0];
+          var bottom = vals.length > 2 ? vals[2] : vals[0];
+          var left = vals.length > 3 ? vals[3] : right;
+          if (top === right && right === bottom && bottom === left) ok = push(spacing(base, top), important);
+          else if (top === bottom && right === left) {
+            ok = push(spacing(base + 'y', top), important) && push(spacing(base + 'x', right), important);
+          } else {
+            ok = push(spacing(base + 't', top), important) && push(spacing(base + 'r', right), important) &&
+              push(spacing(base + 'b', bottom), important) && push(spacing(base + 'l', left), important);
+          }
+        }
+      } else if (/^(padding|margin)-(top|right|bottom|left)$/.test(prop)) {
+        var pm = /^(padding|margin)-(top|right|bottom|left)$/.exec(prop);
+        ok = push(spacing((pm[1] === 'padding' ? 'p' : 'm') + pm[2][0], value), important);
+      } else if (prop === 'gap' || prop === 'row-gap' || prop === 'column-gap') {
+        ok = push(spacing(prop === 'gap' ? 'gap' : prop === 'row-gap' ? 'gap-y' : 'gap-x', value), important);
+      } else if (prop === 'width' || prop === 'height' || prop === 'min-width' || prop === 'max-width' ||
+                 prop === 'min-height' || prop === 'max-height') {
+        var sizePrefix = { width: 'w', height: 'h', 'min-width': 'min-w', 'max-width': 'max-w',
+          'min-height': 'min-h', 'max-height': 'max-h' }[prop];
+        ok = push(sizeClass(sizePrefix, value), important);
+      } else if (prop === 'top' || prop === 'right' || prop === 'bottom' || prop === 'left') {
+        ok = push(spacing(prop, value), important);
+      } else if (prop === 'font-size') {
+        ok = push(FONT_SIZES[vLow] || (/^\d+(\.\d+)?(px|rem|em)$/.test(vLow) ? 'text-[' + vLow + ']' : null), important);
+      } else if (prop === 'font-weight') ok = push(FONT_WEIGHTS[vLow], important);
+      else if (prop === 'color') ok = push(colorClass('text', value), important);
+      else if (prop === 'background-color') ok = push(colorClass('bg', value), important);
+      else if (prop === 'border-color') ok = push(colorClass('border', value), important);
+      else if (prop === 'border-radius') {
+        ok = push(RADII[vLow] || (/^\d+(\.\d+)?(px|rem|%)$/.test(vLow) ? 'rounded-[' + vLow + ']' : null), important);
+      } else if (prop === 'border' || prop === 'border-width') {
+        if (vLow === 'none' || vLow === '0' || vLow === '0px') ok = push('border-0', important);
+        else {
+          var bw = /^(\d+(?:\.\d+)?)px\b/.exec(vLow);
+          if (bw) {
+            ok = push(Number(bw[1]) === 1 ? 'border' : 'border-' + bw[1], important);
+            var bc = /(#[0-9a-f]{3,8})\b/.exec(vLow);
+            if (bc) push('border-[' + bc[1] + ']', important);
+            if (/\bdashed\b/.test(vLow)) push('border-dashed', important);
+            if (/\bdotted\b/.test(vLow)) push('border-dotted', important);
+          }
+        }
+      } else if (prop === 'opacity') {
+        var op = Number(vLow);
+        if (isFinite(op) && op >= 0 && op <= 1) ok = push('opacity-' + Math.round(op * 100), important);
+      } else if (prop === 'z-index') {
+        if (/^-?\d+$/.test(vLow)) ok = push(Number(vLow) < 0 ? '-z-' + Math.abs(Number(vLow)) : 'z-' + vLow, important);
+      } else if (prop === 'line-height') {
+        var lh = { '1': 'leading-none', '1.25': 'leading-tight', '1.375': 'leading-snug',
+          '1.5': 'leading-normal', '1.625': 'leading-relaxed', '2': 'leading-loose' };
+        ok = push(lh[vLow] || (/^\d+(\.\d+)?(px|rem)$/.test(vLow) ? 'leading-[' + vLow + ']' : null), important);
+      } else if (prop === 'letter-spacing') {
+        ok = push(/^-?\d+(\.\d+)?(px|em|rem)$/.test(vLow) ? 'tracking-[' + vLow + ']' : null, important);
+      } else if (prop === 'text-decoration' || prop === 'text-decoration-line') {
+        if (vLow === 'none') ok = push('no-underline', important);
+        else if (vLow.indexOf('underline') >= 0) ok = push('underline', important);
+        else if (vLow.indexOf('line-through') >= 0) ok = push('line-through', important);
+      } else if (prop === 'flex') {
+        if (vLow === '1' || vLow === '1 1 0%') ok = push('flex-1', important);
+        else if (vLow === 'none') ok = push('flex-none', important);
+        else if (vLow === 'auto') ok = push('flex-auto', important);
+      } else if (prop === 'flex-grow' || prop === 'flex-shrink') {
+        if (vLow === '1') ok = push(prop === 'flex-grow' ? 'grow' : 'shrink', important);
+        else if (vLow === '0') ok = push(prop === 'flex-grow' ? 'grow-0' : 'shrink-0', important);
+      } else if (prop === 'order') {
+        if (/^-?\d+$/.test(vLow)) ok = push('order-' + vLow, important);
+      } else if (prop === 'grid-template-columns') {
+        var cols = /^repeat\((\d+)\s*,/.exec(vLow);
+        if (cols && Number(cols[1]) >= 1 && Number(cols[1]) <= 12) ok = push('grid-cols-' + cols[1], important);
+      }
+      if (!ok) unconverted.push({ property: prop, value: value, reason: 'مش في خريطة التحويل التقريبية' });
+    });
+    if (!seenDecl && !unconverted.length) err('ملقيتش خصائص CSS — الصق خصائص زي display:flex; padding:16px');
+    return { classes: classes, className: classes.join(' '), unconverted: unconverted,
+      converted: seenDecl - unconverted.filter(function (u) { return u.value !== ''; }).length };
+  }
+
+  /* ---- docker-compose generator ---- */
+  function dockerComposeGenerate(opts) {
+    var o = opts || {};
+    var service = String(o.service || '').trim();
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(service)) {
+      err('اسم الخدمة لازم يكون حروف وأرقام و- أو _ أو نقطة، من غير مسافات — مثال: web');
+    }
+    var image = String(o.image || '').trim();
+    if (!image) err('اكتب اسم الصورة (Image) — مثال: nginx:alpine');
+    if (/\s/.test(image) || /[;{}#]/.test(image)) err('اسم الصورة فيه رموز مش صالحة — مثال صحيح: postgres:16-alpine');
+    function yamlQuote(v) {
+      return '"' + String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+    }
+    var ports = dev300Lines(o.ports, 20, 'المنافذ');
+    ports.forEach(function (p) {
+      var m = /^(\d{1,5})(?::(\d{1,5}))?(\/(tcp|udp))?$/.exec(p);
+      if (!m || Number(m[1]) < 1 || Number(m[1]) > 65535 ||
+          (m[2] && (Number(m[2]) < 1 || Number(m[2]) > 65535))) {
+        err('منفذ غير صالح: «' + p + '» — الصيغة host:container زي 8080:80 وكل منفذ من 1 لـ65535.');
+      }
+    });
+    var env = dev300Lines(o.environment, 50, 'متغيرات البيئة');
+    env.forEach(function (line) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*=/.test(line)) {
+        err('سطر بيئة غير صالح: «' + line + '» — الصيغة KEY=value واسم المتغير حروف وأرقام و_.');
+      }
+    });
+    var volumes = dev300Lines(o.volumes, 20, 'الأحجام (Volumes)');
+    volumes.forEach(function (v) {
+      if (!/^[^\s:;{}]+:[^\s:;{}]+(:(ro|rw))?$/.test(v)) {
+        err('حجم غير صالح: «' + v + '» — الصيغة source:target زي ./data:/app/data أو db-data:/var/lib/db');
+      }
+    });
+    var restart = String(o.restart || '').trim();
+    if (restart && ['no', 'always', 'unless-stopped', 'on-failure'].indexOf(restart) < 0) {
+      err('سياسة إعادة التشغيل لازم تكون: no أو always أو unless-stopped أو on-failure.');
+    }
+    var depends = String(o.dependsOn || '').split(',')
+      .map(function (x) { return x.trim(); }).filter(Boolean);
+    depends.forEach(function (d) {
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(d)) err('اسم خدمة الاعتماد غير صالح: «' + d + '».');
+    });
+    var command = String(o.command || '').trim();
+    if (command.length > 500 || /[\n\r]/.test(command)) err('الأمر (Command) لازم يكون سطر واحد لحد 500 حرف.');
+    var lines = ['services:', '  ' + service + ':', '    image: ' + image];
+    var containerName = String(o.containerName || '').trim();
+    if (containerName) {
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(containerName)) err('اسم الحاوية غير صالح — حروف وأرقام و- و_ بس.');
+      lines.push('    container_name: ' + containerName);
+    }
+    if (restart) lines.push('    restart: ' + (restart === 'no' ? yamlQuote('no') : restart));
+    if (ports.length) {
+      lines.push('    ports:');
+      ports.forEach(function (p) { lines.push('      - ' + yamlQuote(p)); });
+    }
+    if (env.length) {
+      lines.push('    environment:');
+      env.forEach(function (line) {
+        var idx = line.indexOf('=');
+        var key = line.slice(0, idx), val = line.slice(idx + 1);
+        lines.push('      ' + key + ': ' + (/^[A-Za-z0-9_.\/-]+$/.test(val) ? val : yamlQuote(val)));
+      });
+    }
+    if (volumes.length) {
+      lines.push('    volumes:');
+      volumes.forEach(function (v) { lines.push('      - ' + v); });
+    }
+    if (depends.length) {
+      lines.push('    depends_on:');
+      depends.forEach(function (d) { lines.push('      - ' + d); });
+    }
+    if (command) lines.push('    command: ["sh", "-c", ' + yamlQuote(command) + ']');
+    var namedVolumes = volumes.map(function (v) { return v.split(':')[0]; })
+      .filter(function (src) { return src[0] !== '.' && src[0] !== '/' && src[0] !== '~'; });
+    if (namedVolumes.length) {
+      lines.push('', 'volumes:');
+      Array.from(new Set(namedVolumes)).forEach(function (v) { lines.push('  ' + v + ':'); });
+    }
+    return lines.join('\n') + '\n';
+  }
+
+  /* ---- SQL CREATE TABLE to JSON Schema (simplified, declared) ---- */
+  function sqlToJsonSchema(text) {
+    var s = capText(text, 'جملة CREATE TABLE', 100000)
+      .replace(/--.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+    var head = /create\s+table\s+(?:if\s+not\s+exists\s+)?("[^"]+"|`[^`]+`|\[[^\]]+\]|[\w.]+)\s*\(/i.exec(s);
+    if (!head) err('ملقيتش CREATE TABLE — الصق جملة زي: CREATE TABLE users (id INT PRIMARY KEY, name VARCHAR(100) NOT NULL);');
+    var table = head[1].replace(/^["`[]|["`\]]$/g, '');
+    var start = head.index + head[0].length;
+    var depth = 1, i = start, inStr = null;
+    while (i < s.length && depth > 0) {
+      var ch = s[i];
+      if (inStr) { if (ch === inStr) { if (s[i + 1] === inStr) i++; else inStr = null; } }
+      else if (ch === "'" || ch === '"') inStr = ch;
+      else if (ch === '(') depth++;
+      else if (ch === ')') depth--;
+      i++;
+    }
+    if (depth !== 0) err('الأقواس مش متوازنة في جملة CREATE TABLE.');
+    var body = s.slice(start, i - 1);
+    var parts = [], cur = '', d = 0, q = null;
+    for (var k = 0; k < body.length; k++) {
+      var c = body[k];
+      if (q) { cur += c; if (c === q) { if (body[k + 1] === q) { cur += body[++k]; } else q = null; } }
+      else if (c === "'" || c === '"') { q = c; cur += c; }
+      else if (c === '(') { d++; cur += c; }
+      else if (c === ')') { d--; cur += c; }
+      else if (c === ',' && d === 0) { parts.push(cur); cur = ''; }
+      else cur += c;
+    }
+    if (cur.trim()) parts.push(cur);
+    var TYPE_MAP = {
+      int: 'integer', integer: 'integer', bigint: 'integer', smallint: 'integer',
+      tinyint: 'integer', mediumint: 'integer', serial: 'integer', bigserial: 'integer',
+      decimal: 'number', numeric: 'number', float: 'number', double: 'number',
+      real: 'number', money: 'number',
+      varchar: 'string', char: 'string', text: 'string', tinytext: 'string',
+      mediumtext: 'string', longtext: 'string', nvarchar: 'string', nchar: 'string',
+      boolean: 'boolean', bool: 'boolean',
+      date: 'string:date', datetime: 'string:date-time', timestamp: 'string:date-time',
+      timestamptz: 'string:date-time', time: 'string:time', uuid: 'string:uuid',
+      json: 'object', jsonb: 'object', blob: 'string:byte', bytea: 'string:byte'
+    };
+    var properties = {}, required = [], warnings = [], pkCols = [];
+    parts.forEach(function (part) {
+      var def = part.trim();
+      if (!def) return;
+      var pkTable = /^primary\s+key\s*\(([^)]+)\)/i.exec(def);
+      if (pkTable) {
+        pkTable[1].split(',').forEach(function (col) {
+          pkCols.push(col.trim().replace(/^["`[]|["`\]]$/g, ''));
+        });
+        return;
+      }
+      if (/^(foreign\s+key|unique\s*\(|check\s*\(|constraint\s|key\s|index\s)/i.test(def)) {
+        warnings.push('قيد جدول اتجاهل في الـSchema المبسّط: «' + def.slice(0, 60) + '»');
+        return;
+      }
+      var colM = /^("[^"]+"|`[^`]+`|\[[^\]]+\]|[A-Za-z_][\w]*)\s+([A-Za-z]+)(\s*\(\s*([^)]*)\))?([\s\S]*)$/.exec(def);
+      if (!colM) err('مش قادر أفهم تعريف العمود: «' + def.slice(0, 80) + '» — الصيغة: الاسم النوع [NOT NULL] [DEFAULT …]');
+      var colName = colM[1].replace(/^["`[]|["`\]]$/g, '');
+      if (Object.prototype.hasOwnProperty.call(properties, colName)) err('العمود «' + colName + '» متكرر في الجدول.');
+      var sqlType = colM[2].toLowerCase();
+      var typeArg = (colM[4] || '').trim();
+      var rest = colM[5] || '';
+      var schema = {};
+      if (sqlType === 'enum') {
+        var vals = [];
+        typeArg.replace(/'((?:[^']|'')*)'/g, function (m, v) { vals.push(v.replace(/''/g, "'")); return m; });
+        if (!vals.length) err('عمود ENUM «' + colName + '» من غير قيم — الصيغة: status ENUM(\'a\',\'b\')');
+        schema = { type: 'string', enum: vals };
+      } else if (TYPE_MAP[sqlType]) {
+        var mapped = TYPE_MAP[sqlType].split(':');
+        schema.type = mapped[0];
+        if (mapped[1]) schema.format = mapped[1];
+        if ((sqlType === 'varchar' || sqlType === 'char' || sqlType === 'nvarchar' || sqlType === 'nchar') &&
+            /^\d+$/.test(typeArg)) schema.maxLength = Number(typeArg);
+        if (sqlType === 'json' || sqlType === 'jsonb') {
+          warnings.push('عمود «' + colName + '» نوعه ' + sqlType.toUpperCase() +
+            ' — اتحط object، بس فعليًا ممكن يحمل أي JSON.');
+        }
+      } else {
+        warnings.push('نوع العمود «' + colName + '» (' + sqlType.toUpperCase() + ') مش معروف للأداة — اتساب من غير نوع.');
+      }
+      var notNull = /\bnot\s+null\b/i.test(rest);
+      var isPk = /\bprimary\s+key\b/i.test(rest);
+      if (/\bunique\b/i.test(rest)) warnings.push('عمود «' + colName + '» عليه UNIQUE — JSON Schema ما بيعبّرش عن فرادة عمود لوحده، فاتسجلت كتنبيه بس.');
+      if (/\bauto_increment\b|\bautoincrement\b|\bgenerated\b/i.test(rest) || sqlType === 'serial' || sqlType === 'bigserial') {
+        schema.readOnly = true;
+      }
+      var defM = /\bdefault\s+('(?:[^']|'')*'|-?\d+(?:\.\d+)?|true|false|null|current_timestamp|now\(\))/i.exec(rest);
+      if (defM) {
+        var dv = defM[1];
+        if (dv[0] === "'") schema.default = dv.slice(1, -1).replace(/''/g, "'");
+        else if (/^-?\d/.test(dv)) schema.default = Number(dv);
+        else if (/^true$/i.test(dv)) schema.default = true;
+        else if (/^false$/i.test(dv)) schema.default = false;
+        else if (/^null$/i.test(dv)) schema.default = null;
+        else warnings.push('القيمة الافتراضية لعمود «' + colName + '» (' + dv + ') بتتحسب في قاعدة البيانات — ما اتحطتش في الـSchema.');
+      }
+      if (!notNull && !isPk && schema.type) {
+        schema.type = [schema.type, 'null'];
+        if (schema.enum) schema.enum = schema.enum.concat([null]);
+      }
+      properties[colName] = schema;
+      if (notNull || isPk) required.push(colName);
+    });
+    pkCols.forEach(function (col) {
+      if (!Object.prototype.hasOwnProperty.call(properties, col)) {
+        err('المفتاح الأساسي بيشاور لعمود مش موجود: «' + col + '».');
+      }
+      if (required.indexOf(col) < 0) required.push(col);
+      var sch = properties[col];
+      if (Array.isArray(sch.type)) sch.type = sch.type[0];
+      if (sch.enum) sch.enum = sch.enum.filter(function (v) { return v !== null; });
+    });
+    if (!Object.keys(properties).length) err('ملقيتش أعمدة في الجدول — راجع تعريفات الأعمدة جوه الأقواس.');
+    var schemaOut = { $schema: 'https://json-schema.org/draft/2020-12/schema',
+      title: table, type: 'object', properties: properties };
+    if (required.length) schemaOut.required = required;
+    return { schema: schemaOut, table: table, warnings: warnings,
+      columns: Object.keys(properties) };
+  }
+
+  /* ---- UUID v7 / ULID generator ---- */
+  function dev300RandomBytes(len) {
+    if (typeof crypto === 'undefined' || !crypto.getRandomValues) {
+      err('المتصفح مش موفّر مولّد عشوائي آمن هنا — جرّب الأداة من رابط HTTPS على متصفح حديث.');
+    }
+    var buf = new Uint8Array(len);
+    crypto.getRandomValues(buf);
+    return buf;
+  }
+  function uuidV7Generate(nowMs) {
+    var ms = nowMs == null ? Date.now() : nowMs;
+    var b = dev300RandomBytes(16);
+    b[0] = Math.floor(ms / 1099511627776) & 255;
+    b[1] = Math.floor(ms / 4294967296) & 255;
+    b[2] = Math.floor(ms / 16777216) & 255;
+    b[3] = Math.floor(ms / 65536) & 255;
+    b[4] = Math.floor(ms / 256) & 255;
+    b[5] = ms & 255;
+    b[6] = (b[6] & 0x0f) | 0x70;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    var hex = '';
+    for (var i = 0; i < 16; i++) hex += (b[i] < 16 ? '0' : '') + b[i].toString(16);
+    return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' +
+      hex.slice(16, 20) + '-' + hex.slice(20);
+  }
+  var ULID_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+  function ulidGenerate(nowMs, randomBytes) {
+    var ms = nowMs == null ? Date.now() : nowMs;
+    var timePart = '', t = ms;
+    for (var i = 0; i < 10; i++) { timePart = ULID_ALPHABET[t % 32] + timePart; t = Math.floor(t / 32); }
+    var rb = randomBytes || dev300RandomBytes(10);
+    var randPart = '', bits = 0, value = 0;
+    for (var j = 0; j < rb.length; j++) {
+      value = (value << 8) | rb[j];
+      bits += 8;
+      while (bits >= 5) {
+        bits -= 5;
+        randPart += ULID_ALPHABET[(value >>> bits) & 31];
+      }
+      value &= (1 << bits) - 1;
+    }
+    return timePart + randPart;
+  }
+  function uuidV7UlidGenerate(count, type) {
+    var n = dev300Count(count == null || count === '' ? 5 : count, 'العدد', 1, 200);
+    var kind = String(type || 'uuidv7').trim().toLowerCase();
+    if (['uuidv7', 'ulid', 'both'].indexOf(kind) < 0) {
+      err('اختار النوع: UUID v7 أو ULID أو الاتنين معًا.');
+    }
+    var uuids = [], ulids = [];
+    if (kind === 'uuidv7' || kind === 'both') {
+      for (var i = 0; i < n; i++) uuids.push(uuidV7Generate());
+    }
+    if (kind === 'ulid' || kind === 'both') {
+      var lastMs = -1, lastRand = null;
+      for (var j = 0; j < n; j++) {
+        var ms = Date.now();
+        var rb;
+        if (ms === lastMs && lastRand) {
+          rb = new Uint8Array(lastRand);
+          for (var k = rb.length - 1; k >= 0; k--) {
+            rb[k] = (rb[k] + 1) & 255;
+            if (rb[k] !== 0) break;
+          }
+        } else {
+          rb = dev300RandomBytes(10);
+        }
+        lastMs = ms; lastRand = rb;
+        ulids.push(ulidGenerate(ms, rb));
+      }
+    }
+    return { type: kind, count: n, uuids: uuids, ulids: ulids };
+  }
+
+  /* ---- GraphQL formatter (simplified, declared) ---- */
+  function graphqlFormat(text) {
+    var s = capText(text, 'استعلام GraphQL', 100000);
+    var tokens = [], i = 0;
+    while (i < s.length) {
+      var ch = s[i];
+      if (/\s|,/.test(ch)) { i++; continue; }
+      if (ch === '#') {
+        var eol = s.indexOf('\n', i);
+        tokens.push({ kind: 'comment', value: s.slice(i, eol < 0 ? s.length : eol).trim() });
+        i = eol < 0 ? s.length : eol;
+      } else if (s.slice(i, i + 3) === '"""') {
+        var closeBlock = s.indexOf('"""', i + 3);
+        if (closeBlock < 0) err('نص Block String ("""…""") مش مقفول.');
+        tokens.push({ kind: 'string', value: s.slice(i, closeBlock + 3) });
+        i = closeBlock + 3;
+      } else if (ch === '"') {
+        var j = i + 1;
+        while (j < s.length && s[j] !== '"' && s[j] !== '\n') { if (s[j] === '\\') j++; j++; }
+        if (j >= s.length || s[j] !== '"') err('نص String في الاستعلام مش مقفول بعلامة تنصيص.');
+        tokens.push({ kind: 'string', value: s.slice(i, j + 1) });
+        i = j + 1;
+      } else if (s.slice(i, i + 3) === '...') {
+        tokens.push({ kind: 'punct', value: '...' }); i += 3;
+      } else if (/[_A-Za-z]/.test(ch)) {
+        var nameM = /^[_A-Za-z][_0-9A-Za-z]*/.exec(s.slice(i));
+        tokens.push({ kind: 'name', value: nameM[0] });
+        i += nameM[0].length;
+      } else if (/[0-9]/.test(ch) || (ch === '-' && /[0-9]/.test(s[i + 1] || ''))) {
+        var numM = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?/.exec(s.slice(i));
+        tokens.push({ kind: 'number', value: numM[0] });
+        i += numM[0].length;
+      } else if ('{}()[]:$@!=|&'.indexOf(ch) >= 0) {
+        tokens.push({ kind: 'punct', value: ch }); i++;
+      } else {
+        err('حرف مش متوقع في الاستعلام: «' + ch + '» — راجع الصياغة.');
+      }
+    }
+    if (!tokens.length) err('اكتب استعلام GraphQL الأول — مثال: { user(id: 1) { name } }');
+    if (!tokens.some(function (t) { return t.value === '{'; })) {
+      err('ملقيتش Selection Set بأقواس { } — الاستعلام لازم يطلب حقول جوه أقواس.');
+    }
+    var out = '', indent = 0, parenDepth = 0, bracketDepth = 0, prev = null, inHeader = false;
+    var HEADER_KEYWORDS = ['query', 'mutation', 'subscription', 'fragment', 'schema',
+      'type', 'input', 'enum', 'interface', 'union', 'scalar', 'directive', 'extend'];
+    function newline() { out = out.replace(/[ ]+$/, '') + '\n' + '  '.repeat(indent); }
+    tokens.forEach(function (tok) {
+      var v = tok.value;
+      if (tok.kind === 'comment') {
+        if (out && !out.endsWith('\n')) newline();
+        out += v;
+        newline();
+        prev = tok;
+        return;
+      }
+      if (v === '{' && parenDepth === 0 && bracketDepth === 0) {
+        inHeader = false;
+        if (out && !out.endsWith(' ') && !out.endsWith('\n')) out += ' ';
+        out += '{';
+        indent++;
+        newline();
+      } else if (v === '{') {
+        if (prev && prev.value === '}') out += ', ';
+        else if (prev && prev.value !== '(' && prev.value !== '[' && prev.value !== ':' &&
+                 prev.value !== '=' && !out.endsWith(' ') && !out.endsWith('\n')) out += ', ';
+        out += '{ ';
+      } else if (v === '}' && parenDepth > 0) {
+        out = out.replace(/, $/, '');
+        out += ' }';
+      } else if (v === '}' && parenDepth === 0 && bracketDepth === 0) {
+        indent--;
+        if (indent < 0) err('قوس إغلاق } زيادة عن أقواس الفتح.');
+        out = out.replace(/[ \n]+$/, '');
+        newline();
+        out += '}';
+        newline();
+      } else if (v === '(') { parenDepth++; out += '('; }
+      else if (v === ')') {
+        parenDepth--;
+        if (parenDepth < 0) err('قوس إغلاق ) زيادة عن أقواس الفتح.');
+        out += ')';
+      } else if (v === '[') { bracketDepth++; out += '['; }
+      else if (v === ']') {
+        bracketDepth--;
+        if (bracketDepth < 0) err('قوس إغلاق ] زيادة عن أقواس الفتح.');
+        out += ']';
+      } else if (v === ':') { out += ': '; }
+      else if (v === '=') { out += ' = '; }
+      else if (v === '!' || v === '$' || v === '@' || v === '...') {
+        if (v === '...' && indent > 0 && parenDepth === 0 && prev && prev.value !== '{' &&
+            !out.endsWith('\n')) newline();
+        else if ((v === '@' || v === '...') && prev && prev.value !== '(' && prev.value !== '[' &&
+            prev.value !== ':' && !out.endsWith('\n') && !out.endsWith(' ')) out += ' ';
+        if (v === '$' && prev && (prev.value === '(' || prev.value === '[')) { /* no space */ }
+        else if (v === '$' && out && !out.endsWith(' ') && !out.endsWith('\n') && prev && prev.value !== '=') out += ' ';
+        out += v;
+      } else if (v === '|') { out += ' | '; }
+      else if (v === '&') { out += ' & '; }
+      else {
+        if (tok.kind === 'name' && indent === 0 && parenDepth === 0 &&
+            HEADER_KEYWORDS.indexOf(v) >= 0) inHeader = true;
+        if (prev && prev.value === '...' && v === 'on') { out += ' '; inHeader = true; }
+        var needSpace = prev && prev.value !== '(' && prev.value !== '[' && prev.value !== '$' &&
+          prev.value !== '@' && prev.value !== '...' && prev.value !== ':' && prev.value !== '=' &&
+          !out.endsWith('\n') && !out.endsWith(' ');
+        var inArgs = parenDepth > 0 || bracketDepth > 0;
+        if (needSpace && inArgs && (prev.kind !== 'punct')) out += ', ';
+        else if (needSpace && !inArgs && !inHeader) newline();
+        else if (needSpace) out += ' ';
+        out += v;
+      }
+      prev = tok;
+    });
+    if (indent !== 0) err('أقواس { } مش متوازنة — فيه قوس فتح من غير إغلاق.');
+    if (parenDepth !== 0) err('أقواس ( ) مش متوازنة — فيه قوس فتح من غير إغلاق.');
+    if (bracketDepth !== 0) err('أقواس [ ] مش متوازنة — فيه قوس فتح من غير إغلاق.');
+    return out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+  }
+
+  /* ---- JWT builder HS256 (local secret, async) ---- */
+  function b64urlEncodeBytes(bytes) {
+    var bin = '';
+    bytes.forEach(function (b) { bin += String.fromCharCode(b); });
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function jwtBuild(payloadText, secret, expiresMinutes) {
+    try {
+      var rawPayload = capText(payloadText, 'محتوى التوكن (Payload JSON)', 50000);
+      var payload = jsonParseFriendly(rawPayload);
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        err('محتوى التوكن لازم يكون كائن JSON — مثال: {"sub":"123","name":"أحمد"}');
+      }
+      var key = needText(secret, 'السر المحلي (Secret)');
+      if (key.length > 1000) err('السر طويل زيادة — الحد الأقصى 1,000 حرف للأداة دي.');
+      var mins = null;
+      if (expiresMinutes != null && String(expiresMinutes).trim() !== '') {
+        mins = Math.floor(num(expiresMinutes, 'مدة الصلاحية بالدقائق'));
+        if (mins < 1 || mins > 525600) err('مدة الصلاحية لازم تكون من دقيقة واحدة لسنة (525,600 دقيقة).');
+      }
+      var subtle = typeof crypto !== 'undefined' && crypto.subtle ? crypto.subtle : null;
+      if (!subtle) err('المتصفح مش موفّر Web Crypto هنا — جرّب الأداة من رابط HTTPS على متصفح حديث.');
+      var nowSec = Math.floor(Date.now() / 1000);
+      var body = {};
+      Object.keys(payload).forEach(function (k) { body[k] = payload[k]; });
+      body.iat = nowSec;
+      if (mins != null) body.exp = nowSec + mins * 60;
+      var enc = new TextEncoder();
+      var signingInput = b64urlEncodeBytes(enc.encode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))) +
+        '.' + b64urlEncodeBytes(enc.encode(JSON.stringify(body)));
+      return subtle.importKey('raw', enc.encode(key),
+        { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+        .then(function (cryptoKey) { return subtle.sign('HMAC', cryptoKey, enc.encode(signingInput)); })
+        .then(function (sig) {
+          return signingInput + '.' + b64urlEncodeBytes(new Uint8Array(sig));
+        });
+    } catch (e) {
+      return Promise.reject(e);
+    }
+  }
+
+  /* ---- CSS variables extractor ---- */
+  function cssVariablesExtract(text) {
+    var s = capText(text, 'كود CSS', 200000).replace(/\/\*[\s\S]*?\*\//g, '');
+    var variables = [];
+    function parseDeclarations(body, selector) {
+      var parts = [], cur = '', depth = 0, quote = null;
+      for (var i = 0; i < body.length; i++) {
+        var ch = body[i];
+        if (quote) { cur += ch; if (ch === quote && body[i - 1] !== '\\') quote = null; }
+        else if (ch === '"' || ch === "'") { quote = ch; cur += ch; }
+        else if (ch === '(') { depth++; cur += ch; }
+        else if (ch === ')') { depth--; cur += ch; }
+        else if (ch === ';' && depth === 0) { parts.push(cur); cur = ''; }
+        else cur += ch;
+      }
+      if (cur.trim()) parts.push(cur);
+      parts.forEach(function (part) {
+        var m = /^\s*(--[\w-]+)\s*:\s*([\s\S]+?)\s*$/.exec(part);
+        if (m) variables.push({ name: m[1], value: m[2], selector: selector });
+      });
+    }
+    function walk(css, parentSelector) {
+      var i = 0, prelude = '';
+      while (i < css.length) {
+        var ch = css[i];
+        if (ch === '{') {
+          var selector = prelude.trim().replace(/\s+/g, ' ');
+          var depth = 1, j = i + 1, quote = null;
+          while (j < css.length && depth > 0) {
+            var c = css[j];
+            if (quote) { if (c === quote && css[j - 1] !== '\\') quote = null; }
+            else if (c === '"' || c === "'") quote = c;
+            else if (c === '{') depth++;
+            else if (c === '}') depth--;
+            j++;
+          }
+          if (depth !== 0) err('أقواس { } مش متوازنة في كود CSS.');
+          var inner = css.slice(i + 1, j - 1);
+          var full = parentSelector ? parentSelector + ' › ' + selector : selector;
+          if (inner.indexOf('{') >= 0) walk(inner, full);
+          else parseDeclarations(inner, full || '(من غير محدد)');
+          prelude = '';
+          i = j;
+        } else if (ch === '}') {
+          err('قوس إغلاق } زيادة في كود CSS.');
+        } else {
+          prelude += ch;
+          i++;
+        }
+      }
+      if (prelude.indexOf('--') >= 0) parseDeclarations(prelude, parentSelector || '(بره أي قاعدة)');
+    }
+    walk(s, '');
+    if (!variables.length) {
+      err('ملقيتش متغيرات CSS — المتغير بيبدأ بـ-- زي: :root { --main: #0e2a47; }');
+    }
+    var counts = {};
+    variables.forEach(function (v) { counts[v.name] = (counts[v.name] || 0) + 1; });
+    var duplicates = Object.keys(counts).filter(function (k) { return counts[k] > 1; });
+    return { variables: variables, count: variables.length, duplicates: duplicates };
+  }
+
+  /* ---- URL parser ---- */
+  function urlParse(text) {
+    var s = capText(text, 'الرابط', 8000).trim();
+    if (/\s/.test(s)) err('الرابط فيه مسافات — شيلها أو رمّزها %20 الأول.');
+    var assumedScheme = false, candidate = s;
+    if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) {
+      candidate = 'https://' + s;
+      assumedScheme = true;
+    }
+    var u;
+    try { u = new URL(candidate); }
+    catch (e) { err('مش قادر أفهم الرابط ده — اكتبه كامل زي: https://example.com/path?q=1#top'); }
+    var params = [];
+    u.searchParams.forEach(function (value, key) { params.push({ key: key, value: value }); });
+    var decodedPath = u.pathname;
+    try { decodedPath = decodeURIComponent(u.pathname); } catch (e) { /* keep raw */ }
+    var decodedHash = u.hash ? u.hash.slice(1) : '';
+    try { decodedHash = decodeURIComponent(decodedHash); } catch (e) { /* keep raw */ }
+    return { href: u.href, protocol: u.protocol.replace(/:$/, ''), origin: u.origin,
+      host: u.host, hostname: u.hostname, port: u.port || null,
+      pathname: u.pathname, decodedPathname: decodedPath,
+      search: u.search, params: params, hash: decodedHash,
+      username: u.username || null, assumedScheme: assumedScheme };
+  }
+
+  /* ---- Conventional Commits message builder ---- */
+  function gitCommitMessageBuild(opts) {
+    var o = opts || {};
+    var TYPES = ['feat', 'fix', 'docs', 'style', 'refactor', 'perf', 'test', 'build', 'ci', 'chore', 'revert'];
+    var type = String(o.type || '').trim().toLowerCase();
+    if (TYPES.indexOf(type) < 0) err('اختار نوع الـCommit من: ' + TYPES.join('، ') + '.');
+    var scope = String(o.scope || '').trim().toLowerCase().replace(/\s+/g, '-');
+    if (scope && !/^[a-z0-9][a-z0-9._\/-]*$/.test(scope)) {
+      err('النطاق (Scope) لازم يكون كلمة قصيرة بحروف إنجليزية وأرقام و- أو / — مثال: auth أو api/users');
+    }
+    var description = needText(o.description, 'وصف الـCommit').trim().replace(/\s+/g, ' ');
+    if (/[\n\r]/.test(String(o.description))) err('الوصف لازم يكون سطر واحد — التفاصيل مكانها جسم الرسالة (Body).');
+    var warnings = [];
+    if (description.length > 72) warnings.push('سطر العنوان أطول من 72 حرف (' + description.length + ') — اختصره لو تقدر.');
+    if (/^[A-Z]/.test(description)) warnings.push('المتعارف عليه إن الوصف يبدأ بحرف صغير في Conventional Commits.');
+    if (/\.$/.test(description)) warnings.push('المتعارف عليه إن سطر العنوان ميخلصش بنقطة.');
+    var breaking = String(o.breaking || '').trim();
+    var body = String(o.body || '').trim();
+    if (body.length > 5000) err('جسم الرسالة طويل زيادة — الحد الأقصى 5,000 حرف.');
+    var footer = String(o.footer || '').trim();
+    if (footer.length > 2000) err('التذييل (Footer) طويل زيادة — الحد الأقصى 2,000 حرف.');
+    var header = type + (scope ? '(' + scope + ')' : '') + (breaking ? '!' : '') + ': ' + description;
+    var sections = [header];
+    if (body) sections.push(body);
+    var footerLines = [];
+    if (breaking) footerLines.push('BREAKING CHANGE: ' + breaking.replace(/\s*\n\s*/g, ' '));
+    if (footer) footerLines.push(footer);
+    if (footerLines.length) sections.push(footerLines.join('\n'));
+    return { message: sections.join('\n\n') + '\n', header: header, warnings: warnings };
+  }
+
+  /* ---- nginx config generator ---- */
+  function nginxConfigGenerate(opts) {
+    var o = opts || {};
+    var mode = String(o.mode || 'static').trim();
+    if (['static', 'proxy'].indexOf(mode) < 0) err('اختار نوع الموقع: ملفات ثابتة أو Reverse Proxy.');
+    var serverName = String(o.serverName || '').trim().toLowerCase() || '_';
+    if (serverName !== '_' && serverName !== 'localhost' &&
+        !/^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(serverName)) {
+      err('اسم النطاق غير صالح: «' + serverName + '» — مثال: example.com أو www.example.com أو _ لأي نطاق.');
+    }
+    var port = 80;
+    if (o.port != null && String(o.port).trim() !== '') {
+      port = dev300Count(o.port, 'المنفذ (Port)', 1, 65535);
+    }
+    var lines = ['server {', '    listen ' + port + ';',
+      '    server_name ' + serverName + ';', ''];
+    if (mode === 'static') {
+      var root = String(o.root || '').trim() || '/var/www/html';
+      if (root[0] !== '/' || /[\s;{}$"'\\]/.test(root)) {
+        err('مجلد الموقع (Root) لازم يكون مسار مطلق بادئ بـ/ من غير مسافات أو رموز خاصة — مثال: /var/www/mysite');
+      }
+      var index = String(o.index || '').trim() || 'index.html';
+      if (!/^[\w.-]+(\s+[\w.-]+)*$/.test(index)) err('ملف البداية (Index) لازم يكون اسم ملف زي index.html.');
+      lines.push('    root ' + root + ';', '    index ' + index + ';', '',
+        '    location / {',
+        o.spa ? '        try_files $uri $uri/ /index.html;'
+              : '        try_files $uri $uri/ =404;',
+        '    }');
+    } else {
+      var proxyPass = String(o.proxyPass || '').trim();
+      if (!/^https?:\/\/[a-zA-Z0-9.-]+(:\d{1,5})?(\/[^\s;{}$"'\\]*)?$/.test(proxyPass)) {
+        err('عنوان الـBackend غير صالح — مثال: http://127.0.0.1:3000');
+      }
+      var pm = /:(\d{1,5})(\/|$)/.exec(proxyPass.replace(/^https?:\/\//, ''));
+      if (pm && (Number(pm[1]) < 1 || Number(pm[1]) > 65535)) err('منفذ الـBackend لازم يكون من 1 لـ65535.');
+      lines.push('    location / {',
+        '        proxy_pass ' + proxyPass + ';',
+        '        proxy_http_version 1.1;',
+        '        proxy_set_header Host $host;',
+        '        proxy_set_header X-Real-IP $remote_addr;',
+        '        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;',
+        '        proxy_set_header X-Forwarded-Proto $scheme;');
+      if (o.websocket) {
+        lines.push('        proxy_set_header Upgrade $http_upgrade;',
+          '        proxy_set_header Connection "upgrade";');
+      }
+      lines.push('    }');
+    }
+    lines.push('}');
+    return lines.join('\n') + '\n';
+  }
+
+  /* ---- Markdown to HTML (simplified, declared; input always escaped) ---- */
+  function markdownToHtml(text) {
+    var s = capText(text, 'نص Markdown', 200000).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    var warnings = [];
+    function esc(t) {
+      return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+    function safeUrl(url) {
+      return /^(https?:\/\/|mailto:|\/|#|\.)/i.test(url) && !/["'<>\s]/.test(url);
+    }
+    function inline(t) {
+      var codeSpans = [];
+      var out = esc(t).replace(/`([^`]+)`/g, function (m, code) {
+        codeSpans.push('<code>' + code + '</code>');
+        return '\u0001' + (codeSpans.length - 1) + '\u0001';
+      });
+      out = out.replace(/!\[([^\]]*)\]\(([^()\s]+(?:\([^()\s]*\)[^()\s]*)*)\)/g, function (m, alt, url) {
+        if (!safeUrl(url)) { warnings.push('صورة برابط مش آمن أو مش مدعوم اتسابت كنص: ' + url); return m; }
+        return '<img src="' + url + '" alt="' + alt + '">';
+      });
+      out = out.replace(/\[([^\]]+)\]\(([^()\s]+(?:\([^()\s]*\)[^()\s]*)*)\)/g, function (m, label, url) {
+        if (!safeUrl(url)) { warnings.push('رابط مش آمن أو مش مدعوم اتساب كنص: ' + url); return label; }
+        return '<a href="' + url + '">' + label + '</a>';
+      });
+      out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/__([^_]+)__/g, '<strong>$1</strong>')
+        .replace(/\*([^*\n]+)\*/g, '<em>$1</em>')
+        .replace(/(^|[\s(])_([^_\n]+)_/g, '$1<em>$2</em>');
+      out = out.replace(/\u0001(\d+)\u0001/g, function (m, idx) { return codeSpans[Number(idx)]; });
+      return out;
+    }
+    var lines = s.split('\n'), html = [], i = 0;
+    while (i < lines.length) {
+      var line = lines[i];
+      if (!line.trim()) { i++; continue; }
+      var fence = /^```\s*([\w-]*)\s*$/.exec(line.trim());
+      if (fence) {
+        var code = [], closed = false;
+        i++;
+        while (i < lines.length) {
+          if (/^```\s*$/.test(lines[i].trim())) { closed = true; i++; break; }
+          code.push(lines[i]); i++;
+        }
+        if (!closed) warnings.push('كتلة كود (```) مش مقفولة — اعتبرت باقي النص كود.');
+        html.push('<pre><code' + (fence[1] ? ' class="language-' + fence[1] + '"' : '') + '>' +
+          esc(code.join('\n')) + '\n</code></pre>');
+        continue;
+      }
+      var heading = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line.trim());
+      if (heading) {
+        var level = heading[1].length;
+        html.push('<h' + level + '>' + inline(heading[2]) + '</h' + level + '>');
+        i++; continue;
+      }
+      if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { html.push('<hr>'); i++; continue; }
+      if (/^\s*>/.test(line)) {
+        var quote = [];
+        while (i < lines.length && /^\s*>/.test(lines[i])) {
+          quote.push(lines[i].replace(/^\s*>\s?/, '')); i++;
+        }
+        html.push('<blockquote>\n<p>' + inline(quote.join(' ')) + '</p>\n</blockquote>');
+        continue;
+      }
+      if (/^\s*[-*+]\s+/.test(line)) {
+        var items = [];
+        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+          items.push('<li>' + inline(lines[i].replace(/^\s*[-*+]\s+/, '')) + '</li>'); i++;
+        }
+        html.push('<ul>\n' + items.join('\n') + '\n</ul>');
+        continue;
+      }
+      if (/^\s*\d+[.)]\s+/.test(line)) {
+        var oitems = [];
+        while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+          oitems.push('<li>' + inline(lines[i].replace(/^\s*\d+[.)]\s+/, '')) + '</li>'); i++;
+        }
+        html.push('<ol>\n' + oitems.join('\n') + '\n</ol>');
+        continue;
+      }
+      var para = [line.trim()];
+      i++;
+      while (i < lines.length && lines[i].trim() &&
+             !/^(#{1,6})\s+/.test(lines[i].trim()) && !/^```/.test(lines[i].trim()) &&
+             !/^\s*>/.test(lines[i]) && !/^\s*[-*+]\s+/.test(lines[i]) &&
+             !/^\s*\d+[.)]\s+/.test(lines[i])) {
+        para.push(lines[i].trim()); i++;
+      }
+      html.push('<p>' + inline(para.join(' ')) + '</p>');
+    }
+    if (!html.length) err('ملقيتش محتوى Markdown أحوّله — اكتب عنوان أو فقرة على الأقل.');
+    return { html: html.join('\n') + '\n', warnings: warnings };
+  }
+
+  /* ---- XML to JSON (declared rules) ---- */
+  function xmlToJson(text) {
+    var s = capText(text, 'كود XML', 500000);
+    var pos = 0, root = null, rootName = null;
+    function decodeEntities(t) {
+      return t.replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, function (m, body) {
+        if (body[0] === '#') {
+          var code = body[1] === 'x' || body[1] === 'X'
+            ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+          if (!isFinite(code) || code < 0 || code > 0x10FFFF) err('كيان رقمي غير صالح في XML: &' + body + ';');
+          return String.fromCodePoint(code);
+        }
+        var named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+        if (named[body] == null) err('كيان XML غير معروف: &' + body + '; — المدعوم: amp, lt, gt, quot, apos والأرقام.');
+        return named[body];
+      });
+    }
+    function parseElement() {
+      var nameM = /^<([A-Za-z_][\w.:-]*)/.exec(s.slice(pos));
+      if (!nameM) err('وسم XML غير صالح حوالين الموضع ' + pos + '.');
+      var name = nameM[1];
+      pos += nameM[0].length;
+      var attrs = {}, hasAttrs = false;
+      while (true) {
+        var rest = s.slice(pos);
+        var ws = /^\s+/.exec(rest);
+        if (ws) { pos += ws[0].length; rest = s.slice(pos); }
+        if (rest.slice(0, 2) === '/>') {
+          pos += 2;
+          return { name: name, value: hasAttrs ? { '@attributes': attrs } : '' };
+        }
+        if (rest[0] === '>') { pos++; break; }
+        var attrM = /^([A-Za-z_][\w.:-]*)\s*=\s*("([^"]*)"|'([^']*)')/.exec(rest);
+        if (!attrM) err('خاصية غير صالحة في وسم <' + name + '> — الصيغة: name="value"');
+        if (Object.prototype.hasOwnProperty.call(attrs, attrM[1])) {
+          err('الخاصية «' + attrM[1] + '» متكررة في وسم <' + name + '>.');
+        }
+        attrs[attrM[1]] = decodeEntities(attrM[3] != null ? attrM[3] : attrM[4]);
+        hasAttrs = true;
+        pos += attrM[0].length;
+      }
+      var children = {}, childOrder = [], textParts = [];
+      while (pos < s.length) {
+        if (s.slice(pos, pos + 2) === '</') {
+          var closeM = /^<\/([A-Za-z_][\w.:-]*)\s*>/.exec(s.slice(pos));
+          if (!closeM) err('وسم إغلاق غير صالح حوالين الموضع ' + pos + '.');
+          if (closeM[1] !== name) {
+            err('وسم إغلاق </' + closeM[1] + '> مش مطابق لوسم الفتح <' + name + '>.');
+          }
+          pos += closeM[0].length;
+          var textVal = textParts.join('').trim();
+          if (!childOrder.length && !hasAttrs) return { name: name, value: textVal };
+          var obj = {};
+          if (hasAttrs) obj['@attributes'] = attrs;
+          childOrder.forEach(function (k) { obj[k] = children[k]; });
+          if (textVal) obj['#text'] = textVal;
+          return { name: name, value: obj };
+        }
+        if (s.slice(pos, pos + 4) === '<!--') {
+          var endComment = s.indexOf('-->', pos + 4);
+          if (endComment < 0) err('تعليق XML مش مقفول بـ-->.');
+          pos = endComment + 3;
+        } else if (s.slice(pos, pos + 9) === '<![CDATA[') {
+          var endCdata = s.indexOf(']]>', pos + 9);
+          if (endCdata < 0) err('قسم CDATA مش مقفول بـ]]>.');
+          textParts.push(s.slice(pos + 9, endCdata));
+          pos = endCdata + 3;
+        } else if (s.slice(pos, pos + 2) === '<?') {
+          var endPi = s.indexOf('?>', pos + 2);
+          if (endPi < 0) err('تعليمة معالجة XML مش مقفولة بـ?>.');
+          pos = endPi + 2;
+        } else if (s[pos] === '<') {
+          var child = parseElement();
+          if (Object.prototype.hasOwnProperty.call(children, child.name)) {
+            if (Array.isArray(children[child.name])) children[child.name].push(child.value);
+            else children[child.name] = [children[child.name], child.value];
+          } else {
+            children[child.name] = child.value;
+            childOrder.push(child.name);
+          }
+        } else {
+          var nextTag = s.indexOf('<', pos);
+          var chunk = nextTag < 0 ? s.slice(pos) : s.slice(pos, nextTag);
+          textParts.push(decodeEntities(chunk));
+          pos = nextTag < 0 ? s.length : nextTag;
+        }
+      }
+      err('وسم <' + name + '> مفتوح ومش مقفول.');
+    }
+    while (pos < s.length) {
+      var restAll = s.slice(pos);
+      if (/^\s+$/.test(restAll)) break;
+      if (restAll.slice(0, 4) === '<!--') {
+        var ec = s.indexOf('-->', pos + 4);
+        if (ec < 0) err('تعليق XML مش مقفول بـ-->.');
+        pos = ec + 3;
+      } else if (restAll.slice(0, 2) === '<?') {
+        var ep = s.indexOf('?>', pos + 2);
+        if (ep < 0) err('تعليمة معالجة XML مش مقفولة بـ?>.');
+        pos = ep + 2;
+      } else if (/^<!DOCTYPE/i.test(restAll)) {
+        var ed = s.indexOf('>', pos);
+        if (ed < 0) err('إعلان DOCTYPE مش مقفول.');
+        pos = ed + 1;
+      } else if (restAll[0] === '<') {
+        if (root !== null) err('XML لازم يكون له عنصر جذر واحد بس — لقيت عنصر تاني بره الجذر.');
+        var parsed = parseElement();
+        rootName = parsed.name;
+        root = {};
+        root[rootName] = parsed.value;
+      } else {
+        var stray = restAll.split('<')[0].trim();
+        if (stray) err('فيه نص بره العنصر الجذر: «' + stray.slice(0, 40) + '» — XML لازم يبدأ بوسم جذر.');
+        pos += restAll.length - restAll.replace(/^\s+/, '').length;
+      }
+    }
+    if (root === null) err('ملقيتش عنصر جذر في XML — مثال: <root><item>قيمة</item></root>');
+    return root;
+  }
+
+  /* ---- CSV to SQL INSERT ---- */
+  function csvToSqlInsert(text, table, mode) {
+    var tableName = String(table || '').trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/.test(tableName)) {
+      err('اسم الجدول لازم يكون حروف إنجليزية وأرقام و_، وممكن schema.table — مثال: users أو public.users');
+    }
+    var rows = parseCsv(capText(text, 'بيانات CSV', 500000));
+    if (rows.length < 2) err('لازم CSV يكون فيه سطر عناوين وسطر بيانات واحد على الأقل.');
+    if (rows.length - 1 > 5000) err('الصفوف كتير زيادة — الحد الأقصى 5,000 صف للأداة دي.');
+    var headers = rows[0].map(function (h) { return String(h).trim(); });
+    var seenH = {};
+    headers.forEach(function (h, idx) {
+      if (!h) err('عنوان العمود رقم ' + (idx + 1) + ' فاضي في سطر العناوين.');
+      if (seenH[h]) err('عنوان العمود «' + h + '» متكرر في CSV.');
+      seenH[h] = 1;
+    });
+    function quoteIdent(id) { return '"' + id.replace(/"/g, '""') + '"'; }
+    function sqlValue(v) {
+      var s = String(v == null ? '' : v);
+      var t = s.trim();
+      if (t === '') return 'NULL';
+      if (/^-?(0|[1-9]\d*)(\.\d+)?$/.test(t) && t.replace(/[-.]/g, '').length <= 15) return t;
+      if (/^true$/i.test(t)) return 'TRUE';
+      if (/^false$/i.test(t)) return 'FALSE';
+      return "'" + s.replace(/'/g, "''") + "'";
+    }
+    var quotedTable = tableName.split('.').map(quoteIdent).join('.');
+    var cols = '(' + headers.map(quoteIdent).join(', ') + ')';
+    var valueRows = rows.slice(1).map(function (row, idx) {
+      if (row.length !== headers.length) {
+        err('الصف ' + (idx + 2) + ' فيه ' + row.length + ' قيمة، والعناوين ' + headers.length +
+          ' — راجع الفواصل وعلامات التنصيص.');
+      }
+      return '(' + row.map(sqlValue).join(', ') + ')';
+    });
+    var sql;
+    if (mode === 'multi') {
+      sql = 'INSERT INTO ' + quotedTable + ' ' + cols + ' VALUES\n' +
+        valueRows.join(',\n') + ';\n';
+    } else {
+      sql = valueRows.map(function (vr) {
+        return 'INSERT INTO ' + quotedTable + ' ' + cols + ' VALUES ' + vr + ';';
+      }).join('\n') + '\n';
+    }
+    return { sql: sql, rows: valueRows.length, columns: headers };
+  }
+
+  /* ---- HTTP headers analyzer ---- */
+  function httpHeadersAnalyze(text) {
+    var s = capText(text, 'الهيدرز', 100000).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    var lines = s.split('\n');
+    var statusLine = null, headers = [], byName = {};
+    lines.forEach(function (line, idx) {
+      if (!line.trim()) return;
+      if (statusLine === null && !headers.length &&
+          /^(HTTP\/[\d.]+\s+\d{3}\b|[A-Z]+\s+\S+\s+HTTP\/[\d.]+)/.test(line.trim())) {
+        statusLine = line.trim();
+        return;
+      }
+      var m = /^([!#$%&'*+\-.^_`|~0-9A-Za-z]+)\s*:\s*(.*)$/.exec(line);
+      if (!m) {
+        err('السطر ' + (idx + 1) + ' مش هيدر صالح: «' + line.trim().slice(0, 60) +
+          '» — الصيغة: Name: value');
+      }
+      var name = m[1].toLowerCase(), value = m[2].trim();
+      headers.push({ name: name, value: value });
+      if (!byName[name]) byName[name] = [];
+      byName[name].push(value);
+    });
+    if (!headers.length) err('ملقيتش هيدرز — الصق هيدرز بصيغة Name: value، كل هيدر في سطر.');
+    if (headers.length > 200) err('الهيدرز كتير زيادة — الحد الأقصى 200 هيدر للأداة دي.');
+    function first(name) { return byName[name] ? byName[name][0] : null; }
+    var warnings = [];
+    var csp = first('content-security-policy');
+    var security = [
+      { name: 'Strict-Transport-Security', present: !!first('strict-transport-security'),
+        detail: first('strict-transport-security') || 'مش موجود — المتصفح مش مجبر يستخدم HTTPS دايمًا (بيفيد على HTTPS بس).' },
+      { name: 'Content-Security-Policy', present: !!csp,
+        detail: csp || 'مش موجود — مفيش سياسة بتحدد مصادر السكربتات والموارد المسموحة.' },
+      { name: 'X-Content-Type-Options', present: !!first('x-content-type-options'),
+        detail: first('x-content-type-options')
+          ? (first('x-content-type-options').toLowerCase() === 'nosniff'
+            ? 'nosniff — المتصفح مش هيخمّن نوع المحتوى.'
+            : 'قيمته «' + first('x-content-type-options') + '» — القيمة المفيدة هي nosniff.')
+          : 'مش موجود — يُفضّل nosniff لمنع تخمين نوع المحتوى.' },
+      { name: 'X-Frame-Options / frame-ancestors',
+        present: !!first('x-frame-options') || !!(csp && /frame-ancestors/i.test(csp)),
+        detail: first('x-frame-options') || (csp && /frame-ancestors/i.test(csp)
+          ? 'موجودة جوه CSP (frame-ancestors).'
+          : 'مش موجود — الصفحة ممكن تتحط جوه iframe في مواقع تانية (Clickjacking).') },
+      { name: 'Referrer-Policy', present: !!first('referrer-policy'),
+        detail: first('referrer-policy') || 'مش موجود — المتصفح بيستخدم سياسته الافتراضية لإرسال Referer.' },
+      { name: 'Permissions-Policy', present: !!first('permissions-policy'),
+        detail: first('permissions-policy') || 'مش موجود — مفيش تقييد معلن لصلاحيات زي الكاميرا والموقع.' }
+    ];
+    if (csp && /unsafe-inline/i.test(csp)) warnings.push('CSP فيها unsafe-inline — بتضعف الحماية من XSS.');
+    if (csp && /unsafe-eval/i.test(csp)) warnings.push('CSP فيها unsafe-eval — بتسمح بتنفيذ كود من نصوص.');
+    var cache = [];
+    var cc = first('cache-control');
+    if (cc) {
+      cache.push('Cache-Control: ' + cc);
+      if (/no-store/i.test(cc)) cache.push('no-store: المحتوى مش بيتخزن في الكاش خالص.');
+      else if (/no-cache/i.test(cc)) cache.push('no-cache: التخزين مسموح بس لازم إعادة تحقق قبل الاستخدام.');
+      var maxAge = /max-age=(\d+)/i.exec(cc);
+      if (maxAge) cache.push('max-age: الكاش صالح ' + fmt(Number(maxAge[1]), 0) + ' ثانية.');
+      if (/private/i.test(cc)) cache.push('private: الكاش للمتصفح بس، مش للوسطاء المشتركين.');
+      if (/public/i.test(cc)) cache.push('public: أي كاش وسيط يقدر يخزنه.');
+      if (/immutable/i.test(cc)) cache.push('immutable: المحتوى مش هيتغير طول مدة الكاش.');
+    } else cache.push('مفيش Cache-Control — المتصفحات والوسطاء هيخمّنوا سياسة الكاش.');
+    if (first('expires')) cache.push('Expires: ' + first('expires'));
+    if (first('etag')) cache.push('ETag: ' + first('etag') + ' (بصمة نسخة لإعادة التحقق)');
+    if (first('last-modified')) cache.push('Last-Modified: ' + first('last-modified'));
+    if (first('vary')) cache.push('Vary: ' + first('vary') + ' (الكاش بيفرّق حسب الهيدرز دي)');
+    var content = [];
+    var ct = first('content-type');
+    if (ct) {
+      content.push('Content-Type: ' + ct);
+      if (/^text\//i.test(ct) && !/charset=/i.test(ct)) {
+        warnings.push('Content-Type نصي من غير charset — العربي ممكن يظهر مشوّه، ضيف charset=utf-8.');
+      }
+    } else content.push('مفيش Content-Type — نوع المحتوى مش معلن.');
+    if (first('content-length')) content.push('Content-Length: ' + fmt(Number(first('content-length')) || 0, 0) + ' بايت');
+    if (first('content-encoding')) content.push('Content-Encoding: ' + first('content-encoding') + ' (ضغط)');
+    if (first('content-language')) content.push('Content-Language: ' + first('content-language'));
+    if (first('server')) warnings.push('هيدر Server بيكشف «' + first('server') + '» — كشف نوع/إصدار الخادم معلومة زيادة للمهاجم.');
+    if (first('x-powered-by')) warnings.push('هيدر X-Powered-By بيكشف «' + first('x-powered-by') + '» — يُفضّل إخفاؤه.');
+    var cors = first('access-control-allow-origin');
+    if (cors === '*') {
+      warnings.push('CORS مفتوح لأي موقع (Access-Control-Allow-Origin: *)' +
+        (/true/i.test(first('access-control-allow-credentials') || '')
+          ? ' — ومع Allow-Credentials دي تركيبة خطيرة وغير صالحة عمليًا.' : ' — اتأكد إن ده مقصود.'));
+    }
+    (byName['set-cookie'] || []).forEach(function (cookie) {
+      var cname = cookie.split('=')[0].trim();
+      var missing = [];
+      if (!/;\s*secure\b/i.test(cookie)) missing.push('Secure');
+      if (!/;\s*httponly\b/i.test(cookie)) missing.push('HttpOnly');
+      if (!/;\s*samesite=/i.test(cookie)) missing.push('SameSite');
+      if (missing.length) warnings.push('كوكي «' + cname + '» ناقصها: ' + missing.join('، ') + '.');
+    });
+    var presentCount = security.filter(function (x) { return x.present; }).length;
+    return { statusLine: statusLine, headers: headers, security: security,
+      securityPresent: presentCount, securityTotal: security.length,
+      cache: cache, content: content, warnings: warnings };
+  }
+
+  /* ---- CSS specificity calculator (simplified, declared) ---- */
+  function cssSpecificity(selector) {
+    var s = capText(selector, 'محدد CSS', 2000).trim();
+    function splitTopLevel(str) {
+      var parts = [], cur = '', depth = 0, bracket = 0, quote = null;
+      for (var i = 0; i < str.length; i++) {
+        var ch = str[i];
+        if (quote) { cur += ch; if (ch === quote && str[i - 1] !== '\\') quote = null; }
+        else if (ch === '"' || ch === "'") { quote = ch; cur += ch; }
+        else if (ch === '(') { depth++; cur += ch; }
+        else if (ch === ')') { depth--; cur += ch; }
+        else if (ch === '[') { bracket++; cur += ch; }
+        else if (ch === ']') { bracket--; cur += ch; }
+        else if (ch === ',' && depth === 0 && bracket === 0) { parts.push(cur); cur = ''; }
+        else cur += ch;
+      }
+      if (depth !== 0 || bracket !== 0 || quote) err('الأقواس أو علامات التنصيص مش متوازنة في المحدد.');
+      if (cur.trim()) parts.push(cur);
+      return parts.map(function (p) { return p.trim(); }).filter(Boolean);
+    }
+    var LEGACY_PSEUDO_ELEMENTS = { before: 1, after: 1, 'first-line': 1, 'first-letter': 1 };
+    function computeOne(sel) {
+      var a = 0, b = 0, c = 0, parts = [], i = 0;
+      function addPart(token, kind, da, db, dc) {
+        a += da; b += db; c += dc;
+        parts.push({ token: token, kind: kind, adds: [da, db, dc] });
+      }
+      function readIdent(from) {
+        var j = from, out = '';
+        while (j < sel.length) {
+          if (sel[j] === '\\' && j + 1 < sel.length) { out += sel.slice(j, j + 2); j += 2; }
+          else if (/[\w-]/.test(sel[j]) || sel.charCodeAt(j) > 127) { out += sel[j]; j++; }
+          else break;
+        }
+        return { name: out, end: j };
+      }
+      function readParens(from) {
+        var depth = 1, j = from + 1, quote = null;
+        while (j < sel.length && depth > 0) {
+          var ch = sel[j];
+          if (quote) { if (ch === quote && sel[j - 1] !== '\\') quote = null; }
+          else if (ch === '"' || ch === "'") quote = ch;
+          else if (ch === '(') depth++;
+          else if (ch === ')') depth--;
+          j++;
+        }
+        if (depth !== 0) err('قوس ( مش مقفول في المحدد: «' + sel + '»');
+        return { inner: sel.slice(from + 1, j - 1), end: j };
+      }
+      var sawAny = false, lastWasCombinator = true;
+      while (i < sel.length) {
+        var ch = sel[i];
+        if (/\s/.test(ch)) { i++; continue; }
+        if (ch === '>' || ch === '+' || ch === '~') {
+          if (lastWasCombinator && sawAny) err('محددان تجميع ورا بعض في: «' + sel + '»');
+          parts.push({ token: ch, kind: 'محدد تجميع (Combinator)', adds: [0, 0, 0] });
+          lastWasCombinator = true;
+          i++;
+          continue;
+        }
+        sawAny = true;
+        lastWasCombinator = false;
+        if (ch === '*') {
+          if (sel[i + 1] === '|') { i += 2; continue; }
+          addPart('*', 'المحدد الشامل', 0, 0, 0); i++;
+        } else if (ch === '#') {
+          var idR = readIdent(i + 1);
+          if (!idR.name) err('بعد # لازم اسم معرّف في: «' + sel + '»');
+          addPart('#' + idR.name, 'معرّف (ID)', 1, 0, 0);
+          i = idR.end;
+        } else if (ch === '.') {
+          var clR = readIdent(i + 1);
+          if (!clR.name) err('بعد . لازم اسم كلاس في: «' + sel + '»');
+          addPart('.' + clR.name, 'كلاس (Class)', 0, 1, 0);
+          i = clR.end;
+        } else if (ch === '[') {
+          var j = i + 1, quote = null;
+          while (j < sel.length) {
+            if (quote) { if (sel[j] === quote && sel[j - 1] !== '\\') quote = null; }
+            else if (sel[j] === '"' || sel[j] === "'") quote = sel[j];
+            else if (sel[j] === ']') break;
+            j++;
+          }
+          if (j >= sel.length) err('قوس [ مش مقفول في المحدد: «' + sel + '»');
+          addPart(sel.slice(i, j + 1), 'محدد خاصية (Attribute)', 0, 1, 0);
+          i = j + 1;
+        } else if (ch === ':') {
+          var isElement = sel[i + 1] === ':';
+          var pR = readIdent(i + (isElement ? 2 : 1));
+          if (!pR.name) err('بعد : لازم اسم في: «' + sel + '»');
+          var pname = pR.name.toLowerCase();
+          i = pR.end;
+          var arg = null;
+          if (sel[i] === '(') {
+            var par = readParens(i);
+            arg = par.inner;
+            i = par.end;
+          }
+          var token = (isElement ? '::' : ':') + pR.name + (arg != null ? '(' + arg + ')' : '');
+          if (isElement || LEGACY_PSEUDO_ELEMENTS[pname]) {
+            addPart(token, 'عنصر زائف (Pseudo-element)', 0, 0, 1);
+          } else if (pname === 'where') {
+            addPart(token, ':where() خصوصيته صفر دايمًا', 0, 0, 0);
+          } else if (pname === 'is' || pname === 'not' || pname === 'has' || pname === 'matches') {
+            if (arg == null) err(':' + pname + ' محتاجة محددات جوه أقواس.');
+            var best = [0, 0, 0];
+            splitTopLevel(arg).forEach(function (sub) {
+              var r = computeOne(sub);
+              var tuple = [r.a, r.b, r.c];
+              if (tuple[0] > best[0] || (tuple[0] === best[0] && tuple[1] > best[1]) ||
+                  (tuple[0] === best[0] && tuple[1] === best[1] && tuple[2] > best[2])) best = tuple;
+            });
+            addPart(token, ':' + pname + '() بياخد خصوصية أعلى محدد جواه', best[0], best[1], best[2]);
+          } else {
+            addPart(token, 'كلاس زائف (Pseudo-class)', 0, 1, 0);
+          }
+        } else if (/[A-Za-z_]/.test(ch) || sel.charCodeAt(i) > 127 || ch === '\\') {
+          var elR = readIdent(i);
+          if (sel[elR.end] === '|' && sel[elR.end + 1] !== '|') {
+            var el2 = readIdent(elR.end + 1);
+            if (el2.name) {
+              addPart(elR.name + '|' + el2.name, 'عنصر (مع نطاق اسم)', 0, 0, 1);
+              i = el2.end;
+              continue;
+            }
+          }
+          addPart(elR.name, 'عنصر (Element)', 0, 0, 1);
+          i = elR.end;
+        } else if (ch === '|') {
+          i++;
+        } else {
+          err('حرف مش متوقع في المحدد: «' + ch + '» في «' + sel + '»');
+        }
+      }
+      if (!sawAny) err('المحدد فاضي — مثال: #header .nav a:hover');
+      if (lastWasCombinator) err('المحدد بينتهي بمحدد تجميع من غير عنصر بعده: «' + sel + '»');
+      return { selector: sel, a: a, b: b, c: c, parts: parts };
+    }
+    var selectors = splitTopLevel(s);
+    if (!selectors.length) err('اكتب محدد CSS الأول — مثال: #header .nav a:hover');
+    if (selectors.length > 20) err('المحددات كتير زيادة — الحد الأقصى 20 محدد في القائمة.');
+    var results = selectors.map(computeOne);
+    return { results: results, a: results[0].a, b: results[0].b, c: results[0].c };
+  }
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -2617,12 +4206,274 @@
             (r.duplicatesRemoved ? ' شلت ' + r.duplicatesRemoved + ' رابط مكرر.' : '') +
             ' حطه في جذر الموقع واذكره في robots.txt.' };
       } },
+    { id: 'mock-api-json-generator', cat: 'dev', name: 'توليد بيانات Mock JSON', desc: 'ولّد سجلات JSON وهمية من قالب حقول تحدده بنفسك، ببذرة اختيارية لنتائج ثابتة.',
+      keywords: 'mock api json generator fake data seed test بيانات وهمية تجريبية قالب بذرة',
+      fields: [F('template', 'قالب الحقول (كل حقل في سطر: الاسم:النوع)', 'textarea', { wide: true, dir: 'ltr',
+          value: 'id:id\nname:name\nemail:email\nage:int:18-60\nrole:enum:admin|user|guest\nactive:bool',
+          hint: 'الأنواع: id, uuid, name, email, phone, city, company, int:min-max, float, price, bool, date, word, sentence, url, enum:a|b|c' }),
+        F('count', 'عدد السجلات (1–500)', 'number', { value: 5 }),
+        F('seed', 'بذرة العشوائية (اختياري — نفس البذرة = نفس البيانات)', 'text', { dir: 'ltr', placeholder: 'demo-1' })],
+      run: function (v) {
+        var r = mockApiJsonGenerate(v.template, v.count, v.seed);
+        return { text: r.json, filename: 'mock-data.json', mime: 'application/json',
+          note: 'اتولّد ' + r.count + ' سجل بحقول: ' + r.fields.join('، ') + '. ' +
+            (r.seeded ? 'ببذرة ثابتة — نفس القالب والبذرة هيدّوك نفس البيانات كل مرة.'
+                      : 'من غير بذرة — البيانات هتتغير كل تشغيلة.') +
+            ' كلها وهمية للتجربة، والإيميلات على example.com.' };
+      } },
+    { id: 'regex-explainer', cat: 'dev', name: 'شرح Regex (مبسّط)', desc: 'اشرح نمط Regex جزء جزء بالعربي — شرح مبسّط معلن، مش مرجع كامل لمواصفة المحرك.',
+      keywords: 'regex explainer explain pattern regular expression شرح نمط تعبير منتظم',
+      fields: [F('pattern', 'النمط (Pattern)', 'text', { wide: true, dir: 'ltr', value: '^\\d{3}-\\w+$', placeholder: '^(a|b)+$' }),
+        F('flags', 'Flags (اختياري)', 'text', { dir: 'ltr', placeholder: 'gim', hint: 'g شامل · i تجاهل الحالة · m متعدد الأسطر · s النقطة تشمل السطر الجديد · u يونيكود' })],
+      run: function (v) {
+        var r = regexExplain(v.pattern, v.flags);
+        var lines = ['النمط: ' + r.pattern + (r.flags ? '  (Flags: ' + r.flags + ')' : ''), ''];
+        r.parts.forEach(function (part, idx) {
+          lines.push((idx + 1) + '. «' + part.token + '» — ' + part.meaning);
+        });
+        if (r.flagMeanings.length) lines.push('', 'الـFlags:', r.flagMeanings.join('\n'));
+        return { text: lines.join('\n'),
+          note: 'شرح مبسّط لأجزاء النمط الشائعة — مش بديل عن توثيق محرك Regex، والسلوك الدقيق (خصوصًا التراجع Backtracking) بره نطاقه.' };
+      } },
+    { id: 'html-to-jsx', cat: 'dev', name: 'تحويل HTML إلى JSX', desc: 'حوّل HTML لـJSX: class تبقى className، الوسوم المفردة تتقفل، وstyle يبقى كائن.',
+      keywords: 'html to jsx convert react class classname تحويل رياكت وسوم',
+      fields: [F('text', 'كود HTML', 'textarea', { wide: true, dir: 'ltr',
+        placeholder: '<div class="box" style="font-size:16px;color:red"><img src="a.png"><br></div>' })],
+      run: function (v) {
+        var r = htmlToJsx(v.text);
+        return { text: r.jsx, filename: 'component.jsx', mime: 'text/plain',
+          note: 'تحويل نصي مبسّط: بيبدّل أسماء الخصائص المعروفة ويقفل الوسوم المفردة ويحوّل style لكائن — مش محلل DOM كامل، فراجع الناتج قبل الاستخدام.' +
+            (r.warnings.length ? ' تنبيهات: ' + r.warnings.join(' ') : '') };
+      } },
+    { id: 'css-to-tailwind-approx', cat: 'dev', name: 'CSS إلى Tailwind (تقريبي)', desc: 'حوّل خصائص CSS الشائعة لكلاسات Tailwind — تحويل تقريبي معلن مع قائمة باللي ما اتحوّلش.',
+      keywords: 'css to tailwind convert classes utility تحويل كلاسات تقريبي',
+      fields: [F('text', 'خصائص CSS أو قاعدة كاملة', 'textarea', { wide: true, dir: 'ltr',
+        placeholder: 'display: flex; justify-content: center; padding: 16px; color: #ffffff;' })],
+      run: function (v) {
+        var r = cssToTailwindApprox(v.text);
+        var lines = [r.className || '(مفيش كلاسات اتولّدت)'];
+        if (r.unconverted.length) {
+          lines.push('', 'ما اتحوّلش (' + r.unconverted.length + '):');
+          r.unconverted.forEach(function (u) {
+            lines.push('- ' + u.property + (u.value ? ': ' + u.value : '') + ' — ' + u.reason);
+          });
+        }
+        return { text: lines.join('\n'),
+          note: 'تحويل تقريبي للخصائص الشائعة بس (مسافات بمقياس 4px وقيم Arbitrary عند اللزوم) — مش ترجمة كاملة لـCSS، وراجع الكلاسات على إصدار Tailwind اللي عندك.' };
+      } },
+    { id: 'docker-compose-generator', cat: 'dev', name: 'توليد docker-compose', desc: 'ابني ملف docker-compose.yml لخدمة واحدة: صورة ومنافذ وبيئة وأحجام واعتماديات.',
+      keywords: 'docker compose generator yaml service container توليد حاوية خدمة منافذ',
+      fields: [F('service', 'اسم الخدمة', 'text', { dir: 'ltr', value: 'web', placeholder: 'web' }),
+        F('image', 'الصورة (Image)', 'text', { dir: 'ltr', value: 'nginx:alpine', placeholder: 'postgres:16-alpine' }),
+        F('ports', 'المنافذ (كل واحد في سطر host:container)', 'textarea', { dir: 'ltr', placeholder: '8080:80' }),
+        F('environment', 'متغيرات البيئة (KEY=value كل واحد في سطر)', 'textarea', { dir: 'ltr', placeholder: 'NODE_ENV=production' }),
+        F('volumes', 'الأحجام (source:target كل واحد في سطر)', 'textarea', { dir: 'ltr', placeholder: './data:/app/data' }),
+        SEL('restart', 'إعادة التشغيل', [OPT('', 'من غير تحديد'), OPT('unless-stopped', 'unless-stopped'),
+          OPT('always', 'always'), OPT('on-failure', 'on-failure'), OPT('no', 'no')], ''),
+        F('dependsOn', 'يعتمد على خدمات (مفصولة بفواصل)', 'text', { dir: 'ltr', placeholder: 'db, redis' }),
+        F('command', 'أمر التشغيل (اختياري)', 'text', { wide: true, dir: 'ltr', placeholder: 'npm start' })],
+      run: function (v) {
+        return { text: dockerComposeGenerate(v), filename: 'docker-compose.yml', mime: 'text/yaml',
+          note: 'قالب بداية لخدمة واحدة بصيغة Compose الحديثة (من غير مفتاح version القديم) — راجعه وجرّب docker compose config قبل التشغيل، ومتحطش أسرار حقيقية في environment.' };
+      } },
+    { id: 'sql-to-json-schema', cat: 'dev', name: 'SQL إلى JSON Schema (مبسّط)', desc: 'حوّل CREATE TABLE مبسّط لـJSON Schema: أنواع وحقول مطلوبة وقيم افتراضية، بحدود معلنة.',
+      keywords: 'sql create table to json schema convert مخطط جدول تحويل اعمدة',
+      fields: [F('text', 'جملة CREATE TABLE', 'textarea', { wide: true, dir: 'ltr',
+        placeholder: 'CREATE TABLE users (\n  id INT PRIMARY KEY,\n  name VARCHAR(100) NOT NULL,\n  age INT DEFAULT 18\n);' })],
+      run: function (v) {
+        var r = sqlToJsonSchema(v.text);
+        return { text: JSON.stringify(r.schema, null, 2), filename: r.table + '.schema.json',
+          mime: 'application/json',
+          note: 'تحويل مبسّط معلن الحدود: أنواع وأعمدة شائعة بس، والأعمدة القابلة لـNULL نوعها بيضم null، وقيود الجدول المعقدة (مفاتيح خارجية وCHECK) بتتسجل كتنبيهات مش بتتحول.' +
+            (r.warnings.length ? ' تنبيهات: ' + r.warnings.join(' ') : '') };
+      } },
+    { id: 'uuid-v7-ulid-generator', cat: 'dev', name: 'توليد UUID v7 وULID', desc: 'ولّد معرّفات UUID v7 أو ULID مرتبة بالوقت، بعدد تختاره وعشوائية آمنة من جهازك.',
+      keywords: 'uuid v7 ulid generator id sortable معرّف توليد مرتب وقت',
+      fields: [SEL('type', 'النوع', [OPT('uuidv7', 'UUID v7'), OPT('ulid', 'ULID'), OPT('both', 'الاتنين معًا')], 'uuidv7'),
+        F('count', 'العدد (1–200)', 'number', { value: 5 })],
+      run: function (v) {
+        var r = uuidV7UlidGenerate(v.count, v.type);
+        var lines = [];
+        if (r.uuids.length) {
+          if (r.type === 'both') lines.push('UUID v7:');
+          lines = lines.concat(r.uuids);
+        }
+        if (r.ulids.length) {
+          if (r.type === 'both') lines.push('', 'ULID:');
+          lines = lines.concat(r.ulids);
+        }
+        return { text: lines.join('\n'),
+          note: 'الاتنين بيبدأوا بطابع وقت (48 بت) فبيترتبوا زمنيًا تقريبًا، والعشوائية من مولّد جهازك الآمن — مفيش حاجة بتتبعت بره.' };
+      } },
+    { id: 'graphql-formatter', cat: 'dev', name: 'تنسيق GraphQL (مبسّط)', desc: 'نسّق استعلام GraphQL بمسافات بادئة واضحة — تنسيق مبسّط معلن، مش تحقق من الـSchema.',
+      keywords: 'graphql formatter beautify query mutation fragment تنسيق استعلام',
+      fields: [F('text', 'استعلام GraphQL', 'textarea', { wide: true, dir: 'ltr',
+        placeholder: 'query { user(id: 1) { name email posts { title } } }' })],
+      run: function (v) {
+        return { text: graphqlFormat(v.text), filename: 'query.graphql', mime: 'text/plain',
+          note: 'تنسيق مبسّط: بيظبط المسافات والأقواس والفواصل في الوسائط، بس مش بيتحقق إن الحقول موجودة في الـSchema ولا بيصلّح أخطاء منطقية.' };
+      } },
+    { id: 'jwt-builder', cat: 'dev', name: 'إنشاء JWT (HS256)', desc: 'ابني توكن JWT موقّع HS256 بسر محلي على جهازك — للتجربة والتطوير بس.',
+      keywords: 'jwt builder create sign hs256 token انشاء توكن توقيع سر',
+      fields: [F('payload', 'محتوى التوكن (Payload JSON)', 'textarea', { wide: true, dir: 'ltr',
+          placeholder: '{"sub":"123","name":"أحمد","role":"admin"}' }),
+        F('secret', 'السر المحلي (Secret)', 'text', { wide: true, dir: 'ltr',
+          placeholder: 'سر تجريبي محلي…', hint: 'بيتستخدم على جهازك بس ومش بيتبعت لأي مكان — ومتستخدمش سر إنتاج حقيقي هنا أبدًا' }),
+        F('expiresMinutes', 'مدة الصلاحية بالدقائق (اختياري)', 'number', { placeholder: '60' })],
+      run: function (v) {
+        return jwtBuild(v.payload, v.secret, v.expiresMinutes).then(function (token) {
+          return { text: token,
+            note: 'تحذير: التوكن ده للتجربة المحلية بس. HS256 توقيع متماثل — أي حد معاه السر يقدر يزوّر توكنات، فمتستخدمش سر إنتاج حقيقي في أداة متصفح، وحط iat/exp اتظبطوا تلقائيًا.' };
+        });
+      } },
+    { id: 'css-variables-extractor', cat: 'dev', name: 'استخراج متغيرات CSS', desc: 'طلّع كل متغيرات CSS (--name) وقيمها والمحدد اللي اتعرفت فيه، مع تنبيه بالمكرر.',
+      keywords: 'css variables extract custom properties root استخراج متغيرات قيم',
+      fields: [F('text', 'كود CSS', 'textarea', { wide: true, dir: 'ltr',
+        placeholder: ':root { --main: #0e2a47; --gap: 16px; }' })],
+      run: function (v) {
+        var r = cssVariablesExtract(v.text);
+        var lines = ['لقينا ' + r.count + ' متغير:', ''];
+        r.variables.forEach(function (variable) {
+          lines.push(variable.name + ': ' + variable.value + ';   /* في ' + variable.selector + ' */');
+        });
+        return { text: lines.join('\n'), filename: 'css-variables.css', mime: 'text/css',
+          note: r.duplicates.length
+            ? 'متغيرات متعرفة أكتر من مرة: ' + r.duplicates.join('، ') + ' — القيمة الفعلية بتتحدد بترتيب وخصوصية القواعد في المتصفح.'
+            : 'مفيش متغيرات مكررة في الكود ده.' };
+      } },
+    { id: 'url-parser', cat: 'dev', name: 'تفكيك رابط URL', desc: 'فكّك أي رابط: البروتوكول والمضيف والمسار والباراميترات والهاش، مفكوكة الترميز.',
+      keywords: 'url parser parse link protocol host path params query تفكيك رابط باراميترات',
+      fields: [F('text', 'الرابط', 'text', { wide: true, dir: 'ltr',
+        placeholder: 'https://example.com:8080/shop/item?id=5&lang=ar#reviews' })],
+      run: function (v) {
+        var r = urlParse(v.text);
+        var lines = ['الرابط الكامل: ' + r.href, 'البروتوكول: ' + r.protocol,
+          'المضيف (Host): ' + (r.host || '—'), 'اسم المضيف: ' + (r.hostname || '—'),
+          'المنفذ: ' + (r.port || '(الافتراضي للبروتوكول)'),
+          'المسار: ' + r.pathname];
+        if (r.decodedPathname !== r.pathname) lines.push('المسار مفكوك الترميز: ' + r.decodedPathname);
+        if (r.username) lines.push('اسم المستخدم في الرابط: ' + r.username);
+        lines.push('', 'الباراميترات (' + r.params.length + '):');
+        if (r.params.length) r.params.forEach(function (p) { lines.push('- ' + p.key + ' = ' + p.value); });
+        else lines.push('- مفيش باراميترات.');
+        lines.push('', 'الهاش (#): ' + (r.hash || 'مفيش'));
+        return { text: lines.join('\n'),
+          note: r.assumedScheme ? 'الرابط مكانش فيه بروتوكول، فافترضنا https:// — اتأكد إنه المقصود.' : undefined };
+      } },
+    { id: 'git-commit-message-builder', cat: 'dev', name: 'بناء رسالة Git Commit', desc: 'ابني رسالة Conventional Commits: نوع ونطاق ووصف وجسم وتغيير كاسر وتذييل.',
+      keywords: 'git commit message conventional builder feat fix رسالة التزام نوع نطاق',
+      fields: [SEL('type', 'النوع', [OPT('feat', 'feat — ميزة جديدة'), OPT('fix', 'fix — إصلاح خطأ'),
+          OPT('docs', 'docs — توثيق'), OPT('style', 'style — تنسيق بس'),
+          OPT('refactor', 'refactor — إعادة هيكلة'), OPT('perf', 'perf — أداء'),
+          OPT('test', 'test — اختبارات'), OPT('build', 'build — بناء واعتماديات'),
+          OPT('ci', 'ci — تكامل مستمر'), OPT('chore', 'chore — صيانة عامة'),
+          OPT('revert', 'revert — تراجع')], 'feat'),
+        F('scope', 'النطاق (Scope — اختياري)', 'text', { dir: 'ltr', placeholder: 'auth' }),
+        F('description', 'الوصف (سطر واحد)', 'text', { wide: true, dir: 'ltr', placeholder: 'add password reset flow' }),
+        F('body', 'الجسم (Body — اختياري)', 'textarea', { wide: true, placeholder: 'تفاصيل إضافية عن التغيير وسببه…' }),
+        F('breaking', 'تغيير كاسر BREAKING CHANGE (اختياري)', 'text', { wide: true, placeholder: 'لو فيه كسر توافق، اشرحه هنا' }),
+        F('footer', 'تذييل إضافي (اختياري)', 'text', { wide: true, dir: 'ltr', placeholder: 'Refs: #123' })],
+      run: function (v) {
+        var r = gitCommitMessageBuild(v);
+        return { text: r.message,
+          note: r.warnings.length ? 'ملحوظات أسلوبية: ' + r.warnings.join(' ') : 'الرسالة جاهزة للصق في git commit.' };
+      } },
+    { id: 'nginx-config-generator', cat: 'dev', name: 'توليد إعدادات nginx', desc: 'ابني قالب server block لموقع ثابت أو Reverse Proxy، مع خيار SPA وWebSocket.',
+      keywords: 'nginx config generator server block reverse proxy static توليد اعدادات خادم بروكسي',
+      fields: [SEL('mode', 'نوع الموقع', [OPT('static', 'ملفات ثابتة (Static)'), OPT('proxy', 'Reverse Proxy لBackend')], 'static'),
+        F('serverName', 'اسم النطاق', 'text', { dir: 'ltr', value: 'example.com', placeholder: 'example.com أو _ لأي نطاق' }),
+        F('port', 'المنفذ', 'number', { value: 80 }),
+        F('root', 'مجلد الملفات (للموقع الثابت)', 'text', { wide: true, dir: 'ltr', value: '/var/www/html', placeholder: '/var/www/mysite' }),
+        F('proxyPass', 'عنوان الـBackend (للـProxy)', 'text', { wide: true, dir: 'ltr', placeholder: 'http://127.0.0.1:3000' }),
+        F('spa', 'تطبيق صفحة واحدة SPA (الرجوع لـindex.html)', 'checkbox'),
+        F('websocket', 'دعم WebSocket في الـProxy', 'checkbox')],
+      run: function (v) {
+        return { text: nginxConfigGenerate(v), filename: 'nginx-site.conf', mime: 'text/plain',
+          note: 'قالب بداية من غير HTTPS — بعد اللصق شغّل nginx -t للتحقق قبل إعادة التحميل، وضيف شهادة SSL (زي Let’s Encrypt) للإنتاج.' };
+      } },
+    { id: 'markdown-to-html', cat: 'dev', name: 'Markdown إلى HTML (مبسّط)', desc: 'حوّل Markdown مبسّط معلن لـHTML آمن: عناوين وقوائم وروابط وكود، والإدخال دايمًا مهروب.',
+      keywords: 'markdown to html convert md headings lists تحويل عناوين قوائم',
+      fields: [F('text', 'نص Markdown', 'textarea', { wide: true,
+        placeholder: '# عنوان\n\nفقرة فيها **عريض** و[رابط](https://example.com)\n\n- عنصر\n- عنصر تاني' })],
+      run: function (v) {
+        var r = markdownToHtml(v.text);
+        return { text: r.html, filename: 'result.html', mime: 'text/html',
+          note: 'محول مبسّط معلن: عناوين وفقرات وقوائم مسطحة واقتباس وكود وروابط وصور — مفيش جداول ولا قوائم متداخلة ولا HTML خام (أي HTML في الإدخال بيتهرب ويظهر كنص).' +
+            (r.warnings.length ? ' تنبيهات: ' + r.warnings.join(' ') : '') };
+      } },
+    { id: 'xml-to-json', cat: 'dev', name: 'XML إلى JSON', desc: 'حوّل XML لـJSON بقواعد معلنة: الخصائص في @attributes والنص المختلط في #text والمكرر مصفوفة.',
+      keywords: 'xml to json convert attributes cdata تحويل خصائص عناصر',
+      fields: [F('text', 'كود XML', 'textarea', { wide: true, dir: 'ltr',
+        placeholder: '<root><item id="1">أهلا</item><item id="2">سهلا</item></root>' })],
+      run: function (v) {
+        var data = xmlToJson(v.text);
+        return { text: JSON.stringify(data, null, 2), filename: 'result.json', mime: 'application/json',
+          note: 'قواعد التحويل: الخصائص تحت @attributes، النص اللي معاه عناصر أو خصائص تحت #text، العناصر المكررة مصفوفة، وكل القيم نصوص (مفيش تحويل أرقام تلقائي).' };
+      } },
+    { id: 'csv-to-sql-insert', cat: 'dev', name: 'CSV إلى SQL INSERT', desc: 'حوّل جدول CSV لعبارات INSERT باسم جدول، بهروب آمن للنصوص وNULL للخلايا الفاضية.',
+      keywords: 'csv to sql insert statements table import تحويل عبارات ادخال جدول',
+      fields: [F('text', 'CSV (أول سطر هو العناوين)', 'textarea', { wide: true, dir: 'ltr',
+          placeholder: 'id,name,active\n1,أحمد,true\n2,سارة,false' }),
+        F('table', 'اسم الجدول', 'text', { dir: 'ltr', value: 'users', placeholder: 'users أو public.users' }),
+        SEL('mode', 'صيغة الإدخال', [OPT('single', 'INSERT لكل صف'), OPT('multi', 'INSERT واحد بقيم متعددة')], 'single')],
+      run: function (v) {
+        var r = csvToSqlInsert(v.text, v.table, v.mode);
+        return { text: r.sql, filename: 'insert.sql', mime: 'application/sql',
+          note: 'اتولّد إدخال لـ' + r.rows + ' صف بأعمدة: ' + r.columns.join('، ') +
+            '. الخلايا الفاضية NULL، والأرقام وtrue/false من غير تنصيص، والنصوص مهروبة بتدبيل علامة التنصيص — راجع أسماء الأعمدة على جدولك قبل التنفيذ.' };
+      } },
+    { id: 'http-headers-analyzer', cat: 'dev', name: 'تحليل هيدرز HTTP', desc: 'الصق هيدرز استجابة وحلّلها: أمان وكاش ونوع محتوى وكوكيز وتنبيهات عملية.',
+      keywords: 'http headers analyzer security cache content-type cookies تحليل هيدرز امان كاش',
+      fields: [F('text', 'الهيدرز (كل هيدر في سطر Name: value)', 'textarea', { wide: true, dir: 'ltr',
+        placeholder: 'HTTP/1.1 200 OK\nContent-Type: text/html; charset=utf-8\nCache-Control: max-age=3600' })],
+      run: function (v) {
+        var r = httpHeadersAnalyze(v.text);
+        var lines = [];
+        if (r.statusLine) lines.push(r.statusLine, '');
+        lines.push('الأمان (' + r.securityPresent + ' من ' + r.securityTotal + ' هيدر موجود):');
+        r.security.forEach(function (item) {
+          lines.push((item.present ? '✓ ' : '✗ ') + item.name + ' — ' + item.detail);
+        });
+        lines.push('', 'الكاش:');
+        r.cache.forEach(function (x) { lines.push('- ' + x); });
+        lines.push('', 'المحتوى:');
+        r.content.forEach(function (x) { lines.push('- ' + x); });
+        if (r.warnings.length) {
+          lines.push('', 'تنبيهات:');
+          r.warnings.forEach(function (x) { lines.push('- ' + x); });
+        }
+        return { text: lines.join('\n'),
+          note: 'تحليل إرشادي للهيدرز الملصقة بس — وجود الهيدر مش ضمان إن قيمته مناسبة لسياق موقعك، راجع كل قيمة على حدة.' };
+      } },
+    { id: 'css-specificity-calculator', cat: 'dev', name: 'حاسبة خصوصية CSS', desc: 'احسب خصوصية محدد CSS بصيغة a-b-c مع شرح كل جزء — وبيدعم :is و:not و:where.',
+      keywords: 'css specificity calculator selector a b c خصوصية محدد حساب',
+      fields: [F('selector', 'محدد CSS (أو قائمة مفصولة بفواصل)', 'text', { wide: true, dir: 'ltr',
+        value: '#header .nav a:hover', placeholder: 'ul li.active, #main > p::first-line' })],
+      run: function (v) {
+        var r = cssSpecificity(v.selector);
+        var lines = [];
+        r.results.forEach(function (res, idx) {
+          if (idx) lines.push('');
+          lines.push(res.selector + '  ←  الخصوصية: ' + res.a + '-' + res.b + '-' + res.c +
+            '  (معرّفات ' + res.a + '، كلاسات وخصائص ' + res.b + '، عناصر ' + res.c + ')');
+          res.parts.forEach(function (part) {
+            lines.push('  «' + part.token + '» ' + part.kind + ' (+' + part.adds.join('-') + ')');
+          });
+        });
+        return { text: lines.join('\n'),
+          note: 'المقارنة بالترتيب: a الأول، وبعده b، وبعده c — والأعلى يكسب. الحساب مبسّط: الستايل المباشر (inline) و!important بره الحساب، و:nth-child(of …) بيتحسب كلاس زائف بس.' };
+      } },
     /*__MORE_TOOLS__*/
   ];
 
   return { cat: 'dev', TOOLS: TOOLS, logic: {
     jsonFormat, jsonToCsv, csvToJson, base64Encode, base64Decode, urlEncode, urlDecode, htmlEntitiesEncode, htmlEntitiesDecode, jwtDecode, regexTest, devCap, parseCron, cronExplain, cronFormatDate, sqlFormat, xmlFormat, jsonPathQuery, hashText, ipSubnet, chmodConvert, chmodDescribeDigit, httpStatusInfo, mimeLookup, userAgentParse, queryStringParse, markdownTable, htmlToText, cssFormat
     , curlToFetch, gitignoreGenerate, passwordStrength, arabicFakeData, readmeGenerate, cssUnitConvert, jsonSchemaCheck, metaTagsGenerate, duplicateUrlCheck, envConvert, semverCompare, cronBuild, regexEscape, jsonDiff, jsonFlatten, jsonUnflatten, typescriptFromJson, robotsTxtGenerate, sitemapGenerate
+    , mockApiJsonGenerate, regexExplain, htmlToJsx, cssToTailwindApprox,
+    dockerComposeGenerate, sqlToJsonSchema, uuidV7Generate, ulidGenerate,
+    uuidV7UlidGenerate, graphqlFormat, jwtBuild, cssVariablesExtract, urlParse,
+    gitCommitMessageBuild, nginxConfigGenerate, markdownToHtml, xmlToJson,
+    csvToSqlInsert, httpHeadersAnalyze, cssSpecificity
     /*__MORE_LOGIC_EXPORT__*/
   } };
 });

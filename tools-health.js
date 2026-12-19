@@ -226,6 +226,279 @@
     var m = Math.floor(s / 60), rest = s % 60;
     return (m < 10 ? '0' : '') + m + ':' + (rest < 10 ? '0' : '') + rest;
   }
+  /* ---- tools300 health: sleep cycles / food / breathing / caffeine / steps-distance ---- */
+  function sleepCycleCalc(mode, timeText, fallAsleepMinutes) {
+    if (mode !== 'wake' && mode !== 'sleep') err('اختر: عايز تصحى الساعة كام، ولا هتنام الساعة كام؟');
+    var target = hParseTime(timeText, mode === 'wake' ? 'وقت الاستيقاظ' : 'وقت النوم');
+    var latency = Math.round(hRange(hOptNum(fallAsleepMinutes, 'دقايق الدخول في النوم', 14), 0, 120,
+      'دقايق الدخول في النوم لازم تكون بين 0 و120 دقيقة.'));
+    var labels = { 6: 'نوم طويل (الهدف المعتاد لمعظم البالغين)', 5: 'نوم كافٍ لمعظم الناس', 4: 'نوم قصير شوية', 3: 'نوم قليل — للطوارئ بس' };
+    var options = [6, 5, 4, 3].map(function (cycles) {
+      var sleepMinutes = cycles * 90;
+      var moment = mode === 'wake'
+        ? target - sleepMinutes - latency
+        : target + latency + sleepMinutes;
+      var formatted = hFormatTime(moment);
+      return {
+        cycles: cycles, sleepMinutes: sleepMinutes, sleepHours: sleepMinutes / 60,
+        totalInBedMinutes: sleepMinutes + latency,
+        time: formatted.time, dayOffset: formatted.dayOffset, label: labels[cycles]
+      };
+    });
+    return { mode: mode, latencyMinutes: latency, cycleMinutes: 90, options: options };
+  }
+
+  /* Indicative kcal per 100 g — common reference values, declared as
+     rough guidance in the tool; actual values vary with recipe/preparation. */
+  var FOOD_CALORIES = {
+    'rice-cooked': { label: 'أرز أبيض مطبوخ', kcalPer100g: 130, servingGrams: 180, servingLabel: 'طبق متوسط (180 جم)' },
+    'pasta-cooked': { label: 'مكرونة مطبوخة', kcalPer100g: 158, servingGrams: 180, servingLabel: 'طبق متوسط (180 جم)' },
+    'baladi-bread': { label: 'عيش بلدي', kcalPer100g: 265, servingGrams: 60, servingLabel: 'رغيف صغير (60 جم)' },
+    'foul': { label: 'فول مدمس (من غير زيت كتير)', kcalPer100g: 110, servingGrams: 200, servingLabel: 'طبق (200 جم)' },
+    'taameya': { label: 'طعمية / فلافل مقلية', kcalPer100g: 333, servingGrams: 50, servingLabel: 'قرصين كبار (50 جم)' },
+    'egg-boiled': { label: 'بيض مسلوق', kcalPer100g: 155, servingGrams: 50, servingLabel: 'بيضة كبيرة (50 جم)' },
+    'chicken-breast': { label: 'صدور دجاج مشوية', kcalPer100g: 165, servingGrams: 150, servingLabel: 'صدر متوسط (150 جم)' },
+    'beef-grilled': { label: 'لحم بقري مشوي (قليل الدهن)', kcalPer100g: 250, servingGrams: 150, servingLabel: 'قطعة متوسطة (150 جم)' },
+    'fish-grilled': { label: 'سمك مشوي', kcalPer100g: 128, servingGrams: 180, servingLabel: 'سمكة متوسطة (180 جم)' },
+    'french-fries': { label: 'بطاطس مقلية', kcalPer100g: 312, servingGrams: 120, servingLabel: 'طبق صغير (120 جم)' },
+    'cottage-cheese': { label: 'جبن قريش', kcalPer100g: 98, servingGrams: 100, servingLabel: 'قطعة (100 جم)' },
+    'yogurt': { label: 'زبادي سادة', kcalPer100g: 59, servingGrams: 170, servingLabel: 'علبة (170 جم)' },
+    'milk-whole': { label: 'لبن كامل الدسم', kcalPer100g: 61, servingGrams: 240, servingLabel: 'كوب (240 مل)' },
+    'lentils-cooked': { label: 'عدس مطبوخ', kcalPer100g: 116, servingGrams: 200, servingLabel: 'طبق شوربة (200 جم)' },
+    'dates': { label: 'تمر', kcalPer100g: 282, servingGrams: 72, servingLabel: '3 تمرات كبار (72 جم)' },
+    'banana': { label: 'موز', kcalPer100g: 89, servingGrams: 118, servingLabel: 'موزة متوسطة (118 جم)' },
+    'apple': { label: 'تفاح', kcalPer100g: 52, servingGrams: 182, servingLabel: 'تفاحة متوسطة (182 جم)' },
+    'orange': { label: 'برتقال', kcalPer100g: 47, servingGrams: 131, servingLabel: 'برتقالة متوسطة (131 جم)' }
+  };
+  function foodCaloriesCalc(foodId, amount, unit) {
+    var food = FOOD_CALORIES[foodId];
+    if (!food) err('اختر أكلة من القائمة.');
+    var a = hRange(hNum(amount, 'الكمية'), 0.01, 100000, 'الكمية لازم تكون أكبر من صفر.');
+    if (unit !== 'grams' && unit !== 'servings') err('اختر وحدة الكمية: جرام أو حصة.');
+    var grams = unit === 'grams' ? a : a * food.servingGrams;
+    if (grams > 10000) err('الكمية دي أكبر من 10 كيلو — راجع الرقم.');
+    return {
+      foodId: foodId, label: food.label,
+      kcalPer100g: food.kcalPer100g, servingGrams: food.servingGrams, servingLabel: food.servingLabel,
+      amount: a, unit: unit, grams: grams,
+      servings: grams / food.servingGrams,
+      calories: grams * food.kcalPer100g / 100
+    };
+  }
+
+  var BREATHING_PATTERNS = {
+    box: { label: 'تنفس الصندوق Box (4-4-4-4)', phases: [
+      { type: 'inhale', label: 'شهيق', seconds: 4 },
+      { type: 'hold', label: 'احبس النفس', seconds: 4 },
+      { type: 'exhale', label: 'زفير', seconds: 4 },
+      { type: 'hold', label: 'احبس النفس', seconds: 4 }
+    ] },
+    '478': { label: '4-7-8 (شهيق 4، حبس 7، زفير 8)', phases: [
+      { type: 'inhale', label: 'شهيق', seconds: 4 },
+      { type: 'hold', label: 'احبس النفس', seconds: 7 },
+      { type: 'exhale', label: 'زفير ببطء', seconds: 8 }
+    ] },
+    calm: { label: 'هادئ (شهيق 4، زفير 6)', phases: [
+      { type: 'inhale', label: 'شهيق', seconds: 4 },
+      { type: 'exhale', label: 'زفير ببطء', seconds: 6 }
+    ] }
+  };
+  function breathingPlan(pattern, rounds) {
+    var p = BREATHING_PATTERNS[pattern];
+    if (!p) err('اختر نمط التنفس: صندوق Box أو 4-7-8 أو هادئ.');
+    var count = Math.round(hRange(hNum(rounds, 'عدد الجولات'), 1, 100, 'عدد الجولات لازم يكون بين جولة و100 جولة.'));
+    var phases = [];
+    for (var r = 1; r <= count; r++) {
+      p.phases.forEach(function (phase) {
+        phases.push({ type: phase.type, label: phase.label, round: r, seconds: phase.seconds });
+      });
+    }
+    var totalSeconds = phases.reduce(function (s, x) { return s + x.seconds; }, 0);
+    if (totalSeconds > 1800) err('إجمالي الجلسة أطول من 30 دقيقة — قلّل عدد الجولات.');
+    return {
+      pattern: pattern, patternLabel: p.label, rounds: count,
+      phasesPerRound: p.phases, phases: phases,
+      roundSeconds: p.phases.reduce(function (s, x) { return s + x.seconds; }, 0),
+      totalSeconds: totalSeconds
+    };
+  }
+
+  /* Indicative caffeine mg per typical serving — declared approximate. */
+  var CAFFEINE_DRINKS = {
+    'turkish-coffee': { label: 'قهوة تركي (فنجان)', mgPerServing: 60, servingLabel: 'فنجان حوالي 60 مل' },
+    'espresso': { label: 'إسبريسو (شوت)', mgPerServing: 63, servingLabel: 'شوت 30 مل' },
+    'filter-coffee': { label: 'قهوة مفلترة / أمريكانو (كوب)', mgPerServing: 95, servingLabel: 'كوب حوالي 240 مل' },
+    'black-tea': { label: 'شاي أسود (كوب)', mgPerServing: 47, servingLabel: 'كوب حوالي 240 مل' },
+    'green-tea': { label: 'شاي أخضر (كوب)', mgPerServing: 28, servingLabel: 'كوب حوالي 240 مل' },
+    'cola': { label: 'كولا (علبة)', mgPerServing: 34, servingLabel: 'علبة 330 مل' },
+    'energy-drink': { label: 'مشروب طاقة (علبة صغيرة)', mgPerServing: 80, servingLabel: 'علبة 250 مل' },
+    'hot-chocolate': { label: 'هوت شوكلت / كاكاو (كوب)', mgPerServing: 9, servingLabel: 'كوب حوالي 240 مل' }
+  };
+  var CAFFEINE_DAILY_GUIDE_MG = 400;
+  function caffeineCalc(drinkId, servings, otherMg) {
+    var drink = CAFFEINE_DRINKS[drinkId];
+    if (!drink) err('اختر مشروبًا من القائمة.');
+    var count = hRange(hNum(servings, 'عدد الأكواب أو الحصص'), 0.1, 50, 'عدد الحصص لازم يكون بين 0.1 و50.');
+    var other = hRange(hOptNum(otherMg, 'كافيين تاني النهارده بالمجم', 0), 0, 5000,
+      'الكافيين التاني لازم يكون بين 0 و5,000 مجم.');
+    var fromDrink = drink.mgPerServing * count;
+    var total = fromDrink + other;
+    var percent = total / CAFFEINE_DAILY_GUIDE_MG * 100;
+    var level = total <= 200 ? 'في النطاق المعتدل لمعظم البالغين'
+      : total <= CAFFEINE_DAILY_GUIDE_MG ? 'قرب الحد الإرشادي اليومي الشائع'
+      : 'عدّى الحد الإرشادي اليومي الشائع (400 مجم)';
+    return {
+      drinkId: drinkId, label: drink.label, servingLabel: drink.servingLabel,
+      mgPerServing: drink.mgPerServing, servings: count,
+      fromDrinkMg: fromDrink, otherMg: other, totalMg: total,
+      dailyGuideMg: CAFFEINE_DAILY_GUIDE_MG, percentOfGuide: percent,
+      remainingMg: Math.max(0, CAFFEINE_DAILY_GUIDE_MG - total),
+      overGuideMg: Math.max(0, total - CAFFEINE_DAILY_GUIDE_MG), level: level
+    };
+  }
+
+  function stepsDistanceConvert(mode, steps, distanceKm, strideCm) {
+    if (mode !== 'steps-to-distance' && mode !== 'distance-to-steps') {
+      err('اختر اتجاه التحويل: من خطوات لمسافة، أو من مسافة لخطوات.');
+    }
+    var usedDefaultStride = strideCm == null || String(strideCm).trim() === '';
+    var stride = usedDefaultStride ? 76.2
+      : hRange(hNum(strideCm, 'طول الخطوة بالسم'), 30, 150, 'طول الخطوة لازم يكون بين 30 و150 سم.');
+    var strideMeters = stride / 100;
+    var stepCount, km;
+    if (mode === 'steps-to-distance') {
+      stepCount = Math.round(hRange(hNum(steps, 'عدد الخطوات'), 1, 500000,
+        'عدد الخطوات لازم يكون بين خطوة و500,000 خطوة.'));
+      km = stepCount * strideMeters / 1000;
+    } else {
+      km = hRange(hNum(distanceKm, 'المسافة بالكيلومتر'), 0.01, 1000,
+        'المسافة لازم تكون بين 0.01 و1,000 كم.');
+      stepCount = Math.round(km * 1000 / strideMeters);
+    }
+    return {
+      mode: mode, steps: stepCount, distanceKm: km, distanceMeters: km * 1000,
+      distanceMiles: km * 0.621371192,
+      strideCm: stride, usedDefaultStride: usedDefaultStride,
+      stepsPerKm: 1000 / strideMeters
+    };
+  }
+  /* ---- tools300 health: protein / macros / 1RM / running pace ---- */
+  var PROTEIN_GOALS = {
+    sedentary: { low: 0.8, high: 1.0, label: 'قليل الحركة — الحفاظ على الصحة العامة' },
+    active: { low: 1.2, high: 1.6, label: 'نشيط — تمرين منتظم' },
+    muscle: { low: 1.6, high: 2.2, label: 'بناء عضلات مع تمرين مقاومة' },
+    'fat-loss': { low: 1.6, high: 2.4, label: 'خسارة دهون مع الحفاظ على العضلات' }
+  };
+  function proteinIntakeCalc(weightKg, goal) {
+    var w = hRange(hNum(weightKg, 'الوزن بالكيلو'), 30, 300, 'الوزن لازم يكون بين 30 و300 كيلو.');
+    var g = PROTEIN_GOALS[goal];
+    if (!g) err('اختر هدفك: قليل الحركة، نشيط، بناء عضلات، أو خسارة دهون.');
+    return {
+      weightKg: w, goal: goal, goalLabel: g.label,
+      gramsPerKgLow: g.low, gramsPerKgHigh: g.high,
+      lowGrams: w * g.low, highGrams: w * g.high,
+      targetGrams: w * (g.low + g.high) / 2
+    };
+  }
+
+  var MACRO_PRESETS = {
+    balanced: { protein: 30, carbs: 40, fat: 30, label: 'متوازن (بروتين 30% / كربوهيدرات 40% / دهون 30%)' },
+    'high-protein': { protein: 40, carbs: 30, fat: 30, label: 'عالي البروتين (40% / 30% / 30%)' },
+    'low-carb': { protein: 30, carbs: 20, fat: 50, label: 'قليل الكربوهيدرات (30% / 20% / 50%)' },
+    keto: { protein: 20, carbs: 5, fat: 75, label: 'كيتو (20% / 5% / 75%)' }
+  };
+  function macroSplitCalc(calories, preset, proteinPct, carbsPct, fatPct) {
+    var kcal = hRange(hNum(calories, 'السعرات اليومية'), 800, 10000,
+      'السعرات اليومية لازم تكون بين 800 و10,000 سعرة.');
+    var pct, label;
+    if (preset === 'custom') {
+      pct = {
+        protein: hRange(hNum(proteinPct, 'نسبة البروتين %'), 0, 100, 'نسبة البروتين لازم تكون بين 0 و100%.'),
+        carbs: hRange(hNum(carbsPct, 'نسبة الكربوهيدرات %'), 0, 100, 'نسبة الكربوهيدرات لازم تكون بين 0 و100%.'),
+        fat: hRange(hNum(fatPct, 'نسبة الدهون %'), 0, 100, 'نسبة الدهون لازم تكون بين 0 و100%.')
+      };
+      var sum = pct.protein + pct.carbs + pct.fat;
+      if (Math.abs(sum - 100) > 0.5) {
+        err('مجموع النسب لازم يكون 100% — المجموع الحالي ' + fmt(sum, 1) + '%.');
+      }
+      label = 'نسب مخصصة منك';
+    } else {
+      var p = MACRO_PRESETS[preset];
+      if (!p) err('اختر توزيعًا جاهزًا أو «نسب مخصصة».');
+      pct = { protein: p.protein, carbs: p.carbs, fat: p.fat };
+      label = p.label;
+    }
+    function part(percent, kcalPerGram) {
+      var partKcal = kcal * percent / 100;
+      return { percent: percent, calories: partKcal, grams: partKcal / kcalPerGram };
+    }
+    return {
+      calories: kcal, preset: preset, presetLabel: label,
+      protein: part(pct.protein, 4),
+      carbs: part(pct.carbs, 4),
+      fat: part(pct.fat, 9)
+    };
+  }
+
+  function oneRepMaxCalc(weightKg, reps) {
+    var w = hRange(hNum(weightKg, 'الوزن بالكيلو'), 0.5, 1000, 'الوزن لازم يكون بين 0.5 و1,000 كيلو.');
+    var r = Math.round(hRange(hNum(reps, 'عدد التكرارات'), 1, 30, 'عدد التكرارات لازم يكون بين 1 و30.'));
+    var epley = r === 1 ? w : w * (1 + r / 30);
+    var brzycki = r === 1 ? w : r < 37 ? w * 36 / (37 - r) : null;
+    var percents = [95, 90, 85, 80, 75, 70, 65, 60, 50];
+    var table = percents.map(function (pct) {
+      return {
+        percent: pct, weightKg: epley * pct / 100,
+        estimatedReps: Math.max(1, Math.round(30 * (100 / pct - 1)))
+      };
+    });
+    return {
+      weightKg: w, reps: r, oneRepMax: epley, brzycki: brzycki,
+      table: table, lowConfidence: r > 10
+    };
+  }
+
+  function hFormatDuration(totalSeconds) {
+    var s = Math.round(totalSeconds);
+    var h = Math.floor(s / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    var sec = s % 60;
+    var mm = h > 0 ? (m < 10 ? '0' : '') + m : String(m);
+    return (h > 0 ? h + ':' : '') + mm + ':' + (sec < 10 ? '0' : '') + sec;
+  }
+  function runningPaceCalc(distanceKm, hours, minutes, seconds) {
+    var dist = hRange(hNum(distanceKm, 'المسافة بالكيلومتر'), 0.1, 500,
+      'المسافة لازم تكون بين 0.1 و500 كم.');
+    var h = Math.round(hRange(hOptNum(hours, 'الساعات', 0), 0, 100, 'الساعات لازم تكون بين 0 و100.'));
+    var m = Math.round(hRange(hOptNum(minutes, 'الدقايق', 0), 0, 59, 'الدقايق لازم تكون بين 0 و59.'));
+    var s = Math.round(hRange(hOptNum(seconds, 'الثواني', 0), 0, 59, 'الثواني لازم تكون بين 0 و59.'));
+    var totalSeconds = h * 3600 + m * 60 + s;
+    if (totalSeconds <= 0) err('اكتب وقت الجري — ساعات أو دقايق أو ثواني أكبر من صفر.');
+    var paceSecPerKm = totalSeconds / dist;
+    var speedKmh = dist / (totalSeconds / 3600);
+    if (speedKmh > 35) err('السرعة دي أسرع من أبطال العالم — راجع المسافة والوقت.');
+    if (speedKmh < 2) err('السرعة دي أبطأ من المشي الهادئ — راجع المسافة والوقت (المسافة بالكيلومتر).');
+    /* Riegel prediction: T2 = T1 × (D2/D1)^1.06 — rough, declared */
+    var targets = [
+      { label: '5 كم', km: 5 }, { label: '10 كم', km: 10 },
+      { label: 'نصف ماراثون (21.1 كم)', km: 21.0975 },
+      { label: 'ماراثون (42.2 كم)', km: 42.195 }
+    ];
+    var predictions = targets.map(function (t) {
+      var predicted = totalSeconds * Math.pow(t.km / dist, 1.06);
+      return {
+        label: t.label, km: t.km, seconds: predicted,
+        timeText: hFormatDuration(predicted),
+        paceText: hFormatDuration(predicted / t.km)
+      };
+    });
+    return {
+      distanceKm: dist, totalSeconds: totalSeconds, timeText: hFormatDuration(totalSeconds),
+      paceSecPerKm: paceSecPerKm, paceText: hFormatDuration(paceSecPerKm),
+      pacePerMileText: hFormatDuration(paceSecPerKm * 1.609344),
+      speedKmh: speedKmh, predictions: predictions
+    };
+  }
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -525,11 +798,321 @@
         render();
         ctx.setResult({ text: summaryText('المؤقّت جاهز — اضغط «ابدأ» لما تكون مستعد.') });
       } },
+    { id: 'sleep-cycle-calculator', cat: 'health', name: 'حاسبة دورات النوم',
+      desc: 'مواعيد نوم أو استيقاظ مقترحة على دورات نوم 90 دقيقة تقريبية، من 3 لـ6 دورات. حساب تقريبي إرشادي، مش نصيحة طبية.',
+      keywords: 'sleep cycle calculator 90 minutes wake up bedtime دورات نوم مواعيد استيقاظ نوم تسعين دقيقة',
+      fields: [SEL('mode', 'عايز تحسب إيه؟', [OPT('wake', 'هصحى الساعة… نام إمتى؟'), OPT('sleep', 'هنام الساعة… أصحى إمتى؟')], 'wake'),
+        F('time', 'الوقت المستهدف', 'time', { value: '06:30' }),
+        F('latency', 'دقايق الدخول في النوم', 'number', { value: 14, min: 0, max: 120 })],
+      run: function (v) {
+        var r = sleepCycleCalc(v.mode, v.time, v.latency);
+        var dayLabel = function (offset) {
+          return offset === 0 ? '' : offset < 0 ? ' (اليوم اللي قبله)' : ' (اليوم اللي بعده)';
+        };
+        var lines = [r.mode === 'wake' ? 'نام في واحد من المواعيد دي واصحى في آخر دورة:' : 'اصحى في واحد من المواعيد دي في آخر دورة:'];
+        r.options.forEach(function (o) {
+          lines.push(o.time + dayLabel(o.dayOffset) + ' — ' + o.cycles + ' دورات (' +
+            fmt(o.sleepHours, 1) + ' ساعة نوم) — ' + o.label);
+        });
+        lines.push('محسوب على دورة تقريبية 90 دقيقة و' + r.latencyMinutes + ' دقيقة دخول في النوم.');
+        return { text: lines.join('\n'),
+          note: 'مدة دورة النوم الحقيقية بتختلف من شخص للتاني (حوالي 80–110 دقائق)، فدي مواعيد مقترحة تقريبية مش قاعدة ثابتة. ' + HEALTH_NOTE };
+      } },
+    { id: 'food-calories-reference', cat: 'health', name: 'مرجع سعرات أكلات شائعة',
+      desc: 'سعرات أكلات شائعة بقيم إرشادية تقريبية لكل 100 جرام أو للحصة المعتادة. حساب تقريبي إرشادي، مش نصيحة طبية.',
+      keywords: 'food calories reference kcal egyptian food سعرات اكل اكلات فول طعمية ارز مرجع حرارية',
+      fields: [SEL('food', 'الأكلة', Object.keys(FOOD_CALORIES).map(function (id) {
+          return OPT(id, FOOD_CALORIES[id].label);
+        }), 'rice-cooked'),
+        F('amount', 'الكمية', 'number', { value: 1, step: 'any' }),
+        SEL('unit', 'وحدة الكمية', [OPT('servings', 'حصة معتادة'), OPT('grams', 'جرام')], 'servings')],
+      run: function (v) {
+        var r = foodCaloriesCalc(v.food, v.amount, v.unit);
+        return { text: r.label + ': حوالي ' + fmt(r.calories, 0) + ' سعرة\n' +
+          '------------------------\n' +
+          'الكمية: ' + fmt(r.grams, 0) + ' جم (حوالي ' + fmt(r.servings, 2).replace(/\.?0+$/, '') + ' حصة)\n' +
+          'الحصة المعتادة: ' + r.servingLabel + ' = حوالي ' + fmt(r.servingGrams * r.kcalPer100g / 100, 0) + ' سعرة\n' +
+          'القيمة المرجعية: ' + fmt(r.kcalPer100g, 0) + ' سعرة لكل 100 جم',
+          note: 'القيم دي إرشادية تقريبية من جداول سعرات شائعة، وبتتغير جامد بطريقة التحضير وكمية الزيت والسمن والسكر. ' + HEALTH_NOTE };
+      } },
+    { id: 'breathing-timer', cat: 'health', name: 'مؤقّت تنفس مهدئ',
+      desc: 'جلسة تنفس موجّهة بأنماط Box و4-7-8 والهادئ — بيبدأ بس لما تضغط بدء. حساب تقريبي إرشادي، مش نصيحة طبية.',
+      keywords: 'breathing timer box breathing 4-7-8 calm relax مؤقت تنفس تهدئة استرخاء شهيق زفير',
+      fields: [SEL('pattern', 'نمط التنفس', [
+          OPT('box', 'تنفس الصندوق Box (4-4-4-4)'),
+          OPT('478', '4-7-8 (شهيق 4، حبس 7، زفير 8)'),
+          OPT('calm', 'هادئ (شهيق 4، زفير 6)')], 'box'),
+        F('rounds', 'عدد الجولات', 'number', { value: 6, min: 1, max: 100 })],
+      customRun: function (ctx, v) {
+        var state = ctx.__aiboxBreathingTimer;
+        if (!state) {
+          state = ctx.__aiboxBreathingTimer = {
+            intervalId: null, cleanupRegistered: false,
+            plan: null, phaseIndex: 0, remaining: 0, endAt: 0, running: false, done: false
+          };
+        }
+        function stopInterval() {
+          if (state.intervalId != null) { clearInterval(state.intervalId); state.intervalId = null; }
+          state.running = false;
+        }
+        if (!state.cleanupRegistered) {
+          state.cleanupRegistered = true;
+          ctx.onCleanup(stopInterval);
+        }
+        /* inputs changed: rebuild stopped — never auto-start */
+        stopInterval();
+        while (ctx.previewEl.firstChild) ctx.previewEl.removeChild(ctx.previewEl.firstChild);
+        var plan;
+        try {
+          plan = breathingPlan(v.pattern, v.rounds);
+        } catch (e) {
+          state.plan = null;
+          ctx.setResult({ text: '' });
+          ctx.showError(e.message);
+          return;
+        }
+        state.plan = plan;
+        state.phaseIndex = 0;
+        state.remaining = plan.phases[0].seconds;
+        state.done = false;
+
+        var box = ctx.el('div', 'tools-preview');
+        box.style.textAlign = 'center';
+        box.style.padding = '18px 12px';
+        box.style.borderRadius = '14px';
+        var phaseEl = ctx.el('div', null, '');
+        phaseEl.style.fontSize = '24px';
+        phaseEl.style.fontWeight = '800';
+        phaseEl.setAttribute('aria-live', 'polite');
+        var clockEl = ctx.el('div', null, '');
+        clockEl.style.fontSize = '56px';
+        clockEl.style.fontWeight = '800';
+        clockEl.style.lineHeight = '1.15';
+        clockEl.style.direction = 'ltr';
+        var roundEl = ctx.el('div', null, '');
+        var controls = ctx.el('div', null, '');
+        controls.style.display = 'flex';
+        controls.style.gap = '8px';
+        controls.style.justifyContent = 'center';
+        controls.style.marginTop = '12px';
+        controls.style.flexWrap = 'wrap';
+        var toggleBtn = ctx.el('button', 'btn', 'ابدأ');
+        toggleBtn.type = 'button';
+        var resetBtn = ctx.el('button', 'btn btn-ghost', 'إعادة من الأول');
+        resetBtn.type = 'button';
+        controls.appendChild(toggleBtn);
+        controls.appendChild(resetBtn);
+        box.appendChild(phaseEl);
+        box.appendChild(clockEl);
+        box.appendChild(roundEl);
+        box.appendChild(controls);
+        ctx.previewEl.appendChild(box);
+
+        function summaryText(status) {
+          return status + '\n' +
+            'النمط: ' + plan.patternLabel + ' — ' + plan.rounds + ' جولات × ' + plan.roundSeconds + ' ثانية' +
+            '\nإجمالي الجلسة: ' + hClock(plan.totalSeconds) +
+            '\nلو حسيت بدوخة وقّف وارجع لتنفسك الطبيعي. ' + HEALTH_NOTE;
+        }
+        function render() {
+          var phase = plan.phases[state.phaseIndex];
+          if (state.done) {
+            box.style.background = '#14532d';
+            box.style.color = '#ffffff';
+            phaseEl.textContent = 'خلصت الجلسة — خد نفسك براحتك';
+            clockEl.textContent = '00:00';
+            roundEl.textContent = 'كملت ' + plan.rounds + ' جولات';
+            toggleBtn.textContent = 'ابدأ من جديد';
+            return;
+          }
+          box.style.background = phase.type === 'inhale' ? '#0b6e4f'
+            : phase.type === 'exhale' ? '#1d4ed8' : '#b45309';
+          box.style.color = '#ffffff';
+          phaseEl.textContent = (state.running ? '' : 'جاهز — ') + phase.label;
+          clockEl.textContent = hClock(state.remaining);
+          roundEl.textContent = 'الجولة ' + phase.round + ' من ' + plan.rounds;
+          toggleBtn.textContent = state.running ? 'إيقاف مؤقت'
+            : (state.phaseIndex === 0 && state.remaining === phase.seconds ? 'ابدأ' : 'كمّل');
+        }
+        function alertPhase() {
+          try { if (navigator.vibrate) navigator.vibrate(120); } catch (e) { /* visual alert only */ }
+        }
+        function finish() {
+          stopInterval();
+          state.done = true;
+          state.remaining = 0;
+          alertPhase();
+          render();
+          ctx.setResult({ text: summaryText('الجلسة خلصت — كملت كل الجولات.') });
+        }
+        function tick() {
+          state.remaining = Math.max(0, (state.endAt - Date.now()) / 1000);
+          if (state.remaining > 0) { render(); return; }
+          if (state.phaseIndex >= plan.phases.length - 1) { finish(); return; }
+          state.phaseIndex += 1;
+          state.remaining = plan.phases[state.phaseIndex].seconds;
+          state.endAt = Date.now() + state.remaining * 1000;
+          alertPhase();
+          render();
+          ctx.setResult({ text: summaryText('دلوقتي: ' + plan.phases[state.phaseIndex].label +
+            ' — الجولة ' + plan.phases[state.phaseIndex].round + ' من ' + plan.rounds + '.') });
+        }
+        function start() {
+          if (state.done) {
+            state.done = false;
+            state.phaseIndex = 0;
+            state.remaining = plan.phases[0].seconds;
+          }
+          state.endAt = Date.now() + state.remaining * 1000;
+          state.running = true;
+          state.intervalId = setInterval(tick, 200);
+          render();
+          ctx.setResult({ text: summaryText('المؤقّت شغال — ' + plan.phases[state.phaseIndex].label +
+            '، الجولة ' + plan.phases[state.phaseIndex].round + ' من ' + plan.rounds + '.') });
+        }
+        function pause() {
+          state.remaining = Math.max(0, (state.endAt - Date.now()) / 1000);
+          stopInterval();
+          render();
+          ctx.setResult({ text: summaryText('المؤقّت واقف مؤقتًا عند ' + hClock(state.remaining) + '.') });
+        }
+        toggleBtn.addEventListener('click', function () {
+          if (state.running) pause(); else start();
+        });
+        resetBtn.addEventListener('click', function () {
+          stopInterval();
+          state.done = false;
+          state.phaseIndex = 0;
+          state.remaining = plan.phases[0].seconds;
+          render();
+          ctx.setResult({ text: summaryText('المؤقّت جاهز — اقعد مرتاح واضغط «ابدأ».') });
+        });
+        render();
+        ctx.setResult({ text: summaryText('المؤقّت جاهز — اقعد مرتاح واضغط «ابدأ».') });
+      } },
+    { id: 'caffeine-calculator', cat: 'health', name: 'حاسبة الكافيين اليومي',
+      desc: 'كافيين مشروبات شائعة بقيم تقريبية ومقارنته بالحد الإرشادي اليومي الشائع للبالغين. حساب تقريبي إرشادي، مش نصيحة طبية.',
+      keywords: 'caffeine calculator coffee tea mg daily limit كافيين قهوة شاي حد يومي مجم',
+      fields: [SEL('drink', 'المشروب', Object.keys(CAFFEINE_DRINKS).map(function (id) {
+          return OPT(id, CAFFEINE_DRINKS[id].label);
+        }), 'turkish-coffee'),
+        F('servings', 'عدد الحصص', 'number', { value: 2, step: 'any' }),
+        F('otherMg', 'كافيين تاني خدته النهارده بالمجم (اختياري)', 'number', { value: 0, step: 'any' })],
+      run: function (v) {
+        var r = caffeineCalc(v.drink, v.servings, v.otherMg);
+        return { text: r.label + ' × ' + fmt(r.servings) + ': حوالي ' + fmt(r.fromDrinkMg, 0) + ' مجم كافيين\n' +
+          (r.otherMg > 0 ? 'كافيين تاني النهارده: +' + fmt(r.otherMg, 0) + ' مجم\n' : '') +
+          'إجمالي اليوم التقديري: ' + fmt(r.totalMg, 0) + ' مجم — ' + fmt(r.percentOfGuide, 0) + '% من الحد الإرشادي الشائع (' + fmt(r.dailyGuideMg, 0) + ' مجم)\n' +
+          r.level + (r.overGuideMg > 0 ? ' بزيادة حوالي ' + fmt(r.overGuideMg, 0) + ' مجم' :
+            ' — فاضل حوالي ' + fmt(r.remainingMg, 0) + ' مجم لحد الحد الإرشادي'),
+          note: 'قيم الكافيين تقريبية وبتختلف بنوع البن والتحضير وحجم الكوب. حد 400 مجم إرشادي عام للبالغين الأصحاء، ومش مناسب لكل الناس — الحوامل ومرضى القلب والضغط يراجعوا طبيب. ' + HEALTH_NOTE };
+      } },
+    { id: 'steps-distance-converter', cat: 'health', name: 'محول الخطوات والمسافة',
+      desc: 'حوّل خطواتك لمسافة أو مسافة لعدد خطوات بطول خطوتك. حساب تقريبي إرشادي، مش نصيحة طبية.',
+      keywords: 'steps distance converter stride km خطوات مسافة طول خطوة تحويل مشي',
+      fields: [SEL('mode', 'اتجاه التحويل', [
+          OPT('steps-to-distance', 'خطوات ← مسافة'),
+          OPT('distance-to-steps', 'مسافة ← خطوات')], 'steps-to-distance'),
+        F('steps', 'عدد الخطوات (للاتجاه الأول)', 'number', { value: 10000, min: 1 }),
+        F('distanceKm', 'المسافة بالكيلومتر (للاتجاه التاني)', 'number', { value: 5, step: 'any' }),
+        F('strideCm', 'طول خطوتك بالسم (اختياري)', 'number', { step: 'any', placeholder: 'الافتراضي 76.2 سم' })],
+      run: function (v) {
+        var r = stepsDistanceConvert(v.mode, v.steps, v.distanceKm, v.strideCm);
+        return { text: fmt(r.steps, 0) + ' خطوة ≈ ' + fmt(r.distanceKm) + ' كم (' +
+          fmt(r.distanceMeters, 0) + ' متر — ' + fmt(r.distanceMiles) + ' ميل)\n' +
+          'طول الخطوة المستخدم: ' + fmt(r.strideCm, 1) + ' سم' +
+          (r.usedDefaultStride ? ' (افتراضي تقريبي)' : '') +
+          ' — حوالي ' + fmt(r.stepsPerKm, 0) + ' خطوة في الكيلومتر',
+          note: 'طول الخطوة بيختلف بطولك وسرعتك — قيسه بنفسك: امشِ 10 خطوات واقسم المسافة على 10. ' + HEALTH_NOTE };
+      } },
+    { id: 'protein-intake-calculator', cat: 'health', name: 'حاسبة البروتين اليومي',
+      desc: 'بروتينك اليومي التقريبي بالجرام حسب وزنك وهدفك. حساب تقريبي إرشادي، مش نصيحة طبية.',
+      keywords: 'protein intake calculator grams goal muscle بروتين يومي جرام وزن هدف عضلات',
+      fields: [F('weight', 'الوزن بالكيلو', 'number', { value: 80, min: 30, max: 300, step: 'any' }),
+        SEL('goal', 'هدفك', [
+          OPT('sedentary', 'قليل الحركة — صحة عامة'),
+          OPT('active', 'نشيط — تمرين منتظم'),
+          OPT('muscle', 'بناء عضلات'),
+          OPT('fat-loss', 'خسارة دهون مع الحفاظ على العضلات')], 'muscle')],
+      run: function (v) {
+        var r = proteinIntakeCalc(v.weight, v.goal);
+        return { text: 'هدفك: ' + r.goalLabel + '\n' +
+          'النطاق التقريبي: ' + fmt(r.gramsPerKgLow, 1) + '–' + fmt(r.gramsPerKgHigh, 1) + ' جم بروتين لكل كيلو من وزنك\n' +
+          '------------------------\n' +
+          'احتياجك اليومي التقريبي: من ' + fmt(r.lowGrams, 0) + ' لـ' + fmt(r.highGrams, 0) + ' جم بروتين\n' +
+          'هدف عملي في النص: حوالي ' + fmt(r.targetGrams, 0) + ' جم/يوم',
+          note: 'النطاقات دي إرشادية شائعة في أدبيات التغذية الرياضية، ومرضى الكلى أو أي حالة صحية لازم يراجعوا طبيب قبل ما يزودوا البروتين. ' + HEALTH_NOTE };
+      } },
+    { id: 'macro-split-calculator', cat: 'health', name: 'حاسبة توزيع الماكروز',
+      desc: 'وزّع سعراتك اليومية على بروتين وكربوهيدرات ودهون بالجرام، بتوزيع جاهز أو نسبك الخاصة. حساب تقريبي إرشادي، مش نصيحة طبية.',
+      keywords: 'macro split calculator protein carbs fat grams ماكروز توزيع بروتين كربوهيدرات دهون سعرات جرام',
+      fields: [F('calories', 'السعرات اليومية', 'number', { value: 2200, step: 'any' }),
+        SEL('preset', 'التوزيع', [
+          OPT('balanced', 'متوازن 30/40/30'),
+          OPT('high-protein', 'عالي البروتين 40/30/30'),
+          OPT('low-carb', 'قليل الكربوهيدرات 30/20/50'),
+          OPT('keto', 'كيتو 20/5/75'),
+          OPT('custom', 'نسب مخصصة (اكتبها تحت)')], 'balanced'),
+        F('proteinPct', 'بروتين % (للمخصص بس)', 'number', { value: 30, step: 'any' }),
+        F('carbsPct', 'كربوهيدرات % (للمخصص بس)', 'number', { value: 40, step: 'any' }),
+        F('fatPct', 'دهون % (للمخصص بس)', 'number', { value: 30, step: 'any' })],
+      run: function (v) {
+        var r = macroSplitCalc(v.calories, v.preset, v.proteinPct, v.carbsPct, v.fatPct);
+        return { text: 'سعراتك: ' + fmt(r.calories, 0) + ' سعرة — ' + r.presetLabel + '\n' +
+          '------------------------\n' +
+          'بروتين: ' + fmt(r.protein.percent, 0) + '% = ' + fmt(r.protein.calories, 0) + ' سعرة = ' + fmt(r.protein.grams, 0) + ' جم\n' +
+          'كربوهيدرات: ' + fmt(r.carbs.percent, 0) + '% = ' + fmt(r.carbs.calories, 0) + ' سعرة = ' + fmt(r.carbs.grams, 0) + ' جم\n' +
+          'دهون: ' + fmt(r.fat.percent, 0) + '% = ' + fmt(r.fat.calories, 0) + ' سعرة = ' + fmt(r.fat.grams, 0) + ' جم',
+          note: 'الحساب على 4 سعرات/جم للبروتين والكربوهيدرات و9 للدهون. التوزيع المناسب بيختلف من شخص للتاني. ' + HEALTH_NOTE };
+      } },
+    { id: 'one-rep-max-calculator', cat: 'health', name: 'حاسبة أقصى وزن لتكرار واحد 1RM',
+      desc: 'قدّر أقصى وزن تقدر ترفعه مرة واحدة بمعادلة Epley التقريبية، مع أوزان نسب التدريب. حساب تقريبي إرشادي، مش نصيحة طبية.',
+      keywords: 'one rep max calculator 1rm epley strength training اقصى وزن تكرار واحد قوة تدريب نسب',
+      fields: [F('weight', 'الوزن اللي رفعته بالكيلو', 'number', { value: 80, step: 'any' }),
+        F('reps', 'عدد التكرارات بالوزن ده', 'number', { value: 5, min: 1, max: 30 })],
+      run: function (v) {
+        var r = oneRepMaxCalc(v.weight, v.reps);
+        var lines = [
+          'أقصى وزن تقديري لتكرار واحد (1RM) بمعادلة Epley: ' + fmt(r.oneRepMax, 1) + ' كيلو',
+          'بمعادلة Brzycki للمقارنة: ' + fmt(r.brzycki, 1) + ' كيلو',
+          '------------------------',
+          'أوزان التدريب التقريبية:'
+        ];
+        r.table.forEach(function (row) {
+          lines.push(fmt(row.percent, 0) + '%: ' + fmt(row.weightKg, 1) + ' كيلو (حوالي ' + row.estimatedReps + ' تكرارات)');
+        });
+        return { text: lines.join('\n'),
+          note: (r.lowConfidence ? 'تنبيه: التكرارات فوق 10 بتخلي التقدير أقل دقة بكتير — جرّب وزن تقيل بتكرارات أقل. ' : '') +
+            'متجرّبش أقصى وزن فعلي من غير إحماء ومراقب (spotter) وتكنيك سليم. ' + HEALTH_NOTE };
+      } },
+    { id: 'running-pace-calculator', cat: 'health', name: 'حاسبة سرعة الجري Pace',
+      desc: 'سرعتك بالدقيقة لكل كيلومتر من مسافة ووقت جريك، مع توقعات تقريبية لمسافات السباقات. حساب تقريبي إرشادي، مش نصيحة طبية.',
+      keywords: 'running pace calculator speed race prediction marathon جري سرعة بيس مسافة وقت ماراثون توقع',
+      fields: [F('distanceKm', 'المسافة بالكيلومتر', 'number', { value: 10, step: 'any' }),
+        F('hours', 'الوقت — ساعات', 'number', { value: 0, min: 0 }),
+        F('minutes', 'الوقت — دقايق', 'number', { value: 50, min: 0, max: 59 }),
+        F('seconds', 'الوقت — ثواني', 'number', { value: 0, min: 0, max: 59 })],
+      run: function (v) {
+        var r = runningPaceCalc(v.distanceKm, v.hours, v.minutes, v.seconds);
+        var lines = [
+          'جريت ' + fmt(r.distanceKm) + ' كم في ' + r.timeText,
+          'السرعة (Pace): ' + r.paceText + ' دقيقة/كم (' + r.pacePerMileText + ' دقيقة/ميل)',
+          'السرعة المتوسطة: ' + fmt(r.speedKmh, 1) + ' كم/ساعة',
+          '------------------------',
+          'توقعات تقريبية بنفس اللياقة (معادلة Riegel):'
+        ];
+        r.predictions.forEach(function (p) {
+          lines.push(p.label + ': ' + p.timeText + ' (بسرعة ' + p.paceText + '/كم)');
+        });
+        return { text: lines.join('\n'),
+          note: 'التوقعات تقريبية وبتفترض تدريب مناسب للمسافة — المسافات الأطول محتاجة إعداد خاص، ومتزودش الحمل فجأة. ' + HEALTH_NOTE };
+      } },
     /*__MORE_TOOLS__*/
   ];
 
   return { cat: 'health', TOOLS: TOOLS, logic: {
     tdeeCalc, idealWeightCalc, dailyWaterCalc, sleepScheduleCalc, targetHeartRateCalc, bodyFatEstimate, stepsCalorieEstimate, workoutIntervalPlan
+, sleepCycleCalc, foodCaloriesCalc, breathingPlan, caffeineCalc, stepsDistanceConvert, proteinIntakeCalc, macroSplitCalc, oneRepMaxCalc, runningPaceCalc
     /*__MORE_LOGIC_EXPORT__*/
   } };
 });

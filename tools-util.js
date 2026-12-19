@@ -1186,6 +1186,518 @@ function barcodeCode39(text, opts) {
   return { svg: svg, text: s, payload: payload, encoded: encoded,
     checksumChar: checksumChar, width: width, height: totalHeight };
 }
+/* ---- tools300 util: hijri age / countdown / seeded random / bill / fuel stops / coords ---- */
+function ut3OptNum(v, what, fallback) {
+  if (v == null || String(v).trim() === '') return fallback;
+  return num(v, what);
+}
+function ut3HijriDayNumber(year, month, day) {
+  var target = { year: year, month: month, day: day };
+  var lo = Math.floor(Date.UTC(1500, 0, 1) / 86400000);
+  var hi = Math.floor(Date.UTC(2600, 0, 1) / 86400000);
+  while (lo < hi) {
+    var mid = Math.floor((lo + hi) / 2);
+    if (hijriTupleCompare(hijriParts(new Date(mid * 86400000 + 43200000)), target) < 0) lo = mid + 1;
+    else hi = mid;
+  }
+  if (hijriTupleCompare(hijriParts(new Date(lo * 86400000 + 43200000)), target) !== 0) return null;
+  return lo;
+}
+function hijriAgeCalc(birthIso, todayIso) {
+  var birth = utilParseDate(birthIso, 'تاريخ الميلاد');
+  var today;
+  if (todayIso == null || String(todayIso).trim() === '') {
+    var now = new Date();
+    today = utilParseDate(now.getFullYear() + '-' + utilPad2(now.getMonth() + 1) + '-' + utilPad2(now.getDate()), 'تاريخ اليوم');
+  } else {
+    today = utilParseDate(todayIso, 'تاريخ اليوم');
+  }
+  if (birth.date > today.date) err('تاريخ الميلاد في المستقبل — راجعه.');
+  var totalDays = Math.round((today.date - birth.date) / 86400000);
+  if (totalDays > 150 * 366) err('العمر ده أكبر من 150 سنة — راجع تاريخ الميلاد.');
+  var hb = hijriParts(birth.date);
+  var ht = hijriParts(today.date);
+  var years = ht.year - hb.year;
+  var months = ht.month - hb.month;
+  var days = ht.day - hb.day;
+  if (days < 0) {
+    months--;
+    var prevMonth = ht.month === 1 ? 12 : ht.month - 1;
+    var prevYear = ht.month === 1 ? ht.year - 1 : ht.year;
+    var nextMonth = prevMonth === 12 ? 1 : prevMonth + 1;
+    var nextYear = prevMonth === 12 ? prevYear + 1 : prevYear;
+    var monthLen = ut3HijriDayNumber(nextYear, nextMonth, 1) - ut3HijriDayNumber(prevYear, prevMonth, 1);
+    days += monthLen;
+  }
+  if (months < 0) { years--; months += 12; }
+  /* next hijri birthday (clamp day 30 to 29 when that month is short) */
+  var nbYear = ht.year;
+  var nbDayNum = ut3HijriDayNumber(nbYear, hb.month, hb.day);
+  var todayDayNum = Math.floor(today.date.getTime() / 86400000);
+  if (nbDayNum == null) nbDayNum = ut3HijriDayNumber(nbYear, hb.month, 29);
+  if (nbDayNum <= todayDayNum) {
+    nbYear++;
+    nbDayNum = ut3HijriDayNumber(nbYear, hb.month, hb.day);
+    if (nbDayNum == null) nbDayNum = ut3HijriDayNumber(nbYear, hb.month, 29);
+  }
+  var nbDate = new Date(nbDayNum * 86400000 + 43200000);
+  var nbIso = nbDate.getUTCFullYear() + '-' + utilPad2(nbDate.getUTCMonth() + 1) + '-' + utilPad2(nbDate.getUTCDate());
+  function hText(date) {
+    return new Intl.DateTimeFormat('ar-SA-u-ca-islamic', {
+      timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
+    }).format(date);
+  }
+  return {
+    years: years, months: months, days: days, totalDays: totalDays,
+    birthHijri: hb, todayHijri: ht,
+    birthHijriText: hText(birth.date), todayHijriText: hText(today.date),
+    gregorianYearsApprox: totalDays / 365.2425,
+    nextBirthdayHijriYear: nbYear, nextBirthdayIso: nbIso,
+    nextBirthdayText: new Intl.DateTimeFormat('ar-EG', {
+      timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
+    }).format(nbDate),
+    daysToNextBirthday: nbDayNum - todayDayNum,
+    approximate: true
+  };
+}
+
+function countdownToDate(targetValue, nowValue) {
+  var s = needText(targetValue, 'تاريخ ووقت المناسبة').trim();
+  var m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(s);
+  if (!m) err('اكتب تاريخ المناسبة ووقتها بصيغة صحيحة من خانة التاريخ.');
+  var y = +m[1], mo = +m[2], d = +m[3];
+  var hh = m[4] ? +m[4] : 0, mi = m[5] ? +m[5] : 0, ss = m[6] ? +m[6] : 0;
+  if (y < 1970 || y > 2200) err('السنة لازم تكون بين 1970 و2200.');
+  var target = new Date(y, mo - 1, d, hh, mi, ss);
+  if (target.getFullYear() !== y || target.getMonth() !== mo - 1 || target.getDate() !== d ||
+      hh > 23 || mi > 59 || ss > 59) {
+    err('التاريخ أو الوقت غير صالح — راجع اليوم والشهر والساعة.');
+  }
+  var now;
+  if (nowValue == null || nowValue === '') now = new Date();
+  else if (nowValue instanceof Date) now = nowValue;
+  else if (typeof nowValue === 'number') now = new Date(nowValue);
+  else now = new Date(nowValue);
+  if (isNaN(now.getTime())) err('وقت «دلوقتي» غير صالح.');
+  var diffMs = target.getTime() - now.getTime();
+  var absSec = Math.floor(Math.abs(diffMs) / 1000);
+  var days = Math.floor(absSec / 86400);
+  var hours = Math.floor((absSec % 86400) / 3600);
+  var minutes = Math.floor((absSec % 3600) / 60);
+  var seconds = absSec % 60;
+  return {
+    target: target, isPast: diffMs < 0, isNow: Math.abs(diffMs) < 1000,
+    diffMs: diffMs, totalSeconds: absSec,
+    totalMinutes: absSec / 60, totalHours: absSec / 3600, totalDays: absSec / 86400,
+    days: days, hours: hours, minutes: minutes, seconds: seconds,
+    targetText: new Intl.DateTimeFormat('ar-EG', {
+      weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+      hour: 'numeric', minute: '2-digit', hourCycle: 'h23'
+    }).format(target)
+  };
+}
+
+function ut3SeedHash(seedText) {
+  var h = 2166136261 >>> 0;
+  for (var i = 0; i < seedText.length; i++) {
+    h ^= seedText.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+function seededRandomGenerate(seed, count, min, max, mode) {
+  var seedText = String(seed == null ? '' : seed).trim();
+  if (!seedText) err('اكتب بذرة (Seed) — أي رقم أو كلمة، ونفس البذرة هتطلع نفس الأرقام كل مرة.');
+  if (seedText.length > 200) err('البذرة طويلة زيادة — الحد الأقصى 200 حرف.');
+  var c = num(count, 'عدد الأرقام');
+  var lo = num(min, 'أصغر رقم');
+  var hi = num(max, 'أكبر رقم');
+  if (!utilIsInt(c) || c < 1 || c > 1000) err('عدد الأرقام لازم يكون عددًا صحيحًا بين 1 و1,000.');
+  if (!(lo < hi)) err('أصغر رقم لازم يكون أصغر من أكبر رقم.');
+  if (Math.abs(lo) > 1e12 || Math.abs(hi) > 1e12) err('النطاق واسع زيادة — الأرقام بحد أقصى تريليون.');
+  var kind = mode == null || mode === '' ? 'integer' : mode;
+  if (kind !== 'integer' && kind !== 'decimal') err('اختر نوع الأرقام: صحيحة أو عشرية.');
+  if (kind === 'integer' && (!utilIsInt(lo) || !utilIsInt(hi))) {
+    err('للأرقام الصحيحة، أصغر وأكبر رقم لازم يكونوا أعدادًا صحيحة.');
+  }
+  /* mulberry32: small deterministic PRNG — same seed, same sequence.
+     NOT cryptographic; never use for passwords or draws that need fairness proof. */
+  var state = ut3SeedHash(seedText);
+  function nextFloat() {
+    state = (state + 0x6D2B79F5) >>> 0;
+    var t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  var out = [];
+  for (var i = 0; i < c; i++) {
+    var f = nextFloat();
+    if (kind === 'integer') out.push(lo + Math.floor(f * (hi - lo + 1)));
+    else out.push(Math.round((lo + f * (hi - lo)) * 10000) / 10000);
+  }
+  return { numbers: out, seed: seedText, count: c, min: lo, max: hi, mode: kind };
+}
+
+function restaurantBillSplit(bill, people, tipPercent, taxPercent) {
+  var b = num(bill, 'قيمة الفاتورة قبل الضريبة والبقشيش');
+  var p = num(people, 'عدد الأشخاص');
+  var tipPct = ut3OptNum(tipPercent, 'نسبة البقشيش %', 0);
+  var taxPct = ut3OptNum(taxPercent, 'نسبة الضريبة %', 0);
+  if (!(b > 0) || b > 1000000000) err('قيمة الفاتورة لازم تكون أكبر من صفر.');
+  if (!utilIsInt(p) || p < 1 || p > 1000) err('عدد الأشخاص لازم يكون عددًا صحيحًا بين 1 و1,000.');
+  utilCheckRange(tipPct, 0, 200, 'نسبة البقشيش %');
+  utilCheckRange(taxPct, 0, 100, 'نسبة الضريبة %');
+  /* both percentages are taken on the base bill — declared in the tool note */
+  var tax = b * taxPct / 100;
+  var tip = b * tipPct / 100;
+  var total = b + tax + tip;
+  var perPerson = total / p;
+  var roundedPerPerson = Math.ceil(perPerson);
+  return {
+    bill: b, people: p, tipPercent: tipPct, taxPercent: taxPct,
+    tax: tax, tip: tip, total: total, perPerson: perPerson,
+    perPersonBill: b / p, perPersonTax: tax / p, perPersonTip: tip / p,
+    roundedPerPerson: roundedPerPerson,
+    roundingExtra: roundedPerPerson * p - total
+  };
+}
+
+function multiStopFuelTrip(legsText, consumptionPer100, pricePerLiter) {
+  var s = capText(legsText, 'محطات الرحلة', 20000);
+  var cons = num(consumptionPer100, 'الاستهلاك (لتر لكل 100 كم)');
+  var price = num(pricePerLiter, 'سعر اللتر');
+  if (!(cons > 0) || cons > 100) err('الاستهلاك لازم يكون أكبر من صفر وبحد أقصى 100 لتر لكل 100 كم.');
+  utilCheckRange(price, 0, 1000000, 'سعر اللتر');
+  var lines = s.split('\n').map(function (l) { return l.trim(); }).filter(function (l) { return l !== ''; });
+  if (!lines.length) err('اكتب محطة واحدة على الأقل — كل محطة في سطر: الاسم، المسافة بالكيلومتر.');
+  if (lines.length > 50) err('عدد المحطات كبير زيادة — الحد الأقصى 50 محطة.');
+  var legs = [], totalKm = 0, totalLiters = 0, totalCost = 0;
+  lines.forEach(function (line, idx) {
+    var name = null, distText = line;
+    var parts = line.split(/[,،\t]/).map(function (x) { return x.trim(); }).filter(function (x) { return x !== ''; });
+    if (parts.length >= 2) { name = parts[0]; distText = parts[parts.length - 1]; }
+    else if (/:/.test(line)) {
+      var colon = line.split(':');
+      name = colon.slice(0, -1).join(':').trim();
+      distText = colon[colon.length - 1].trim();
+    }
+    var dist = num(distText, 'مسافة المحطة رقم ' + (idx + 1));
+    if (!(dist > 0) || dist > 100000) {
+      err('مسافة المحطة رقم ' + (idx + 1) + ' لازم تكون أكبر من صفر وبحد أقصى 100,000 كم.');
+    }
+    var liters = dist * cons / 100;
+    var cost = liters * price;
+    totalKm += dist; totalLiters += liters; totalCost += cost;
+    legs.push({
+      name: name || ('محطة ' + (idx + 1)), distanceKm: dist,
+      liters: liters, cost: cost,
+      cumulativeKm: totalKm, cumulativeLiters: totalLiters, cumulativeCost: totalCost
+    });
+  });
+  return {
+    legs: legs, legCount: legs.length,
+    consumptionPer100: cons, pricePerLiter: price,
+    totalKm: totalKm, totalLiters: totalLiters, totalCost: totalCost,
+    costPerKm: totalKm > 0 ? totalCost / totalKm : 0,
+    kmPerLiter: 100 / cons
+  };
+}
+
+function ut3CompassLabel(bearing) {
+  var labels = ['شمال', 'شمال شرق', 'شرق', 'جنوب شرق', 'جنوب', 'جنوب غرب', 'غرب', 'شمال غرب'];
+  return labels[Math.round(((bearing % 360) + 360) % 360 / 45) % 8];
+}
+function coordinatesDistance(lat1, lon1, lat2, lon2) {
+  var la1 = num(lat1, 'خط عرض النقطة الأولى');
+  var lo1 = num(lon1, 'خط طول النقطة الأولى');
+  var la2 = num(lat2, 'خط عرض النقطة الثانية');
+  var lo2 = num(lon2, 'خط طول النقطة الثانية');
+  utilCheckRange(la1, -90, 90, 'خط عرض النقطة الأولى');
+  utilCheckRange(la2, -90, 90, 'خط عرض النقطة الثانية');
+  utilCheckRange(lo1, -180, 180, 'خط طول النقطة الأولى');
+  utilCheckRange(lo2, -180, 180, 'خط طول النقطة الثانية');
+  var R = 6371.0088; /* mean Earth radius, km */
+  var rad = Math.PI / 180;
+  var dLat = (la2 - la1) * rad;
+  var dLon = (lo2 - lo1) * rad;
+  var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(la1 * rad) * Math.cos(la2 * rad) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  var km = 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+  var y = Math.sin(dLon) * Math.cos(la2 * rad);
+  var x = Math.cos(la1 * rad) * Math.sin(la2 * rad) -
+    Math.sin(la1 * rad) * Math.cos(la2 * rad) * Math.cos(dLon);
+  var bearing = (Math.atan2(y, x) / rad + 360) % 360;
+  return {
+    km: km, miles: km * 0.621371192, meters: km * 1000,
+    nauticalMiles: km / 1.852,
+    bearing: km === 0 ? null : bearing,
+    compass: km === 0 ? null : ut3CompassLabel(bearing),
+    samePoint: km === 0
+  };
+}
+
+function coordinatesConvert(input) {
+  input = input || {};
+  var mode = input.mode;
+  var axis = input.axis;
+  if (mode !== 'decimal-to-dms' && mode !== 'dms-to-decimal') {
+    err('اختر اتجاه التحويل: من عشري لدرجات ودقائق وثوانٍ، أو العكس.');
+  }
+  if (axis !== 'lat' && axis !== 'lon') err('اختر نوع الإحداثي: خط عرض أو خط طول.');
+  var limit = axis === 'lat' ? 90 : 180;
+  var posHemi = axis === 'lat' ? 'N' : 'E';
+  var negHemi = axis === 'lat' ? 'S' : 'W';
+  var hemiLabels = { N: 'شمال N', S: 'جنوب S', E: 'شرق E', W: 'غرب W' };
+  var decimal;
+  if (mode === 'decimal-to-dms') {
+    decimal = num(input.decimal, 'الإحداثي العشري');
+    utilCheckRange(decimal, -limit, limit, axis === 'lat' ? 'خط العرض' : 'خط الطول');
+  } else {
+    var deg = num(input.degrees, 'الدرجات');
+    var min = ut3OptNum(input.minutes, 'الدقائق', 0);
+    var sec = ut3OptNum(input.seconds, 'الثواني', 0);
+    if (!utilIsInt(deg) || deg < 0 || deg > limit) {
+      err('الدرجات لازم تكون عددًا صحيحًا بين 0 و' + limit + ' (الاتجاه بييجي من اختيار شمال/جنوب أو شرق/غرب).');
+    }
+    if (!(min >= 0) || min >= 60) err('الدقائق لازم تكون من 0 لأقل من 60.');
+    if (!(sec >= 0) || sec >= 60) err('الثواني لازم تكون من 0 لأقل من 60.');
+    var hemi = input.hemisphere;
+    if (hemi !== posHemi && hemi !== negHemi) {
+      err(axis === 'lat' ? 'اختر الاتجاه: شمال N أو جنوب S.' : 'اختر الاتجاه: شرق E أو غرب W.');
+    }
+    if (deg === limit && (min > 0 || sec > 0)) {
+      err('الإحداثي ده بره الحد الأقصى (' + limit + ' درجة) — راجع الدقائق والثواني.');
+    }
+    decimal = deg + min / 60 + sec / 3600;
+    if (hemi === negHemi) decimal = -decimal;
+  }
+  var abs = Math.abs(decimal);
+  var d = Math.floor(abs);
+  var minFloat = (abs - d) * 60;
+  var mi = Math.floor(minFloat);
+  var secOut = Math.round((minFloat - mi) * 60 * 100) / 100;
+  if (secOut >= 60) { secOut -= 60; mi++; }
+  if (mi >= 60) { mi -= 60; d++; }
+  var hemiOut = decimal < 0 ? negHemi : posHemi;
+  return {
+    mode: mode, axis: axis, decimal: decimal,
+    degrees: d, minutes: mi, seconds: secOut, hemisphere: hemiOut,
+    hemisphereLabel: hemiLabels[hemiOut],
+    dmsText: d + '° ' + mi + '′ ' + fmt(secOut) + '″ ' + hemiOut,
+    decimalText: fmt(decimal, 6)
+  };
+}
+/* ---- tools300 util: meeting planner / date info / recipe / paint-tile / statistics ---- */
+function ut3ParseClock(v, what) {
+  var s = String(v == null ? '' : v).trim();
+  var m = /^(\d{1,2}):(\d{2})$/.exec(s);
+  if (!m) err('اكتب ' + what + ' بصيغة ساعة:دقيقة، مثال 09:00.');
+  var hh = Number(m[1]), mm = Number(m[2]);
+  if (hh > 23 || mm > 59) err(what + ' مش وقت صحيح — الساعة من 0 لـ23 والدقايق من 0 لـ59.');
+  return hh * 60 + mm;
+}
+function ut3ClockText(minutes) {
+  var dayOffset = Math.floor(minutes / 1440);
+  var within = ((minutes % 1440) + 1440) % 1440;
+  var hh = Math.floor(within / 60), mm = within % 60;
+  return {
+    time: utilPad2(hh) + ':' + utilPad2(mm), dayOffset: dayOffset,
+    text: utilPad2(hh) + ':' + utilPad2(mm) +
+      (dayOffset === 0 ? '' : dayOffset > 0 ? ' (اليوم اللي بعده)' : ' (اليوم اللي قبله)')
+  };
+}
+function meetingTimePlanner(input) {
+  input = input || {};
+  var date = utilParseDate(input.date, 'تاريخ الاجتماع');
+  var zoneA = input.zoneA, zoneB = input.zoneB;
+  var labelA = tzLabel(zoneA), labelB = tzLabel(zoneB);
+  var startA = ut3ParseClock(input.startA, 'بداية عمل المدينة الأولى');
+  var endA = ut3ParseClock(input.endA, 'نهاية عمل المدينة الأولى');
+  var startB = ut3ParseClock(input.startB, 'بداية عمل المدينة الثانية');
+  var endB = ut3ParseClock(input.endB, 'نهاية عمل المدينة الثانية');
+  if (endA <= startA) err('نهاية عمل المدينة الأولى لازم تكون بعد بدايتها في نفس اليوم (الأداة مش بتحسب ورديات ليلية).');
+  if (endB <= startB) err('نهاية عمل المدينة الثانية لازم تكون بعد بدايتها في نفس اليوم (الأداة مش بتحسب ورديات ليلية).');
+  /* offsets on that date (noon UTC reference) — Intl handles DST */
+  var ref = new Date(Date.UTC(date.year, date.month - 1, date.day, 12, 0, 0));
+  var offA = tzOffsetMs(ref, zoneA) / 60000;
+  var offB = tzOffsetMs(ref, zoneB) / 60000;
+  var aStartUtc = startA - offA, aEndUtc = endA - offA;
+  /* B's window may sit on the neighbouring UTC day: try shifts, keep best overlap */
+  var best = null;
+  [-1440, 0, 1440].forEach(function (shift) {
+    var bStartUtc = startB - offB + shift, bEndUtc = endB - offB + shift;
+    var oStart = Math.max(aStartUtc, bStartUtc);
+    var oEnd = Math.min(aEndUtc, bEndUtc);
+    var overlap = Math.max(0, oEnd - oStart);
+    if (!best || overlap > best.overlapMinutes) {
+      best = { shift: shift, bStartUtc: bStartUtc, bEndUtc: bEndUtc,
+        overlapStartUtc: oStart, overlapEndUtc: oEnd, overlapMinutes: overlap };
+    }
+  });
+  var hasOverlap = best.overlapMinutes > 0;
+  return {
+    dateIso: date.iso, zoneA: zoneA, zoneB: zoneB, labelA: labelA, labelB: labelB,
+    offsetAMinutes: offA, offsetBMinutes: offB,
+    differenceMinutes: offB - offA,
+    workA: { start: ut3ClockText(startA).time, end: ut3ClockText(endA).time },
+    workB: { start: ut3ClockText(startB).time, end: ut3ClockText(endB).time },
+    hasOverlap: hasOverlap, overlapMinutes: best.overlapMinutes,
+    overlapA: hasOverlap ? {
+      start: ut3ClockText(best.overlapStartUtc + offA),
+      end: ut3ClockText(best.overlapEndUtc + offA)
+    } : null,
+    overlapB: hasOverlap ? {
+      start: ut3ClockText(best.overlapStartUtc + offB),
+      end: ut3ClockText(best.overlapEndUtc + offB)
+    } : null,
+    suggestedA: hasOverlap ? ut3ClockText(best.overlapStartUtc + offA) : null,
+    suggestedB: hasOverlap ? ut3ClockText(best.overlapStartUtc + offB) : null
+  };
+}
+
+function dateInfoExplorer(iso) {
+  var p = utilParseDate(iso, 'التاريخ');
+  var date = p.date;
+  var leap = (p.year % 4 === 0 && p.year % 100 !== 0) || p.year % 400 === 0;
+  var startOfYear = Date.UTC(p.year, 0, 1, 12);
+  var dayOfYear = Math.round((date.getTime() - startOfYear) / 86400000) + 1;
+  var daysInYear = leap ? 366 : 365;
+  var daysInMonth = new Date(Date.UTC(p.year, p.month, 0)).getUTCDate();
+  /* ISO 8601 week: weeks start Monday; week 1 holds the year's first Thursday */
+  var dow = date.getUTCDay(); /* 0 Sun .. 6 Sat */
+  var isoDow = dow === 0 ? 7 : dow;
+  var thursday = new Date(date.getTime() + (4 - isoDow) * 86400000);
+  var isoYear = thursday.getUTCFullYear();
+  var isoWeek = Math.ceil(((thursday.getTime() - Date.UTC(isoYear, 0, 1, 12)) / 86400000 + 1) / 7);
+  var weekdayText = new Intl.DateTimeFormat('ar-EG', { timeZone: 'UTC', weekday: 'long' }).format(date);
+  var monthText = new Intl.DateTimeFormat('ar-EG', { timeZone: 'UTC', month: 'long' }).format(date);
+  var fullText = new Intl.DateTimeFormat('ar-EG', {
+    timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
+  }).format(date);
+  return {
+    iso: p.iso, year: p.year, month: p.month, day: p.day,
+    weekday: weekdayText, isoWeekday: isoDow, monthName: monthText, fullText: fullText,
+    dayOfYear: dayOfYear, daysInYear: daysInYear, daysLeftInYear: daysInYear - dayOfYear,
+    isLeapYear: leap, quarter: Math.floor((p.month - 1) / 3) + 1,
+    daysInMonth: daysInMonth, isoWeek: isoWeek, isoYear: isoYear,
+    isWeekendEgypt: dow === 5 || dow === 6 /* Fri/Sat */
+  };
+}
+
+function recipeScale(ingredientsText, fromServings, toServings) {
+  var s = capText(ingredientsText, 'مقادير الوصفة', 20000);
+  var from = num(fromServings, 'عدد الحصص الأصلي');
+  var to = num(toServings, 'عدد الحصص المطلوب');
+  if (!(from > 0) || from > 10000) err('عدد الحصص الأصلي لازم يكون أكبر من صفر وبحد أقصى 10,000.');
+  if (!(to > 0) || to > 10000) err('عدد الحصص المطلوب لازم يكون أكبر من صفر وبحد أقصى 10,000.');
+  var factor = to / from;
+  var lines = s.split('\n').map(function (l) { return l.trim(); }).filter(function (l) { return l !== ''; });
+  if (!lines.length) err('اكتب مكوّنًا واحدًا على الأقل — كل مكوّن في سطر: الاسم، الكمية، الوحدة.');
+  if (lines.length > 100) err('عدد المكونات كبير زيادة — الحد الأقصى 100 مكوّن.');
+  var items = lines.map(function (line, idx) {
+    var parts = line.split(/[,،\t]/).map(function (x) { return x.trim(); }).filter(function (x) { return x !== ''; });
+    if (parts.length < 2) {
+      err('السطر رقم ' + (idx + 1) + ' مش مفهوم — اكتبه كده: الاسم، الكمية، الوحدة (مثال: دقيق، 2، كوب).');
+    }
+    var name = parts[0];
+    var qty = num(parts[1], 'كمية «' + name + '»');
+    if (!(qty > 0) || qty > 1000000) err('كمية «' + name + '» لازم تكون أكبر من صفر.');
+    var unit = parts.slice(2).join(' ');
+    return { name: name, quantity: qty, unit: unit, scaled: qty * factor };
+  });
+  return { items: items, fromServings: from, toServings: to, factor: factor };
+}
+
+function paintTileCalc(input) {
+  input = input || {};
+  var mode = input.mode;
+  if (mode !== 'paint' && mode !== 'tile') err('اختر نوع الحساب: دهان أو بلاط.');
+  var length = num(input.length, 'طول المساحة بالمتر');
+  var width = num(input.width, 'عرض المساحة بالمتر');
+  if (!(length > 0) || length > 10000) err('طول المساحة لازم يكون أكبر من صفر وبحد أقصى 10,000 متر.');
+  if (!(width > 0) || width > 10000) err('عرض المساحة لازم يكون أكبر من صفر وبحد أقصى 10,000 متر.');
+  var wastePct = ut3OptNum(input.wastePercent, 'نسبة الهالك %', 10);
+  utilCheckRange(wastePct, 0, 100, 'نسبة الهالك %');
+  var area = length * width;
+  var areaWithWaste = area * (1 + wastePct / 100);
+  if (mode === 'paint') {
+    var coverage = num(input.coveragePerCan, 'تغطية العلبة الواحدة بالمتر المربع');
+    if (!(coverage > 0) || coverage > 100000) err('تغطية العلبة لازم تكون أكبر من صفر متر مربع (مكتوبة على العلبة).');
+    var coats = Math.round(ut3OptNum(input.coats, 'عدد الوشوش', 2));
+    if (coats < 1 || coats > 10) err('عدد الوشوش لازم يكون بين 1 و10.');
+    var paintArea = area * coats * (1 + wastePct / 100);
+    return {
+      mode: mode, length: length, width: width, area: area,
+      wastePercent: wastePct, coats: coats, coveragePerCan: coverage,
+      paintAreaWithWaste: paintArea,
+      cansExact: paintArea / coverage, cans: Math.ceil(paintArea / coverage)
+    };
+  }
+  var tileLengthCm = num(input.tileLengthCm, 'طول البلاطة بالسم');
+  var tileWidthCm = num(input.tileWidthCm, 'عرض البلاطة بالسم');
+  if (!(tileLengthCm > 0) || tileLengthCm > 1000) err('طول البلاطة لازم يكون أكبر من صفر وبحد أقصى 1,000 سم.');
+  if (!(tileWidthCm > 0) || tileWidthCm > 1000) err('عرض البلاطة لازم يكون أكبر من صفر وبحد أقصى 1,000 سم.');
+  var perBox = Math.round(ut3OptNum(input.tilesPerBox, 'عدد البلاطات في الكرتونة', 0));
+  if (perBox < 0 || perBox > 10000) err('عدد البلاطات في الكرتونة لازم يكون بين 0 و10,000 (سيبه صفر لو مش عارف).');
+  var tileArea = tileLengthCm * tileWidthCm / 10000;
+  var tilesExact = areaWithWaste / tileArea;
+  var tiles = Math.ceil(tilesExact);
+  return {
+    mode: mode, length: length, width: width, area: area,
+    wastePercent: wastePct, areaWithWaste: areaWithWaste,
+    tileLengthCm: tileLengthCm, tileWidthCm: tileWidthCm, tileArea: tileArea,
+    tilesExact: tilesExact, tiles: tiles,
+    tilesPerBox: perBox, boxes: perBox > 0 ? Math.ceil(tiles / perBox) : null
+  };
+}
+
+function statisticsCalc(text) {
+  var s = capText(text, 'قائمة الأرقام', 200000);
+  var normalized = s.replace(/[٠-٩]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); });
+  var tokens = normalized.split(/[\s,،;؛]+/).filter(function (t) { return t !== ''; });
+  if (!tokens.length) err('اكتب رقمًا واحدًا على الأقل.');
+  if (tokens.length > 10000) err('عدد الأرقام كبير زيادة — الحد الأقصى 10,000 رقم.');
+  var values = tokens.map(function (t, idx) {
+    var n = Number(t);
+    if (!isFinite(n)) err('القيمة رقم ' + (idx + 1) + ' («' + t + '») مش رقم صحيح — افصل الأرقام بفاصلة أو مسافة أو سطر.');
+    if (Math.abs(n) > 1e15) err('فيه رقم ضخم زيادة عن الحد المدعوم (كوادريليون).');
+    return n;
+  });
+  var sorted = values.slice().sort(function (a, b) { return a - b; });
+  var count = values.length;
+  var sum = values.reduce(function (a, b) { return a + b; }, 0);
+  var mean = sum / count;
+  function quantile(q) {
+    var pos = (count - 1) * q;
+    var base = Math.floor(pos);
+    var rest = pos - base;
+    return sorted[base + 1] != null ? sorted[base] + rest * (sorted[base + 1] - sorted[base]) : sorted[base];
+  }
+  var median = quantile(0.5);
+  var freq = {}, maxFreq = 0;
+  values.forEach(function (v) {
+    var k = String(v);
+    freq[k] = (freq[k] || 0) + 1;
+    if (freq[k] > maxFreq) maxFreq = freq[k];
+  });
+  var modes = maxFreq > 1
+    ? Object.keys(freq).filter(function (k) { return freq[k] === maxFreq; }).map(Number).sort(function (a, b) { return a - b; })
+    : [];
+  var sqSum = values.reduce(function (a, v) { return a + (v - mean) * (v - mean); }, 0);
+  var variancePop = sqSum / count;
+  var varianceSample = count > 1 ? sqSum / (count - 1) : null;
+  return {
+    count: count, sum: sum, mean: mean, median: median,
+    modes: modes, modeFrequency: maxFreq,
+    min: sorted[0], max: sorted[count - 1], range: sorted[count - 1] - sorted[0],
+    q1: quantile(0.25), q3: quantile(0.75),
+    variancePopulation: variancePop, stdPopulation: Math.sqrt(variancePop),
+    varianceSample: varianceSample,
+    stdSample: varianceSample == null ? null : Math.sqrt(varianceSample),
+    sorted: sorted
+  };
+}
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -1676,12 +2188,243 @@ function barcodeCode39(text, opts) {
         (r.checksumChar ? ' مع رقم تحقق «' + r.checksumChar + '»' : '') +
         ' — حمّله SVG واطبعه بأي مقاس من غير ما يفقد جودته. جرّب مسحه بماسح قبل الطباعة بكميات.' };
   } },
+{ id: 'hijri-age-calculator', cat: 'util', name: 'حاسبة العمر بالهجري',
+  desc: 'عمرك بالسنين والشهور والأيام الهجرية وتاريخ ميلادك الهجري القادم — بالتقويم الهجري الحسابي التقريبي، وقد يختلف يومًا عن الرؤية الشرعية.',
+  keywords: 'hijri age calculator islamic birthday عمر هجري سنين شهور تاريخ ميلاد هجري تقويم حسابي',
+  fields: [F('birth', 'تاريخ الميلاد بالميلادي', 'date', { wide: true, value: '1990-01-01' })],
+  run: function (v) {
+    var r = hijriAgeCalc(v.birth);
+    return { text: 'عمرك بالهجري: ' + fmt(r.years, 0) + ' سنة و' + fmt(r.months, 0) + ' شهر و' + fmt(r.days, 0) + ' يوم\n' +
+      'تاريخ ميلادك هجريًا: ' + r.birthHijriText + '\n' +
+      'النهارده هجريًا: ' + r.todayHijriText + '\n' +
+      'إجمالي أيام عمرك: ' + fmt(r.totalDays, 0) + ' يوم (حوالي ' + fmt(r.gregorianYearsApprox, 1) + ' سنة ميلادية)\n' +
+      '------------------------\n' +
+      'عيد ميلادك الهجري الجاي: ' + r.nextBirthdayText + ' (' + r.nextBirthdayIso + ') — بعد ' + fmt(r.daysToNextBirthday, 0) + ' يوم',
+      note: 'الحساب بالتقويم الهجري الحسابي (Intl) وهو تقريبي — بداية الشهور بالرؤية الشرعية ممكن تختلف يومًا واحدًا، فمتعتمدش عليه وحده في مواعيد دينية أو رسمية.' };
+  } },
+{ id: 'countdown-to-date', cat: 'util', name: 'العدّاد التنازلي لمناسبة',
+  desc: 'كام يوم وساعة ودقيقة فاضلين على أي مناسبة أو موعد — ولو عدى، بيقولك عدى من قد إيه.',
+  keywords: 'countdown to date timer event days left عد تنازلي مناسبة موعد فاضل كام يوم',
+  fields: [F('label', 'اسم المناسبة (اختياري)', 'text', { wide: true, placeholder: 'مثال: فرح أختي' }),
+    F('target', 'تاريخ ووقت المناسبة', 'datetime-local', { wide: true, value: '2027-01-01T00:00' })],
+  run: function (v) {
+    var r = countdownToDate(v.target);
+    var name = String(v.label || '').trim();
+    var head = r.isNow ? 'الموعد وصل دلوقتي!'
+      : r.isPast ? 'الموعد عدى من:' : 'فاضل على الموعد:';
+    return { text: (name ? name + '\n' : '') + head + '\n' +
+      fmt(r.days, 0) + ' يوم و' + fmt(r.hours, 0) + ' ساعة و' + fmt(r.minutes, 0) + ' دقيقة و' + fmt(r.seconds, 0) + ' ثانية\n' +
+      '------------------------\n' +
+      'بالإجمالي: ' + fmt(r.totalDays, 2) + ' يوم = ' + fmt(r.totalHours, 1) + ' ساعة = ' + fmt(r.totalMinutes, 0) + ' دقيقة\n' +
+      'الموعد: ' + r.targetText,
+      note: 'العدّاد بيتحسب لحظة الضغط على «احسب» بتوقيت جهازك المحلي — اضغط تاني عشان تحدّثه.' };
+  } },
+{ id: 'seeded-random-generator', cat: 'util', name: 'أرقام عشوائية ببذرة قابلة للتكرار',
+  desc: 'ولّد أرقامًا عشوائية بمدى وعدد وبذرة (Seed) — نفس البذرة بتطلع نفس الأرقام كل مرة، مفيدة للاختبار وإعادة النتائج.',
+  keywords: 'seeded random generator seed reproducible prng عشوائي بذرة ارقام قابلة للتكرار اختبار',
+  fields: [F('seed', 'البذرة Seed (رقم أو كلمة)', 'text', { wide: true, dir: 'ltr', value: 'lemon-2026', hint: 'نفس البذرة = نفس الأرقام كل مرة' }),
+    F('count', 'عدد الأرقام', 'number', { value: 10, min: 1, max: 1000 }),
+    F('min', 'أصغر رقم', 'number', { value: 1, step: 'any' }),
+    F('max', 'أكبر رقم', 'number', { value: 100, step: 'any' }),
+    SEL('mode', 'نوع الأرقام', [OPT('integer', 'أعداد صحيحة'), OPT('decimal', 'أعداد عشرية')], 'integer')],
+  run: function (v) {
+    var r = seededRandomGenerate(v.seed, v.count, v.min, v.max, v.mode);
+    return { text: r.numbers.join('، ') + '\n------------------------\n' +
+      'البذرة: ' + r.seed + ' — العدد: ' + fmt(r.count, 0) + ' — المدى: من ' + fmt(r.min) + ' لـ' + fmt(r.max),
+      note: 'دي عشوائية حسابية قابلة للتكرار (mulberry32) — ممتازة للاختبار والمحاكاة، لكنها مش آمنة تشفيريًا: متستخدمهاش في كلمات سر أو قرعة محتاجة إثبات عدالة. للقرعة استخدم أداة الاختيار العشوائي.' };
+  } },
+{ id: 'restaurant-bill-splitter', cat: 'util', name: 'تقسيم فاتورة مطعم بالضريبة والبقشيش',
+  desc: 'قسّم فاتورة المطعم على الأشخاص مع ضريبة وبقشيش اختياريين، ونصيب كل شخص بالتفصيل والتقريب لأقرب جنيه.',
+  keywords: 'restaurant bill splitter tip tax split تقسيم فاتورة مطعم بقشيش ضريبة نصيب شخص',
+  fields: [F('bill', 'قيمة الفاتورة قبل الضريبة والبقشيش', 'number', { value: 600, step: 'any' }),
+    F('people', 'عدد الأشخاص', 'number', { value: 4, min: 1, max: 1000 }),
+    F('taxPercent', 'الضريبة % (اختياري)', 'number', { value: 14, step: 'any' }),
+    F('tipPercent', 'البقشيش % (اختياري)', 'number', { value: 10, step: 'any' })],
+  run: function (v) {
+    var r = restaurantBillSplit(v.bill, v.people, v.tipPercent, v.taxPercent);
+    return { text: 'الفاتورة الأساسية: ' + fmt(r.bill) + '\n' +
+      'الضريبة (' + fmt(r.taxPercent) + '%): +' + fmt(r.tax) + '\n' +
+      'البقشيش (' + fmt(r.tipPercent) + '%): +' + fmt(r.tip) + '\n' +
+      'الإجمالي: ' + fmt(r.total) + '\n' +
+      '------------------------\n' +
+      'نصيب كل شخص (' + fmt(r.people, 0) + ' أشخاص): ' + fmt(r.perPerson) +
+      ' (أكل ' + fmt(r.perPersonBill) + ' + ضريبة ' + fmt(r.perPersonTax) + ' + بقشيش ' + fmt(r.perPersonTip) + ')\n' +
+      'بالتقريب لأعلى لأقرب وحدة: ' + fmt(r.roundedPerPerson, 0) + ' من كل شخص' +
+      (r.roundingExtra > 0.005 ? ' (زيادة تقريب إجمالية ' + fmt(r.roundingExtra) + ')' : ''),
+      note: 'الضريبة والبقشيش هنا بيتحسبوا الاتنين على قيمة الفاتورة الأساسية. لو المطعم بيحسب البقشيش بعد الضريبة أو فيه رسوم خدمة، عدّل النسب على حسب الفاتورة.' };
+  } },
+{ id: 'multi-stop-fuel-trip', cat: 'util', name: 'وقود رحلة بمحطات متعددة',
+  desc: 'رحلة على كذا محطة: لترات وتكلفة كل محطة والإجمالي التراكمي من مسافاتها واستهلاك عربيتك وسعر اللتر.',
+  keywords: 'multi stop fuel trip cost legs stations وقود رحلة محطات بنزين مسافة استهلاك تكلفة',
+  fields: [F('legs', 'المحطات (كل محطة في سطر: الاسم، المسافة بالكم)', 'textarea', { wide: true, rows: 5, value: 'الزقازيق - القاهرة، 85\nالقاهرة - الإسكندرية، 220\nالإسكندرية - الزقازيق، 290' }),
+    F('consumption', 'الاستهلاك (لتر لكل 100 كم)', 'number', { value: 8, step: 'any' }),
+    F('price', 'سعر اللتر', 'number', { value: 15, step: 'any' })],
+  run: function (v) {
+    var r = multiStopFuelTrip(v.legs, v.consumption, v.price);
+    var lines = r.legs.map(function (leg, i) {
+      return (i + 1) + ') ' + leg.name + ': ' + fmt(leg.distanceKm) + ' كم — ' +
+        fmt(leg.liters) + ' لتر — ' + fmt(leg.cost) +
+        ' (تراكمي: ' + fmt(leg.cumulativeKm) + ' كم، ' + fmt(leg.cumulativeCost) + ')';
+    });
+    lines.push('------------------------');
+    lines.push('إجمالي الرحلة: ' + fmt(r.totalKm) + ' كم — ' + fmt(r.totalLiters) + ' لتر — تكلفة ' + fmt(r.totalCost));
+    lines.push('متوسط تكلفة الكيلومتر: ' + fmt(r.costPerKm) + ' — العربية بتعمل حوالي ' + fmt(r.kmPerLiter, 1) + ' كم/لتر');
+    return { text: lines.join('\n'),
+      note: 'الحساب على استهلاك ثابت كتبته بنفسك — الاستهلاك الحقيقي بيختلف بالسرعة والحمولة والتكييف والزحمة.' };
+  } },
+{ id: 'distance-between-coordinates', cat: 'util', name: 'المسافة بين إحداثيين',
+  desc: 'المسافة المستقيمة على سطح الأرض بين نقطتين بخطوط العرض والطول (Haversine) بالكيلومتر والميل، مع اتجاه البوصلة.',
+  keywords: 'distance between coordinates haversine gps lat lon مسافة احداثيات خط عرض طول بوصلة',
+  fields: [F('lat1', 'خط عرض النقطة الأولى', 'number', { value: 30.0444, step: 'any', hint: 'مثال القاهرة: 30.0444، 31.2357' }),
+    F('lon1', 'خط طول النقطة الأولى', 'number', { value: 31.2357, step: 'any' }),
+    F('lat2', 'خط عرض النقطة الثانية', 'number', { value: 31.2001, step: 'any', hint: 'مثال الإسكندرية: 31.2001، 29.9187' }),
+    F('lon2', 'خط طول النقطة الثانية', 'number', { value: 29.9187, step: 'any' })],
+  run: function (v) {
+    var r = coordinatesDistance(v.lat1, v.lon1, v.lat2, v.lon2);
+    if (r.samePoint) return { text: 'النقطتان نفس المكان — المسافة صفر.' };
+    return { text: 'المسافة: ' + fmt(r.km) + ' كم (' + fmt(r.miles) + ' ميل — ' + fmt(r.nauticalMiles) + ' ميل بحري)\n' +
+      'الاتجاه الابتدائي من النقطة الأولى للتانية: ' + fmt(r.bearing, 0) + '° (' + r.compass + ')',
+      note: 'دي مسافة خط مستقيم على سطح الأرض (Haversine)، مش مسافة طريق — الطريق الفعلي أطول دايمًا تقريبًا.' };
+  } },
+{ id: 'coordinates-converter', cat: 'util', name: 'محول الإحداثيات DMS والعشري',
+  desc: 'حوّل خط العرض أو الطول بين الدرجات العشرية وصيغة الدرجات والدقائق والثواني (DMS) في الاتجاهين.',
+  keywords: 'coordinates converter dms decimal degrees minutes seconds احداثيات تحويل درجات دقائق ثواني عشري',
+  fields: [SEL('mode', 'اتجاه التحويل', [
+      OPT('decimal-to-dms', 'عشري ← درجات/دقائق/ثواني'),
+      OPT('dms-to-decimal', 'درجات/دقائق/ثواني ← عشري')], 'decimal-to-dms'),
+    SEL('axis', 'نوع الإحداثي', [OPT('lat', 'خط عرض'), OPT('lon', 'خط طول')], 'lat'),
+    F('decimal', 'الإحداثي العشري (للاتجاه الأول)', 'number', { value: 30.0444, step: 'any', hint: 'السالب = جنوب أو غرب' }),
+    F('degrees', 'الدرجات (للاتجاه التاني)', 'number', { value: 30, min: 0 }),
+    F('minutes', 'الدقائق', 'number', { value: 2, step: 'any' }),
+    F('seconds', 'الثواني', 'number', { value: 39.84, step: 'any' }),
+    SEL('hemisphere', 'الاتجاه (للاتجاه التاني)', [
+      OPT('N', 'شمال N'), OPT('S', 'جنوب S'), OPT('E', 'شرق E'), OPT('W', 'غرب W')], 'N')],
+  run: function (v) {
+    var r = coordinatesConvert(v);
+    return { text: (r.axis === 'lat' ? 'خط العرض' : 'خط الطول') + ':\n' +
+      'عشري: ' + r.decimalText + '°\n' +
+      'DMS: ' + r.dmsText + ' (' + r.hemisphereLabel + ')\n' +
+      '------------------------\n' +
+      'الدرجات: ' + fmt(r.degrees, 0) + ' — الدقائق: ' + fmt(r.minutes, 0) + ' — الثواني: ' + fmt(r.seconds) };
+  } },
+{ id: 'meeting-time-planner', cat: 'util', name: 'مخطط وقت اجتماع بين مدينتين',
+  desc: 'ساعات العمل المشتركة بين مدينتين أو منطقتين زمنيتين في تاريخ معين، مع مراعاة التوقيت الصيفي تلقائيًا.',
+  keywords: 'meeting time planner timezone overlap working hours اجتماع مدينتين مناطق زمنية ساعات عمل مشتركة توقيت',
+  fields: [F('date', 'تاريخ الاجتماع', 'date', { value: '2026-12-21' }),
+    SEL('zoneA', 'المدينة الأولى', TIMEZONES.map(function (z) { return OPT(z.value, z.label); }), 'Africa/Cairo'),
+    F('startA', 'بداية عمل الأولى', 'time', { value: '09:00' }),
+    F('endA', 'نهاية عمل الأولى', 'time', { value: '17:00' }),
+    SEL('zoneB', 'المدينة الثانية', TIMEZONES.map(function (z) { return OPT(z.value, z.label); }), 'Europe/London'),
+    F('startB', 'بداية عمل الثانية', 'time', { value: '09:00' }),
+    F('endB', 'نهاية عمل الثانية', 'time', { value: '17:00' })],
+  run: function (v) {
+    var r = meetingTimePlanner(v);
+    var diffH = Math.abs(r.differenceMinutes) / 60;
+    var head = r.labelA + ' (UTC' + (r.offsetAMinutes >= 0 ? '+' : '') + fmt(r.offsetAMinutes / 60, 2).replace(/\.?0+$/, '') + ') عمل ' +
+      r.workA.start + '–' + r.workA.end + '\n' +
+      r.labelB + ' (UTC' + (r.offsetBMinutes >= 0 ? '+' : '') + fmt(r.offsetBMinutes / 60, 2).replace(/\.?0+$/, '') + ') عمل ' +
+      r.workB.start + '–' + r.workB.end + '\n' +
+      'فرق التوقيت في التاريخ ده: ' + fmt(diffH, 2).replace(/\.?0+$/, '') + ' ساعة' +
+      (r.differenceMinutes === 0 ? ' (نفس التوقيت)' : r.differenceMinutes > 0 ? ' — الثانية متقدمة' : ' — الأولى متقدمة') + '\n' +
+      '------------------------\n';
+    if (!r.hasOverlap) {
+      return { text: head + 'مفيش ساعات عمل مشتركة بين المدينتين في اليوم ده بساعات العمل دي — جرّب توسّع ساعات العمل أو يوم تاني.',
+        note: 'الحساب بفروق التوقيت الفعلية في التاريخ المختار (بما فيها التوقيت الصيفي)، وساعات العمل في نفس اليوم المحلي من غير ورديات ليلية.' };
+    }
+    return { text: head +
+      'الساعات المشتركة: ' + fmt(Math.floor(r.overlapMinutes / 60), 0) + ' ساعة و' + fmt(r.overlapMinutes % 60, 0) + ' دقيقة\n' +
+      'في ' + r.labelA + ': من ' + r.overlapA.start.text + ' لـ' + r.overlapA.end.text + '\n' +
+      'في ' + r.labelB + ': من ' + r.overlapB.start.text + ' لـ' + r.overlapB.end.text + '\n' +
+      'أقرب موعد مقترح: ' + r.suggestedA.text + ' عند الأولى = ' + r.suggestedB.text + ' عند الثانية',
+      note: 'الحساب بفروق التوقيت الفعلية في التاريخ المختار (بما فيها التوقيت الصيفي)، وساعات العمل في نفس اليوم المحلي من غير ورديات ليلية.' };
+  } },
+{ id: 'date-info-explorer', cat: 'util', name: 'مستكشف معلومات التاريخ',
+  desc: 'كل معلومات أي تاريخ: يوم الأسبوع، رقم الأسبوع ISO، يوم السنة، الربع، وهل السنة كبيسة.',
+  keywords: 'date info explorer iso week day of year quarter leap year معلومات تاريخ رقم اسبوع يوم السنة ربع كبيسة',
+  fields: [F('date', 'التاريخ', 'date', { wide: true, value: '2026-12-19' })],
+  run: function (v) {
+    var r = dateInfoExplorer(v.date);
+    return { text: r.fullText + '\n' +
+      '------------------------\n' +
+      'يوم الأسبوع: ' + r.weekday + ' (رقم ' + r.isoWeekday + ' في ترتيب ISO، الاتنين = 1)\n' +
+      'رقم الأسبوع ISO: ' + fmt(r.isoWeek, 0) + ' من سنة ISO ' + fmt(r.isoYear, 0) + '\n' +
+      'يوم السنة: ' + fmt(r.dayOfYear, 0) + ' من ' + fmt(r.daysInYear, 0) + ' (فاضل ' + fmt(r.daysLeftInYear, 0) + ' يوم بعد اليوم ده)\n' +
+      'الربع: ' + fmt(r.quarter, 0) + ' — الشهر: ' + r.monthName + ' (' + fmt(r.daysInMonth, 0) + ' يوم)\n' +
+      'السنة ' + fmt(r.year, 0) + ': ' + (r.isLeapYear ? 'كبيسة (366 يوم)' : 'مش كبيسة (365 يوم)') + '\n' +
+      'إجازة نهاية أسبوع في مصر (جمعة/سبت): ' + (r.isWeekendEgypt ? 'أيوه' : 'لأ') };
+  } },
+{ id: 'recipe-scaler', cat: 'util', name: 'تحجيم مقادير وصفة',
+  desc: 'كبّر أو صغّر مقادير أي وصفة من عدد حصص لعدد حصص تاني بنفس النسب.',
+  keywords: 'recipe scaler servings ingredients scale تحجيم وصفة مقادير حصص كمية طبخ',
+  fields: [F('ingredients', 'المقادير (كل مكوّن في سطر: الاسم، الكمية، الوحدة)', 'textarea', { wide: true, rows: 6, value: 'دقيق، 2، كوب\nسكر، 1، كوب\nبيض، 3، حبة\nلبن، 200، مل' }),
+    F('fromServings', 'الوصفة الأصلية تكفي (حصص)', 'number', { value: 4, step: 'any' }),
+    F('toServings', 'عايزها تكفي (حصص)', 'number', { value: 6, step: 'any' })],
+  run: function (v) {
+    var r = recipeScale(v.ingredients, v.fromServings, v.toServings);
+    var lines = ['المقادير لـ' + fmt(r.toServings) + ' حصص (معامل التحجيم ×' + fmt(r.factor, 3).replace(/\.?0+$/, '') + '):'];
+    r.items.forEach(function (item) {
+      lines.push('• ' + item.name + ': ' + fmt(item.scaled, 2).replace(/\.?0+$/, '') +
+        (item.unit ? ' ' + item.unit : '') + ' (كانت ' + fmt(item.quantity) + (item.unit ? ' ' + item.unit : '') + ')');
+    });
+    return { text: lines.join('\n'),
+      note: 'التحجيم خطي بنفس النسب — التوابل والملح والخميرة ووقت التسوية مش دايمًا بيزيدوا بنفس النسبة، ذوق وظبط بنفسك.' };
+  } },
+{ id: 'paint-tile-calculator', cat: 'util', name: 'حاسبة الدهان والبلاط',
+  desc: 'عدد علب الدهان أو البلاطات والكراتين لأي مساحة، مع الوشوش ونسبة هالك للقص والكسر.',
+  keywords: 'paint tile calculator coverage waste cans boxes دهان بلاط مساحة تغطية هالك علب كراتين سيراميك',
+  fields: [SEL('mode', 'نوع الحساب', [OPT('paint', 'دهان'), OPT('tile', 'بلاط / سيراميك')], 'paint'),
+    F('length', 'طول المساحة بالمتر', 'number', { value: 5, step: 'any' }),
+    F('width', 'عرض المساحة بالمتر', 'number', { value: 4, step: 'any' }),
+    F('wastePercent', 'نسبة الهالك %', 'number', { value: 10, step: 'any', hint: 'قص وكسر وزيادات — 10% بداية معقولة' }),
+    F('coveragePerCan', 'تغطية علبة الدهان (م²/علبة)', 'number', { value: 10, step: 'any', hint: 'للدهان بس — مكتوبة على العلبة' }),
+    F('coats', 'عدد وشوش الدهان', 'number', { value: 2, min: 1, max: 10 }),
+    F('tileLengthCm', 'طول البلاطة بالسم', 'number', { value: 60, step: 'any', hint: 'للبلاط بس' }),
+    F('tileWidthCm', 'عرض البلاطة بالسم', 'number', { value: 60, step: 'any' }),
+    F('tilesPerBox', 'بلاطات في الكرتونة (0 لو مش عارف)', 'number', { value: 0, min: 0 })],
+  run: function (v) {
+    var r = paintTileCalc(v);
+    if (r.mode === 'paint') {
+      return { text: 'المساحة: ' + fmt(r.area) + ' م² × ' + fmt(r.coats, 0) + ' وشوش + هالك ' + fmt(r.wastePercent) + '% = ' + fmt(r.paintAreaWithWaste) + ' م² دهان\n' +
+        'تغطية العلبة: ' + fmt(r.coveragePerCan) + ' م²\n' +
+        '------------------------\n' +
+        'محتاج: ' + fmt(r.cans, 0) + ' علبة (الحساب الدقيق ' + fmt(r.cansExact) + ' علبة، متقرب لأعلى)',
+        note: 'التغطية الحقيقية بتختلف بحالة الحيطة واللون والبرايمر — اسأل بتاع الدهانات وخد علبة زيادة للرتوش لو اللون مخلوط مخصوص.' };
+    }
+    return { text: 'المساحة: ' + fmt(r.area) + ' م² + هالك ' + fmt(r.wastePercent) + '% = ' + fmt(r.areaWithWaste) + ' م²\n' +
+      'مساحة البلاطة (' + fmt(r.tileLengthCm) + '×' + fmt(r.tileWidthCm) + ' سم): ' + fmt(r.tileArea, 4) + ' م²\n' +
+      '------------------------\n' +
+      'محتاج: ' + fmt(r.tiles, 0) + ' بلاطة (الحساب الدقيق ' + fmt(r.tilesExact, 1) + '، متقرب لأعلى)' +
+      (r.boxes != null ? '\nيعني ' + fmt(r.boxes, 0) + ' كرتونة (الكرتونة ' + fmt(r.tilesPerBox, 0) + ' بلاطة)' : ''),
+      note: 'الهالك بيزيد مع القصات الكتير والتركيب المائل — وخلّي بلاطات احتياطي من نفس التشغيلة للكسر بعدين.' };
+  } },
+{ id: 'statistics-calculator', cat: 'util', name: 'حاسبة الإحصاء الوصفي',
+  desc: 'متوسط ووسيط ومنوال وانحراف معياري ومدى وربيعيات لأي قائمة أرقام.',
+  keywords: 'statistics calculator mean median mode standard deviation range احصاء متوسط وسيط منوال انحراف معياري مدى',
+  fields: [F('numbers', 'الأرقام (افصلها بفاصلة أو مسافة أو سطر)', 'textarea', { wide: true, rows: 4, dir: 'ltr', value: '12, 15, 15, 18, 21, 24, 30' })],
+  run: function (v) {
+    var r = statisticsCalc(v.numbers);
+    return { text: 'العدد: ' + fmt(r.count, 0) + ' — المجموع: ' + fmt(r.sum, 4).replace(/\.?0+$/, '') + '\n' +
+      'المتوسط الحسابي: ' + fmt(r.mean, 4).replace(/\.?0+$/, '') + '\n' +
+      'الوسيط: ' + fmt(r.median, 4).replace(/\.?0+$/, '') + '\n' +
+      'المنوال: ' + (r.modes.length ? r.modes.map(function (x) { return fmt(x, 4).replace(/\.?0+$/, ''); }).join('، ') +
+        ' (اتكرر ' + fmt(r.modeFrequency, 0) + ' مرات)' : 'مفيش منوال — مفيش رقم اتكرر') + '\n' +
+      '------------------------\n' +
+      'الأصغر: ' + fmt(r.min, 4).replace(/\.?0+$/, '') + ' — الأكبر: ' + fmt(r.max, 4).replace(/\.?0+$/, '') +
+      ' — المدى: ' + fmt(r.range, 4).replace(/\.?0+$/, '') + '\n' +
+      'الربيع الأول Q1: ' + fmt(r.q1, 4).replace(/\.?0+$/, '') + ' — الربيع التالت Q3: ' + fmt(r.q3, 4).replace(/\.?0+$/, '') + '\n' +
+      'الانحراف المعياري (مجتمع): ' + fmt(r.stdPopulation, 4).replace(/\.?0+$/, '') +
+      ' — التباين: ' + fmt(r.variancePopulation, 4).replace(/\.?0+$/, '') +
+      (r.stdSample != null ? '\nالانحراف المعياري (عيّنة): ' + fmt(r.stdSample, 4).replace(/\.?0+$/, '') +
+        ' — التباين: ' + fmt(r.varianceSample, 4).replace(/\.?0+$/, '') : ''),
+      note: '«مجتمع» لو الأرقام دي هي كل البيانات، و«عيّنة» لو هي جزء من بيانات أكبر وعايز تقدّر تشتتها.' };
+  } },
     /*__MORE_TOOLS__*/
   ];
 
   return { cat: 'util', TOOLS: TOOLS, logic: {
     passwordGenerate, uuidGenerate, timestampToDate, dateToTimestamp, unitConvert, percentageCalc, ageCalc, dateDiff, utilPad2, utilIsInt, utilFmtNum, utilGcd, utilCheckRange, bmiCalc, aspectRatioCalc, randomPickWinner, randomNumbers, tzLabel, tzParts, tzOffsetMs, tzFormat, timezoneConvert, utilParseDate, hijriParts, hijriTupleCompare, hijriFromGregorian, gregorianFromHijri, tipCalc, fuelCostCalc, electricityCostCalc, cookingConvert, paperSizeCalc, baseConvert, toRoman, fromRoman, romanConvert, primeCheck, primesUpTo, quadraticSolve, quadraticRootText
 , loanAmortization, savingsGoalCalc, shapeGeometryCalc, triangleSolve, manualCurrencyConvert, zakatCalc, parseDuration, timeDurationCalc, diceCoinRoll, screenPpiCalc, clothingShoeConvert, dateAddSubtract, rentVsBuyCalc, barcodeCode39
+, hijriAgeCalc, countdownToDate, seededRandomGenerate, restaurantBillSplit, multiStopFuelTrip, coordinatesDistance, coordinatesConvert, meetingTimePlanner, dateInfoExplorer, recipeScale, paintTileCalc, statisticsCalc
     /*__MORE_LOGIC_EXPORT__*/
   } };
 });
