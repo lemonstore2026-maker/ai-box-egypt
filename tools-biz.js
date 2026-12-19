@@ -2084,6 +2084,466 @@
       monthlyRevenueNeeded: neededRevenue / 12
     };
   }
+  /* ================= batch 500: biz ================= */
+
+  function biz500Int(v, what, min, max) {
+    var n = bizNum(v, what);
+    if (Math.floor(n) !== n) err('خانة «' + what + '» لازم تكون عددًا صحيحًا من غير كسور.');
+    return bizRange(n, min, max, 'خانة «' + what + '» لازم تكون بين ' + fmt(min, 0) + ' و' + fmt(max, 0) + '.');
+  }
+  function biz500OptLines(text, what, maxLines, example) {
+    if (!String(text == null ? '' : text).trim()) return [];
+    return bizLines(text, what, maxLines, example).map(function (l) {
+      return bizCapText(l.replace(/^[-•*]\s*/, ''), 300, what, true);
+    });
+  }
+  function biz500Lines(text, what, maxLines, example) {
+    return bizLines(text, what, maxLines, example).map(function (l) {
+      return bizCapText(l.replace(/^[-•*]\s*/, ''), 300, what, true);
+    });
+  }
+
+  function youtubeContentPlanTemplate(channel, niche, audience, videosPerWeek, weeks, pillarsText, goal) {
+    var chan = bizCapText(channel, 120, 'اسم القناة', true);
+    var topic = bizCapText(niche, 200, 'مجال القناة', true);
+    var aud = bizCapText(audience, 200, 'الجمهور المستهدف', false);
+    var perWeek = biz500Int(videosPerWeek, 'عدد الفيديوهات أسبوعيًا', 1, 7);
+    var weekCount = biz500Int(weeks, 'عدد أسابيع الخطة', 1, 12);
+    var pillars = biz500Lines(pillarsText, 'محاور المحتوى', 8, 'شروحات للمبتدئين');
+    var goalText = bizCapText(goal, 300, 'هدف الفترة', false);
+    var formats = ['شرح خطوة بخطوة', 'أخطاء شائعة وحلولها', 'تجربة أو قصة عملية',
+      'مقارنة بين بديلين', 'إجابة عن أسئلة الجمهور', 'تحدي أو تطبيق عملي', 'ملخص وأهم الدروس'];
+    var rows = [], n = 0;
+    for (var w = 1; w <= weekCount; w++) {
+      for (var d = 0; d < perWeek; d++) {
+        n++;
+        rows.push({ number: n, week: w, pillar: pillars[(n - 1) % pillars.length],
+          format: formats[(n - 1) % formats.length] });
+      }
+    }
+    var lines = ['خطة محتوى يوتيوب (قالب) — ' + chan, '',
+      'المجال: ' + topic];
+    if (aud) lines.push('الجمهور المستهدف: ' + aud);
+    if (goalText) lines.push('هدف الفترة: ' + goalText);
+    lines.push('إيقاع النشر: ' + fmt(perWeek, 0) + ' فيديو أسبوعيًا لمدة ' + fmt(weekCount, 0) +
+      ' أسبوع = ' + fmt(rows.length, 0) + ' فيديو', '',
+      'محاور المحتوى: ' + pillars.join(' · '), '');
+    var currentWeek = 0;
+    rows.forEach(function (r) {
+      if (r.week !== currentWeek) { currentWeek = r.week; lines.push('## الأسبوع ' + r.week); }
+      lines.push('- فيديو ' + r.number + ': [' + r.pillar + '] بصيغة «' + r.format +
+        '» — العنوان المقترح: __________ | الصورة المصغرة: __________ | موعد النشر: __________');
+    });
+    lines.push('', 'قائمة تجهيز كل فيديو:',
+      '- [ ] فكرة واحدة واضحة وعنوان يعبّر عن فايدة المشاهد',
+      '- [ ] أول 30 ثانية: المشكلة والنتيجة اللي هيوصلها المشاهد',
+      '- [ ] صورة مصغرة مقروءة على الموبايل ووصف وفصول زمنية',
+      '- [ ] دعوة إجراء واحدة بس (اشتراك/تعليق/فيديو تالي)',
+      '- [ ] بعد النشر: رد على التعليقات وسجّل المشاهدات والاحتفاظ بعد 48 ساعة');
+    return { channel: chan, pillars: pillars, rows: rows, totalVideos: rows.length,
+      text: lines.join('\n') };
+  }
+
+  function reelsContentCalendarTemplate(account, niche, days, pillarsText, cta) {
+    var acc = bizCapText(account, 120, 'اسم الحساب أو النشاط', true);
+    var topic = bizCapText(niche, 200, 'مجال المحتوى', true);
+    var dayCount = biz500Int(days, 'عدد أيام التقويم', 3, 30);
+    var pillars = biz500Lines(pillarsText, 'محاور الريلز', 8, 'نصائح سريعة');
+    var ctaText = bizCapText(cta, 200, 'دعوة الإجراء', false);
+    var hooks = ['ابدأ بالمشكلة في أول ثانيتين', 'ابدأ بالنتيجة قبل الشرح',
+      'سؤال مباشر للجمهور', 'رقم أو خطأ شائع في أول جملة',
+      'قبل/بعد في أول لقطة', 'اعتراف أو تجربة شخصية قصيرة',
+      '«لو بتعمل كذا، وقّف» — تحذير مفيد'];
+    var rows = [];
+    for (var d = 1; d <= dayCount; d++) {
+      rows.push({ day: d, pillar: pillars[(d - 1) % pillars.length],
+        hook: hooks[(d - 1) % hooks.length] });
+    }
+    var lines = ['تقويم محتوى ريلز (قالب) — ' + acc, '',
+      'المجال: ' + topic,
+      'المدة: ' + fmt(dayCount, 0) + ' يوم · المحاور: ' + pillars.join(' · ') + ''];
+    if (ctaText) lines.push('دعوة الإجراء الثابتة: ' + ctaText);
+    lines.push('');
+    rows.forEach(function (r) {
+      lines.push('اليوم ' + r.day + ': [' + r.pillar + '] — ' + r.hook +
+        ' | الفكرة: __________ | النص على الشاشة: __________ | موعد النشر: ______');
+    });
+    lines.push('', 'قواعد تنفيذ سريعة:',
+      '- فيديو عمودي، إضاءة واضحة، ونص مقروء من غير ما يغطي وش المتكلم',
+      '- ترجمة أو نص على الشاشة لأن ناس كتير بتتفرج من غير صوت',
+      '- صوّر كذا ريل في جلسة واحدة وجدولهم بدل التصوير اليومي',
+      '- سجّل بعد النشر: المشاهدات، الحفظ، المشاركات، والتعليقات — وكرر اللي نجح بصيغة جديدة');
+    return { account: acc, pillars: pillars, rows: rows, totalDays: dayCount,
+      text: lines.join('\n') };
+  }
+
+  function adsenseEarningsEstimatorManual(monthlyViews, rpm, monetizedPercent, currency) {
+    var views = bizRange(bizNum(monthlyViews, 'المشاهدات الشهرية'), 0, 100000000000,
+      'المشاهدات الشهرية لازم تكون صفر أو أكتر.');
+    var rpmValue = bizRange(bizNum(rpm, 'RPM بإدخالك اليدوي'), 0, 100000,
+      'الـRPM لازم يكون صفر أو أكتر — ودي قيمة انت بتدخلها بنفسك من حسابك أو تقديرك.');
+    var pct = bizRange(bizOptNum(monetizedPercent, 'نسبة المشاهدات المؤهلة للإعلانات', 100), 0, 100,
+      'نسبة المشاهدات المؤهلة لازم تكون بين 0 و100%.');
+    var curr = bizCapText(currency, 30, 'العملة', false) || 'وحدة عملة';
+    var eligibleViews = views * pct / 100;
+    var monthly = eligibleViews / 1000 * rpmValue;
+    return { monthlyViews: views, rpm: rpmValue, monetizedPercent: pct, currency: curr,
+      eligibleViews: eligibleViews, monthlyEstimate: monthly,
+      dailyEstimate: monthly / 30, annualEstimate: monthly * 12,
+      lowScenario: monthly * 0.7, highScenario: monthly * 1.3 };
+  }
+
+  function videoDescriptionTemplate(title, summary, chaptersText, linksText, hashtagsText, cta) {
+    var videoTitle = bizCapText(title, 200, 'عنوان الفيديو', true);
+    var sum = bizCapText(summary, 1000, 'ملخص الفيديو', true);
+    var chapters = biz500OptLines(chaptersText, 'الفصول الزمنية', 30, '00:00 المقدمة');
+    chapters.forEach(function (c, i) {
+      if (!/^\d{1,2}:\d{2}(:\d{2})?\s+\S/.test(c)) {
+        err('السطر ' + (i + 1) + ' في الفصول الزمنية: الصيغة «00:00 عنوان الفصل».');
+      }
+    });
+    var links = biz500OptLines(linksText, 'الروابط', 20, 'الموقع | https://example.com');
+    var tagsRaw = bizCapText(hashtagsText, 500, 'الهاشتاجات', false);
+    var tags = tagsRaw ? tagsRaw.split(/[\s,،]+/).filter(Boolean).map(function (t) {
+      return t.charAt(0) === '#' ? t : '#' + t;
+    }) : [];
+    if (tags.length > 30) err('الهاشتاجات كتير زيادة — الحد الأقصى 30 هاشتاج.');
+    var ctaText = bizCapText(cta, 300, 'دعوة الإجراء', false);
+    var lines = [videoTitle, '', sum];
+    if (ctaText) lines.push('', ctaText);
+    if (chapters.length) {
+      lines.push('', 'فصول الفيديو:');
+      chapters.forEach(function (c) { lines.push(c); });
+    }
+    if (links.length) {
+      lines.push('', 'روابط مفيدة:');
+      links.forEach(function (l) { lines.push('- ' + l); });
+    }
+    if (tags.length) lines.push('', tags.join(' '));
+    return { title: videoTitle, chapters: chapters, links: links, hashtags: tags,
+      text: lines.join('\n') };
+  }
+
+  function interviewQuestionsTemplate(role, level, skillsText, company) {
+    var job = bizCapText(role, 150, 'المسمى الوظيفي', true);
+    var levels = { junior: 'مبتدئ', mid: 'متوسط الخبرة', senior: 'خبير/قيادي' };
+    if (!levels[level]) err('اختر مستوى الوظيفة: مبتدئ أو متوسط الخبرة أو خبير.');
+    var skills = biz500Lines(skillsText, 'المهارات المطلوبة', 12, 'إدارة الوقت');
+    var comp = bizCapText(company, 150, 'اسم الشركة', false);
+    var depth = level === 'junior'
+      ? 'ركّز على الأساسيات وقابلية التعلم بأمثلة من الدراسة أو التدريب.'
+      : level === 'senior'
+        ? 'ركّز على القرارات الصعبة، الأثر القابل للقياس، وقيادة الآخرين.'
+        : 'ركّز على الخبرة العملية والاستقلالية في تنفيذ المهام.';
+    var lines = ['أسئلة مقابلة (قالب) — ' + job + ' (' + levels[level] + ')' +
+      (comp ? ' في ' + comp : ''), '', depth, '',
+      '## أسئلة عامة',
+      '1. عرّف بنفسك في دقيقتين من زاوية علاقتك بالوظيفة دي.',
+      '2. إيه أكتر إنجاز مهني فخور بيه؟ وإيه كان دورك الشخصي فيه بالظبط؟',
+      '3. ليه عايز الوظيفة دي عندنا تحديدًا؟', '',
+      '## أسئلة حسب المهارة'];
+    var n = 3;
+    skills.forEach(function (s) {
+      lines.push(++n + '. [' + s + '] احكي عن موقف استخدمت فيه «' + s +
+        '» وحققت نتيجة — إيه كانت المشكلة، عملت إيه، والنتيجة كانت إيه؟');
+      lines.push(++n + '. [' + s + '] لو واجهتك مشكلة صعبة في «' + s +
+        '» ومفيش حد يساعدك، هتبدأ منين؟');
+    });
+    lines.push('', '## أسئلة موقف وسلوك',
+      ++n + '. احكي عن خلاف مع زميل أو مدير — اتعاملت معاه إزاي وطلعت بإيه؟',
+      ++n + '. احكي عن مرة فشلت أو غلطت في الشغل — اتعلمت إيه وغيّرت إيه بعدها؟',
+      ++n + '. لو اتطلب منك مهمتين عاجلين في نفس الوقت، هترتب أولوياتك إزاي؟',
+      '', '## ختام المقابلة',
+      '- إيه أسئلتك لينا عن الفريق وطبيعة الشغل؟',
+      '- توقعاتك للمرتب وموعد إمكانية البدء؟',
+      '- الخطوة الجاية وموعد الرد المتوقع (قولها بوضوح للمرشح).',
+      '', '## نموذج تقييم سريع (لكل مرشح)',
+      'المهارة/المعيار | الدرجة من 5 | دليل من إجابات المرشح');
+    skills.forEach(function (s) { lines.push(s + ' |   | '); });
+    lines.push('التواصل |   | ', 'حل المشكلات |   | ', 'الملاءمة للفريق |   | ',
+      'القرار المبدئي: قبول / مقابلة تانية / اعتذار — والسبب: __________');
+    return { role: job, level: level, skills: skills, questionCount: n,
+      text: lines.join('\n') };
+  }
+
+  function jobDescriptionTemplate(title, company, location, jobType, responsibilitiesText,
+      requirementsText, benefitsText) {
+    var job = bizCapText(title, 150, 'المسمى الوظيفي', true);
+    var comp = bizCapText(company, 150, 'اسم الشركة', false);
+    var loc = bizCapText(location, 150, 'مكان العمل', false);
+    var types = { full: 'دوام كامل', part: 'دوام جزئي', remote: 'عن بُعد',
+      hybrid: 'هجين (مكتب + عن بُعد)', freelance: 'عمل حر/مشروع' };
+    if (!types[jobType]) err('اختر نوع الوظيفة: دوام كامل أو جزئي أو عن بُعد أو هجين أو عمل حر.');
+    var responsibilities = biz500Lines(responsibilitiesText, 'المسؤوليات', 20,
+      'تنفيذ المهام اليومية للقسم');
+    var requirements = biz500Lines(requirementsText, 'المتطلبات', 20,
+      'خبرة سنتين في مجال مشابه');
+    var benefits = biz500OptLines(benefitsText, 'المزايا', 15, 'تأمين طبي');
+    var lines = ['إعلان وظيفة (قالب): ' + job];
+    if (comp) lines.push('الشركة: ' + comp);
+    lines.push('نوع العمل: ' + types[jobType] + (loc ? ' · المكان: ' + loc : ''), '',
+      '## عن الدور',
+      'بندور على «' + job + '»' + (comp ? ' ينضم لفريق ' + comp : '') +
+      ' — [اكتب سطرين عن هدف الدور وأهميته للفريق].', '',
+      '## المسؤوليات');
+    responsibilities.forEach(function (r) { lines.push('- ' + r); });
+    lines.push('', '## المتطلبات');
+    requirements.forEach(function (r) { lines.push('- ' + r); });
+    if (benefits.length) {
+      lines.push('', '## المزايا');
+      benefits.forEach(function (b) { lines.push('- ' + b); });
+    }
+    lines.push('', '## طريقة التقديم',
+      '[اكتب وسيلة التقديم: رابط نموذج أو بريد إلكتروني، وآخر موعد للتقديم إن وجد.]',
+      'سيتم التواصل مع المرشحين المطابقين للمتطلبات فقط.');
+    return { title: job, jobType: jobType, responsibilities: responsibilities,
+      requirements: requirements, benefits: benefits, text: lines.join('\n') };
+  }
+
+  function employeeOnboardingChecklist(employee, role, startDateIso, manager, toolsText) {
+    var name = bizCapText(employee, 120, 'اسم الموظف الجديد', false);
+    var job = bizCapText(role, 150, 'المسمى الوظيفي', true);
+    var mgr = bizCapText(manager, 120, 'المدير المباشر', false);
+    var tools = biz500OptLines(toolsText, 'الأدوات والحسابات', 20, 'بريد الشركة');
+    var start = null;
+    if (String(startDateIso || '').trim()) start = bizParseDate(startDateIso, 'تاريخ بدء العمل');
+    function dateAt(offset) {
+      if (!start) return '';
+      var d = new Date(start.getTime() + offset * 86400000);
+      return ' (' + d.getUTCDate() + '/' + (d.getUTCMonth() + 1) + '/' + d.getUTCFullYear() + ')';
+    }
+    var phases = [
+      { offset: -3, title: 'قبل أول يوم', tasks: [
+        'تجهيز العقد والأوراق المطلوبة وإبلاغ الموظف بيها',
+        'تجهيز مكان العمل والمعدات والحسابات الأساسية',
+        'تعيين زميل مرافق (Buddy) لأول أسبوعين',
+        'إرسال رسالة ترحيب فيها: موعد الحضور، المكان، ومين هيستقبله'] },
+      { offset: 0, title: 'اليوم الأول', tasks: [
+        'استقبال وجولة تعريفية بالمكان والفريق',
+        'تسليم المعدات وتفعيل الحسابات وتجربة الدخول',
+        'شرح هيكل الفريق وقنوات التواصل ومواعيد الاجتماعات',
+        'اتفاق على مهمة أولى صغيرة واضحة لليوم التاني'] },
+      { offset: 7, title: 'نهاية الأسبوع الأول', tasks: [
+        'مراجعة: إيه اللي واضح وإيه اللي لسه ملخبط؟',
+        'التعريف بأهداف القسم ومؤشرات قياس الدور',
+        'إتمام أي تدريبات إلزامية (سياسات، أمان، أدوات)'] },
+      { offset: 30, title: 'أول 30 يوم — تعلّم', tasks: [
+        'إنهاء خطة التدريب الأساسية على مهام الدور',
+        'تنفيذ مهام حقيقية بمراجعة المدير أو الزميل المرافق',
+        'اجتماع تقييم أول: نقاط قوة + أولويات للشهر الجاي'] },
+      { offset: 60, title: 'أول 60 يوم — مساهمة', tasks: [
+        'تولّي مهام كاملة باستقلالية متزايدة',
+        'المشاركة في اجتماعات الفريق واقتراح تحسين واحد على الأقل',
+        'مراجعة التقدم مقابل أهداف أول 30 يوم'] },
+      { offset: 90, title: 'أول 90 يوم — اندماج', tasks: [
+        'تقييم شامل لفترة التجربة حسب سياسة الشركة',
+        'الاتفاق على أهداف الربع الجاي وخطة تطوير',
+        'تأكيد كل الصلاحيات والأدوات اللازمة للدور'] }
+    ];
+    var lines = ['قائمة تأهيل موظف جديد (قالب) — ' + job];
+    if (name) lines.push('الموظف: ' + name);
+    if (mgr) lines.push('المدير المباشر: ' + mgr);
+    if (start) lines.push('تاريخ بدء العمل:' + dateAt(0));
+    if (tools.length) {
+      lines.push('', 'الأدوات والحسابات المطلوب تجهيزها:');
+      tools.forEach(function (t) { lines.push('- [ ] ' + t); });
+    }
+    phases.forEach(function (p) {
+      lines.push('', '## ' + p.title + dateAt(p.offset));
+      p.tasks.forEach(function (t) { lines.push('- [ ] ' + t); });
+    });
+    return { role: job, phases: phases, tools: tools, hasDate: !!start,
+      text: lines.join('\n') };
+  }
+
+  function ecommerceReturnRateCalc(orders, returns, returnedValue, grossRevenue) {
+    var orderCount = biz500Int(orders, 'إجمالي الطلبات', 1, 1000000000);
+    var returnCount = biz500Int(returns, 'الطلبات المرتجعة', 0, 1000000000);
+    if (returnCount > orderCount) {
+      err('المرتجعات أكبر من إجمالي الطلبات — الأرقام لازم تكون لنفس الفترة، راجع الإدخال.');
+    }
+    var retValue = bizRange(bizOptNum(returnedValue, 'قيمة المرتجعات', 0), 0, 1000000000000,
+      'قيمة المرتجعات لازم تكون صفر أو أكتر.');
+    var revenue = bizRange(bizOptNum(grossRevenue, 'إجمالي المبيعات قبل المرتجعات', 0), 0, 1000000000000,
+      'إجمالي المبيعات لازم يكون صفر أو أكتر.');
+    if (revenue > 0 && retValue > revenue) {
+      err('قيمة المرتجعات أكبر من إجمالي المبيعات — راجع الأرقام ونفس الفترة.');
+    }
+    return { orders: orderCount, returns: returnCount,
+      returnRatePercent: returnCount / orderCount * 100,
+      keptOrders: orderCount - returnCount,
+      keptRatePercent: (orderCount - returnCount) / orderCount * 100,
+      returnedValue: retValue, grossRevenue: revenue,
+      valueReturnRatePercent: revenue > 0 ? retValue / revenue * 100 : null,
+      netRevenue: revenue > 0 ? revenue - retValue : null,
+      avgReturnedOrderValue: returnCount > 0 && retValue > 0 ? retValue / returnCount : null };
+  }
+
+  function cartAbandonmentCalc(cartsCreated, completedOrders, avgCartValue) {
+    var carts = biz500Int(cartsCreated, 'السلال المنشأة أو بدايات الدفع', 1, 1000000000);
+    var completed = biz500Int(completedOrders, 'الطلبات المكتملة', 0, 1000000000);
+    if (completed > carts) {
+      err('الطلبات المكتملة أكبر من السلال — الأرقام لازم تكون لنفس الفترة ونفس تعريف «سلة».');
+    }
+    var avg = bizRange(bizOptNum(avgCartValue, 'متوسط قيمة السلة', 0), 0, 1000000000000,
+      'متوسط قيمة السلة لازم يكون صفر أو أكتر.');
+    var abandoned = carts - completed;
+    return { carts: carts, completed: completed, abandoned: abandoned,
+      abandonmentRatePercent: abandoned / carts * 100,
+      completionRatePercent: completed / carts * 100,
+      avgCartValue: avg,
+      abandonedValue: avg > 0 ? abandoned * avg : null,
+      recoveredValueAt10Percent: avg > 0 ? abandoned * 0.1 * avg : null };
+  }
+
+  function averageOrderValueCalc(totalRevenue, orders, targetAov, itemsSold) {
+    var revenue = bizMoney(totalRevenue, 'إجمالي إيراد الطلبات', 0.01);
+    var orderCount = biz500Int(orders, 'عدد الطلبات', 1, 1000000000);
+    var target = bizRange(bizOptNum(targetAov, 'متوسط قيمة الطلب المستهدف', 0), 0, 1000000000000,
+      'المتوسط المستهدف لازم يكون صفر أو أكتر.');
+    var items = bizRange(bizOptNum(itemsSold, 'عدد المنتجات المباعة', 0), 0, 1000000000,
+      'عدد المنتجات المباعة لازم يكون صفر أو أكتر.');
+    var aov = revenue / orderCount;
+    return { revenue: revenue, orders: orderCount, aov: aov,
+      targetAov: target > 0 ? target : null,
+      gapPerOrder: target > 0 ? target - aov : null,
+      revenueAtTarget: target > 0 ? target * orderCount : null,
+      extraRevenueNeeded: target > 0 ? Math.max(0, target * orderCount - revenue) : null,
+      itemsSold: items > 0 ? items : null,
+      itemsPerOrder: items > 0 ? items / orderCount : null,
+      revenuePerItem: items > 0 ? revenue / items : null };
+  }
+
+  function stockDaysCoverCalc(currentStock, avgDailySales, leadTimeDays, safetyDays, targetCoverDays) {
+    var stock = bizRange(bizNum(currentStock, 'المخزون الحالي'), 0, 1000000000,
+      'المخزون الحالي لازم يكون صفر أو أكتر.');
+    var daily = bizRange(bizNum(avgDailySales, 'متوسط البيع اليومي'), 0.0001, 1000000000,
+      'متوسط البيع اليومي لازم يكون أكبر من صفر عشان نحسب أيام التغطية.');
+    var lead = bizRange(bizOptNum(leadTimeDays, 'مدة توريد المورد بالأيام', 0), 0, 365,
+      'مدة التوريد لازم تكون بين 0 و365 يوم.');
+    var safety = bizRange(bizOptNum(safetyDays, 'أيام مخزون الأمان', 0), 0, 365,
+      'أيام مخزون الأمان لازم تكون بين 0 و365 يوم.');
+    var target = bizRange(bizOptNum(targetCoverDays, 'أيام التغطية المستهدفة بعد الطلب', 0), 0, 730,
+      'أيام التغطية المستهدفة لازم تكون بين 0 و730 يوم.');
+    var daysCover = stock / daily;
+    var reorderPoint = daily * (lead + safety);
+    var suggestedOrder = target > 0 ? Math.max(0, Math.ceil(daily * target - stock)) : null;
+    return { stock: stock, avgDailySales: daily, daysCover: daysCover,
+      weeksCover: daysCover / 7, leadTimeDays: lead, safetyDays: safety,
+      reorderPoint: reorderPoint, needsReorder: stock <= reorderPoint,
+      stockAfterLeadTime: stock - daily * lead,
+      targetCoverDays: target > 0 ? target : null,
+      suggestedOrderQty: suggestedOrder };
+  }
+
+  function supplierComparisonTemplate(product, suppliersText) {
+    var item = bizCapText(product, 200, 'المنتج أو الخامة', true);
+    var linesIn = bizLines(suppliersText, 'بيانات الموردين', 20,
+      'مورد أ, 50, 500, 7, 100, 4');
+    if (linesIn.length < 2) err('اكتب موردين على الأقل عشان المقارنة يبقى ليها معنى.');
+    var suppliers = linesIn.map(function (line, idx) {
+      var parts = bizSplitLine(line);
+      if (parts.length < 5 || parts.length > 6) {
+        err('السطر ' + (idx + 1) + ': الصيغة «اسم المورد, سعر الوحدة, الشحن الإجمالي, مدة التوريد بالأيام, الحد الأدنى للطلب» ' +
+          'وتقييم الجودة من 5 اختياري في الآخر. مثال: مورد أ, 50, 500, 7, 100, 4');
+      }
+      var name = bizCapText(parts[0], 100, 'اسم المورد في السطر ' + (idx + 1), true);
+      var unitPrice = bizMoney(parts[1], 'سعر وحدة «' + name + '»', 0.01);
+      var shipping = bizMoney(parts[2], 'شحن «' + name + '»');
+      var leadDays = bizRange(bizNum(parts[3], 'مدة توريد «' + name + '»'), 0, 365,
+        'مدة توريد «' + name + '» لازم تكون بين 0 و365 يوم.');
+      var minOrder = bizRange(bizNum(parts[4], 'الحد الأدنى لطلب «' + name + '»'), 1, 1000000000,
+        'الحد الأدنى لطلب «' + name + '» لازم يكون 1 على الأقل.');
+      var quality = null;
+      if (parts.length === 6 && String(parts[5]).trim() !== '') {
+        quality = bizRange(bizNum(parts[5], 'تقييم جودة «' + name + '»'), 0, 5,
+          'تقييم جودة «' + name + '» لازم يكون بين 0 و5 — وهو تقييمك انت.');
+      }
+      var minOrderTotal = unitPrice * minOrder + shipping;
+      return { name: name, unitPrice: unitPrice, shipping: shipping, leadDays: leadDays,
+        minOrder: minOrder, quality: quality, minOrderTotal: minOrderTotal,
+        landedUnitCost: minOrderTotal / minOrder };
+    });
+    var byCost = suppliers.slice().sort(function (a, b) { return a.landedUnitCost - b.landedUnitCost; });
+    var bySpeed = suppliers.slice().sort(function (a, b) { return a.leadDays - b.leadDays; });
+    var out = ['مقارنة موردين (قالب) — ' + item, '',
+      'المورد | سعر الوحدة | الشحن | مدة التوريد | الحد الأدنى | إجمالي الحد الأدنى | تكلفة الوحدة بالشحن | الجودة (تقييمك)'];
+    suppliers.forEach(function (s) {
+      out.push(s.name + ' | ' + fmt(s.unitPrice) + ' | ' + fmt(s.shipping) + ' | ' +
+        fmt(s.leadDays, 0) + ' يوم | ' + fmt(s.minOrder, 0) + ' | ' + fmt(s.minOrderTotal) +
+        ' | ' + fmt(s.landedUnitCost) + ' | ' + (s.quality == null ? '—' : fmt(s.quality, 1) + '/5'));
+    });
+    out.push('', 'الأرخص بتكلفة الوحدة شاملة الشحن: ' + byCost[0].name +
+      ' (' + fmt(byCost[0].landedUnitCost) + ' للوحدة عند الحد الأدنى)',
+      'الأسرع في التوريد: ' + bySpeed[0].name + ' (' + fmt(bySpeed[0].leadDays, 0) + ' يوم)',
+      '', 'أسئلة قبل ما تقرر:',
+      '- شروط الدفع والضمان وسياسة الاستبدال عند كل مورد؟',
+      '- عينة أو طلب تجريبي صغير قبل الالتزام بكمية كبيرة؟',
+      '- السعر ثابت لحد إمتى؟ وبيتغير مع الكمية الأكبر إزاي؟');
+    return { product: item, suppliers: suppliers,
+      cheapest: byCost[0].name, fastest: bySpeed[0].name, text: out.join('\n') };
+  }
+
+  function emailCampaignMetricsCalc(sent, bounced, opened, clicked, conversions, revenue, cost) {
+    var sentCount = biz500Int(sent, 'الرسائل المرسلة', 1, 1000000000);
+    var bouncedCount = bizRange(bizOptNum(bounced, 'الرسائل المرتدة', 0), 0, 1000000000,
+      'الرسائل المرتدة لازم تكون صفر أو أكتر.');
+    if (Math.floor(bouncedCount) !== bouncedCount) err('الرسائل المرتدة لازم تكون عددًا صحيحًا.');
+    if (bouncedCount > sentCount) err('المرتدة أكبر من المرسلة — راجع الأرقام.');
+    var delivered = sentCount - bouncedCount;
+    if (delivered <= 0) err('مفيش رسائل وصلت فعلًا (المرتدة = المرسلة) — مفيش معدلات تتحسب.');
+    var openedCount = biz500Int(opened, 'مرات الفتح الفريدة', 0, 1000000000);
+    var clickedCount = biz500Int(clicked, 'النقرات الفريدة', 0, 1000000000);
+    if (openedCount > delivered) err('الفتح أكبر من الرسائل اللي وصلت — استخدم الفتح الفريد لنفس الحملة.');
+    if (clickedCount > delivered) err('النقرات أكبر من الرسائل اللي وصلت — استخدم النقرات الفريدة لنفس الحملة.');
+    var conv = bizRange(bizOptNum(conversions, 'التحويلات', 0), 0, 1000000000,
+      'التحويلات لازم تكون صفر أو أكتر.');
+    var rev = bizRange(bizOptNum(revenue, 'الإيراد من الحملة', 0), 0, 1000000000000,
+      'الإيراد لازم يكون صفر أو أكتر.');
+    var campaignCost = bizRange(bizOptNum(cost, 'تكلفة الحملة', 0), 0, 1000000000000,
+      'تكلفة الحملة لازم تكون صفر أو أكتر.');
+    return { sent: sentCount, bounced: bouncedCount, delivered: delivered,
+      bounceRatePercent: bouncedCount / sentCount * 100,
+      opened: openedCount, clicked: clickedCount,
+      openRatePercent: openedCount / delivered * 100,
+      ctrPercent: clickedCount / delivered * 100,
+      ctorPercent: openedCount > 0 ? clickedCount / openedCount * 100 : null,
+      conversions: conv > 0 ? conv : null,
+      conversionRatePercent: conv > 0 && clickedCount > 0 ? conv / clickedCount * 100 : null,
+      revenue: rev > 0 ? rev : null,
+      revenuePerDelivered: rev > 0 ? rev / delivered : null,
+      cost: campaignCost > 0 ? campaignCost : null,
+      roiPercent: campaignCost > 0 && rev > 0 ? (rev - campaignCost) / campaignCost * 100 : null };
+  }
+
+  function pressReleaseTemplate(company, headline, cityDate, summary, pointsText, quote,
+      spokesperson, contact) {
+    var comp = bizCapText(company, 150, 'اسم الجهة أو الشركة', true);
+    var head = bizCapText(headline, 250, 'عنوان البيان', true);
+    var place = bizCapText(cityDate, 150, 'المدينة والتاريخ', false);
+    var sum = bizCapText(summary, 1000, 'ملخص الخبر', true);
+    var points = biz500OptLines(pointsText, 'نقاط التفاصيل', 15, 'تفصيلة مهمة عن الخبر');
+    var quoteText = bizCapText(quote, 600, 'التصريح المقتبس', false);
+    var speaker = bizCapText(spokesperson, 150, 'صاحب التصريح ومنصبه', false);
+    var contactText = bizCapText(contact, 300, 'بيانات التواصل الإعلامي', false);
+    var lines = ['بيان صحفي (قالب)', '', head, ''];
+    if (place) lines.push(place + ' —');
+    lines.push(sum);
+    if (points.length) {
+      lines.push('');
+      points.forEach(function (p) { lines.push(p); });
+    }
+    if (quoteText) {
+      lines.push('', '«' + quoteText + '»' + (speaker ? ' — ' + speaker + '.' : ''));
+    }
+    lines.push('', 'عن ' + comp + ':',
+      '[اكتب فقرة تعريفية قصيرة: الجهة بتعمل إيه، من إمتى، وبتخدم مين.]',
+      '', 'للتواصل الإعلامي:',
+      contactText || '[الاسم — البريد الإلكتروني — رقم الهاتف]',
+      '', '###', '(نهاية البيان)');
+    return { company: comp, headline: head, points: points, text: lines.join('\n') };
+  }
+
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -3015,6 +3475,258 @@
         return { text: lines.join('\n'), filename: 'consultant-rate.txt',
           note: 'احتياطي الضرائب نسبة تقديرية منك — مش حساب ضريبي رسمي. السعر النهائي بيتأثر بالسوق وخبرتك ونوع العميل.' };
       } },
+    { id: 'youtube-content-plan-template', cat: 'biz', name: 'قالب خطة محتوى يوتيوب', desc: 'قالب خطة فيديوهات يوتيوب لأسابيع: محاور محتوى وصيغ متنوعة وقائمة تجهيز لكل فيديو.',
+      keywords: 'youtube content plan template calendar videos channel خطة محتوى يوتيوب قالب فيديوهات قناة تقويم',
+      fields: [F('channel', 'اسم القناة', 'text', { wide: true, value: 'قناة تعليم التصميم' }),
+        F('niche', 'مجال القناة', 'text', { wide: true, value: 'تعليم التصميم للمبتدئين' }),
+        F('audience', 'الجمهور المستهدف (اختياري)', 'text', { wide: true, value: 'مبتدئين عايزين يشتغلوا فريلانس' }),
+        F('perWeek', 'فيديوهات أسبوعيًا', 'number', { value: 2, min: 1, max: 7, step: 1 }),
+        F('weeks', 'عدد أسابيع الخطة', 'number', { value: 4, min: 1, max: 12, step: 1 }),
+        F('pillars', 'محاور المحتوى — كل محور في سطر', 'textarea',
+          { wide: true, value: 'شروحات أساسية\nأخطاء المبتدئين\nمشاريع تطبيقية' }),
+        F('goal', 'هدف الفترة (اختياري)', 'text', { wide: true, value: 'الوصول لأول 1000 مشترك' })],
+      run: function (v) {
+        var r = youtubeContentPlanTemplate(v.channel, v.niche, v.audience, v.perWeek, v.weeks, v.pillars, v.goal);
+        return { text: r.text, filename: 'youtube-content-plan.txt',
+          note: 'ده قالب تخطيط — العناوين والأفكار النهائية منك، والانتظام أهم من كمال أول فيديوهات.' };
+      } },
+    { id: 'reels-content-calendar-template', cat: 'biz', name: 'قالب تقويم محتوى ريلز', desc: 'قالب تقويم ريلز يومي لحد 30 يوم: محاور متناوبة وأفكار بدايات جاذبة وقواعد تنفيذ.',
+      keywords: 'reels content calendar template instagram short video تقويم ريلز قالب محتوى انستجرام فيديو قصير',
+      fields: [F('account', 'اسم الحساب أو النشاط', 'text', { wide: true, value: 'متجر ملابس أونلاين' }),
+        F('niche', 'مجال المحتوى', 'text', { wide: true, value: 'تنسيق ملابس وعروض المتجر' }),
+        F('days', 'عدد أيام التقويم', 'number', { value: 14, min: 3, max: 30, step: 1 }),
+        F('pillars', 'محاور الريلز — كل محور في سطر', 'textarea',
+          { wide: true, value: 'نصائح تنسيق\nمنتجات جديدة\nآراء عملاء\nعروض وخصومات' }),
+        F('cta', 'دعوة إجراء ثابتة (اختياري)', 'text', { wide: true, value: 'اطلب من رابط البايو — الدفع عند الاستلام' })],
+      run: function (v) {
+        var r = reelsContentCalendarTemplate(v.account, v.niche, v.days, v.pillars, v.cta);
+        return { text: r.text, filename: 'reels-calendar.txt',
+          note: 'قالب تنظيم بس — راجع أي صوت أو مادة بتستخدمها من ناحية حقوق النشر قبل الرفع.' };
+      } },
+    { id: 'adsense-earnings-estimator-manual', cat: 'biz', name: 'مقدّر أرباح AdSense (إدخال يدوي)', desc: 'تقدير شهري ويومي وسنوي من مشاهدات وRPM انت بتدخلهم بنفسك — تقديري بإدخال يدوي، من غير أي وعد بأرباح.',
+      keywords: 'adsense earnings estimator rpm manual revenue calculator أرباح ادسنس تقدير مشاهدات يوتيوب موقع',
+      fields: [F('views', 'المشاهدات الشهرية', 'number', { value: 100000, min: 0, step: 'any' }),
+        F('rpm', 'RPM — إيراد كل 1000 مشاهدة (بإدخالك اليدوي)', 'number', { value: 30, min: 0, step: 'any',
+          hint: 'خده من حسابك في AdSense أو حط تقديرك — الأداة مش بتجيب أرقام من بره' }),
+        F('pct', 'نسبة المشاهدات المؤهلة للإعلانات %', 'number', { value: 80, min: 0, max: 100, step: 'any' }),
+        F('currency', 'العملة (اختياري)', 'text', { value: 'جنيه' })],
+      run: function (v) {
+        var r = adsenseEarningsEstimatorManual(v.views, v.rpm, v.pct, v.currency);
+        var lines = [
+          'مشاهدات مؤهلة للإعلانات: ' + fmt(r.eligibleViews, 0) + ' من ' + fmt(r.monthlyViews, 0) +
+            ' (' + fmt(r.monetizedPercent, 0) + '%)',
+          'تقدير شهري: ' + fmt(r.monthlyEstimate) + ' ' + r.currency +
+            ' · يومي: ' + fmt(r.dailyEstimate) + ' · سنوي: ' + fmt(r.annualEstimate),
+          'سيناريو أقل بـ30%: ' + fmt(r.lowScenario) + ' شهريًا · سيناريو أعلى بـ30%: ' +
+            fmt(r.highScenario) + ' شهريًا'];
+        return { text: lines.join('\n'), filename: 'adsense-estimate.txt',
+          note: 'ده تقدير حسابي بإدخال يدوي منك للـRPM والمشاهدات — مش وعد بأرباح. الأرباح الفعلية بتتغير حسب البلد والموسم ونوع المحتوى وسياسات المنصة.' };
+      } },
+    { id: 'video-description-template', cat: 'biz', name: 'قالب وصف فيديو', desc: 'قالب وصف فيديو منظم: ملخص وفصول زمنية وروابط وهاشتاجات ودعوة إجراء.',
+      keywords: 'video description template youtube chapters hashtags وصف فيديو قالب يوتيوب فصول هاشتاج',
+      fields: [F('title', 'عنوان الفيديو', 'text', { wide: true, value: 'إزاي تبدأ التصميم من الصفر' }),
+        F('summary', 'ملخص الفيديو في سطرين', 'textarea',
+          { wide: true, value: 'في الفيديو ده هنمشي خطوة بخطوة من اختيار الأدوات لحد أول تصميم كامل.' }),
+        F('chapters', 'الفصول الزمنية — كل فصل في سطر (اختياري)', 'textarea',
+          { wide: true, value: '00:00 المقدمة\n01:20 اختيار الأدوات\n05:40 أول تطبيق عملي' }),
+        F('links', 'روابط مفيدة — كل رابط في سطر (اختياري)', 'textarea',
+          { wide: true, value: 'قائمة تشغيل للمبتدئين | https://example.com/playlist' }),
+        F('hashtags', 'الهاشتاجات (اختياري)', 'text', { wide: true, value: 'تصميم تعليم_التصميم فريلانس' }),
+        F('cta', 'دعوة الإجراء (اختياري)', 'text', { wide: true, value: 'اشترك في القناة وفعّل الجرس عشان يوصلك الدرس الجاي' })],
+      run: function (v) {
+        var r = videoDescriptionTemplate(v.title, v.summary, v.chapters, v.links, v.hashtags, v.cta);
+        return { text: r.text, filename: 'video-description.txt',
+          note: 'قالب تنسيق — راجع الروابط والفصول الزمنية على الفيديو الفعلي قبل النشر.' };
+      } },
+    { id: 'interview-questions-template', cat: 'biz', name: 'قالب أسئلة مقابلة عمل', desc: 'قالب أسئلة مقابلة حسب المسمى والمستوى والمهارات، مع نموذج تقييم سريع للمرشح.',
+      keywords: 'interview questions template hiring candidate evaluation أسئلة مقابلة قالب توظيف مرشح تقييم',
+      fields: [F('role', 'المسمى الوظيفي', 'text', { wide: true, value: 'مصمم جرافيك' }),
+        SEL('level', 'مستوى الوظيفة', [OPT('junior', 'مبتدئ'), OPT('mid', 'متوسط الخبرة'),
+          OPT('senior', 'خبير/قيادي')], 'mid'),
+        F('skills', 'المهارات المطلوبة — كل مهارة في سطر', 'textarea',
+          { wide: true, value: 'فوتوشوب وإليستريتور\nالهوية البصرية\nإدارة الوقت وتسليم المواعيد' }),
+        F('company', 'اسم الشركة (اختياري)', 'text', { value: '' })],
+      run: function (v) {
+        var r = interviewQuestionsTemplate(v.role, v.level, v.skills, v.company);
+        return { text: r.text, filename: 'interview-questions.txt',
+          note: 'قالب أسئلة عام — تجنّب الأسئلة الشخصية غير المرتبطة بالوظيفة، وقيّم كل المرشحين بنفس المعايير.' };
+      } },
+    { id: 'job-description-template', cat: 'biz', name: 'قالب وصف وظيفي وإعلان توظيف', desc: 'قالب إعلان وظيفة كامل: الدور والمسؤوليات والمتطلبات والمزايا وطريقة التقديم.',
+      keywords: 'job description template posting hiring vacancy وصف وظيفي قالب إعلان توظيف وظيفة شاغرة',
+      fields: [F('title', 'المسمى الوظيفي', 'text', { wide: true, value: 'مسؤول خدمة عملاء' }),
+        F('company', 'اسم الشركة (اختياري)', 'text', { value: 'شركة تسويق رقمي' }),
+        F('location', 'مكان العمل (اختياري)', 'text', { value: 'القاهرة' }),
+        SEL('type', 'نوع العمل', [OPT('full', 'دوام كامل'), OPT('part', 'دوام جزئي'),
+          OPT('remote', 'عن بُعد'), OPT('hybrid', 'هجين'), OPT('freelance', 'عمل حر/مشروع')], 'full'),
+        F('responsibilities', 'المسؤوليات — كل مسؤولية في سطر', 'textarea',
+          { wide: true, value: 'الرد على استفسارات العملاء على واتساب والبريد\nمتابعة الطلبات لحد التسليم\nتسجيل الملاحظات المتكررة ورفعها للإدارة' }),
+        F('requirements', 'المتطلبات — كل متطلب في سطر', 'textarea',
+          { wide: true, value: 'خبرة سنة على الأقل في خدمة العملاء\nكتابة عربية سليمة وسرعة رد\nإجادة أساسيات إكسل' }),
+        F('benefits', 'المزايا — كل ميزة في سطر (اختياري)', 'textarea',
+          { wide: true, value: 'تأمين طبي\nإجازة أسبوعية يومين' })],
+      run: function (v) {
+        var r = jobDescriptionTemplate(v.title, v.company, v.location, v.type,
+          v.responsibilities, v.requirements, v.benefits);
+        return { text: r.text, filename: 'job-description.txt',
+          note: 'قالب إعلان — املأ الأماكن بين الأقواس، وراجع أي متطلبات قانونية أو تمييزية قبل النشر.' };
+      } },
+    { id: 'employee-onboarding-checklist', cat: 'biz', name: 'قائمة تأهيل موظف جديد (قالب)', desc: 'قالب قائمة تأهيل من قبل أول يوم لحد 90 يوم، بتواريخ محسوبة من تاريخ البدء وأدوات مطلوبة.',
+      keywords: 'employee onboarding checklist template new hire 30 60 90 تأهيل موظف جديد قائمة قالب استقبال',
+      fields: [F('employee', 'اسم الموظف الجديد (اختياري)', 'text', { value: '' }),
+        F('role', 'المسمى الوظيفي', 'text', { wide: true, value: 'محاسب' }),
+        F('startDate', 'تاريخ بدء العمل (اختياري)', 'date'),
+        F('manager', 'المدير المباشر (اختياري)', 'text', { value: '' }),
+        F('tools', 'الأدوات والحسابات — كل أداة في سطر (اختياري)', 'textarea',
+          { wide: true, value: 'بريد الشركة\nحساب النظام المحاسبي\nلابتوب وشاشة إضافية' })],
+      run: function (v) {
+        var r = employeeOnboardingChecklist(v.employee, v.role, v.startDate, v.manager, v.tools);
+        return { text: r.text, filename: 'employee-onboarding.txt',
+          note: 'قالب عام — عدّل المهام على طبيعة الدور وسياسات شركتك، خصوصًا فترة التجربة والتقييم.' };
+      } },
+    { id: 'ecommerce-return-rate-calculator', cat: 'biz', name: 'حاسبة معدل مرتجعات التجارة الإلكترونية', desc: 'معدل المرتجعات بالطلبات وبالقيمة وصافي المبيعات بعد المرتجعات لنفس الفترة.',
+      keywords: 'ecommerce return rate calculator refunds orders معدل مرتجعات متجر إلكتروني استرجاع طلبات',
+      fields: [F('orders', 'إجمالي الطلبات في الفترة', 'number', { value: 2000, min: 1, step: 1 }),
+        F('returns', 'الطلبات المرتجعة في نفس الفترة', 'number', { value: 160, min: 0, step: 1 }),
+        F('returnedValue', 'قيمة المرتجعات (اختياري)', 'number', { value: 72000, min: 0, step: 'any' }),
+        F('revenue', 'إجمالي المبيعات قبل المرتجعات (اختياري)', 'number', { value: 900000, min: 0, step: 'any' })],
+      run: function (v) {
+        var r = ecommerceReturnRateCalc(v.orders, v.returns, v.returnedValue, v.revenue);
+        var lines = [
+          'معدل المرتجعات: ' + fmt(r.returnRatePercent, 2) + '% (' + fmt(r.returns, 0) +
+            ' من ' + fmt(r.orders, 0) + ' طلب) · طلبات مستقرة: ' + fmt(r.keptOrders, 0) +
+            ' (' + fmt(r.keptRatePercent, 2) + '%)'];
+        if (r.valueReturnRatePercent != null) {
+          lines.push('معدل المرتجعات بالقيمة: ' + fmt(r.valueReturnRatePercent, 2) +
+            '% · صافي المبيعات بعد المرتجعات: ' + fmt(r.netRevenue));
+        }
+        if (r.avgReturnedOrderValue != null) {
+          lines.push('متوسط قيمة الطلب المرتجع: ' + fmt(r.avgReturnedOrderValue));
+        }
+        return { text: lines.join('\n'), filename: 'return-rate.txt',
+          note: 'الأرقام لازم تكون لنفس الفترة — مرتجعات الشهر ده ممكن تكون من طلبات شهر فات، فالأدق تربط المرتجع بطلباته الأصلية.' };
+      } },
+    { id: 'cart-abandonment-calculator', cat: 'biz', name: 'حاسبة معدل ترك سلة الشراء', desc: 'معدل ترك السلة ومعدل إكمال الشراء وقيمة السلال المتروكة بمتوسط قيمة سلة بتدخله.',
+      keywords: 'cart abandonment rate calculator checkout ecommerce ترك سلة شراء متجر إكمال طلب',
+      fields: [F('carts', 'السلال المنشأة أو بدايات الدفع', 'number', { value: 5000, min: 1, step: 1 }),
+        F('completed', 'الطلبات المكتملة', 'number', { value: 1500, min: 0, step: 1 }),
+        F('avgValue', 'متوسط قيمة السلة (اختياري)', 'number', { value: 650, min: 0, step: 'any' })],
+      run: function (v) {
+        var r = cartAbandonmentCalc(v.carts, v.completed, v.avgValue);
+        var lines = [
+          'سلال متروكة: ' + fmt(r.abandoned, 0) + ' من ' + fmt(r.carts, 0) +
+            ' · معدل الترك: ' + fmt(r.abandonmentRatePercent, 2) +
+            '% · معدل الإكمال: ' + fmt(r.completionRatePercent, 2) + '%'];
+        if (r.abandonedValue != null) {
+          lines.push('قيمة السلال المتروكة بمتوسط ' + fmt(r.avgCartValue) + ': ' + fmt(r.abandonedValue),
+            'لو استرجعت 10% منها بس: حوالي ' + fmt(r.recoveredValueAt10Percent) + ' مبيعات إضافية محتملة');
+        }
+        return { text: lines.join('\n'), filename: 'cart-abandonment.txt',
+          note: 'قيمة السلال المتروكة قيمة محتملة مش خسارة مؤكدة — جزء من المتسوقين كان بيقارن أسعار بس. حدّد تعريف «سلة» واحد وثبّته كل فترة.' };
+      } },
+    { id: 'average-order-value-calculator', cat: 'biz', name: 'حاسبة متوسط قيمة الطلب AOV', desc: 'متوسط قيمة الطلب من الإيراد وعدد الطلبات، والفجوة لهدف بتحدده وعدد المنتجات لكل طلب.',
+      keywords: 'average order value aov calculator ecommerce متوسط قيمة الطلب متجر مبيعات',
+      fields: [F('revenue', 'إجمالي إيراد الطلبات في الفترة', 'number', { value: 450000, min: 0, step: 'any' }),
+        F('orders', 'عدد الطلبات', 'number', { value: 1000, min: 1, step: 1 }),
+        F('target', 'متوسط قيمة طلب مستهدف (اختياري)', 'number', { value: 550, min: 0, step: 'any' }),
+        F('items', 'عدد المنتجات المباعة (اختياري)', 'number', { value: 2400, min: 0, step: 'any' })],
+      run: function (v) {
+        var r = averageOrderValueCalc(v.revenue, v.orders, v.target, v.items);
+        var lines = ['متوسط قيمة الطلب (AOV): ' + fmt(r.aov) +
+          ' (' + fmt(r.revenue) + ' ÷ ' + fmt(r.orders, 0) + ' طلب)'];
+        if (r.targetAov != null) {
+          lines.push(r.gapPerOrder > 0
+            ? 'الفجوة للهدف ' + fmt(r.targetAov) + ': ' + fmt(r.gapPerOrder) +
+              ' لكل طلب — إيراد إضافي مطلوب لنفس عدد الطلبات: ' + fmt(r.extraRevenueNeeded)
+            : 'انت فوق الهدف ' + fmt(r.targetAov) + ' بـ' + fmt(-r.gapPerOrder) + ' لكل طلب.');
+        }
+        if (r.itemsPerOrder != null) {
+          lines.push('منتجات لكل طلب: ' + fmt(r.itemsPerOrder, 2) +
+            ' · إيراد لكل منتج: ' + fmt(r.revenuePerItem));
+        }
+        return { text: lines.join('\n'), filename: 'average-order-value.txt',
+          note: 'حدّد هل الإيراد شامل الشحن والضرائب والمرتجعات ولا لا، وثبّت نفس التعريف كل فترة عشان المقارنة تبقى صح.' };
+      } },
+    { id: 'stock-days-cover-calculator', cat: 'biz', name: 'حاسبة أيام تغطية المخزون', desc: 'المخزون الحالي يكفي كام يوم بمتوسط بيعك اليومي، ونقطة إعادة الطلب وكمية مقترحة لهدف تغطية.',
+      keywords: 'stock days cover inventory reorder point calculator أيام تغطية مخزون إعادة طلب بيع يومي',
+      fields: [F('stock', 'المخزون الحالي (وحدة)', 'number', { value: 850, min: 0, step: 'any' }),
+        F('daily', 'متوسط البيع اليومي (وحدة)', 'number', { value: 40, min: 0, step: 'any' }),
+        F('lead', 'مدة توريد المورد بالأيام (اختياري)', 'number', { value: 7, min: 0, max: 365, step: 'any' }),
+        F('safety', 'أيام مخزون أمان (اختياري)', 'number', { value: 3, min: 0, max: 365, step: 'any' }),
+        F('target', 'أيام تغطية مستهدفة بعد الطلب (اختياري)', 'number', { value: 30, min: 0, max: 730, step: 'any' })],
+      run: function (v) {
+        var r = stockDaysCoverCalc(v.stock, v.daily, v.lead, v.safety, v.target);
+        var lines = [
+          'أيام التغطية: ' + fmt(r.daysCover, 1) + ' يوم (حوالي ' + fmt(r.weeksCover, 1) +
+            ' أسبوع) بمعدل ' + fmt(r.avgDailySales) + ' وحدة يوميًا',
+          'نقطة إعادة الطلب: ' + fmt(r.reorderPoint, 0) + ' وحدة (توريد ' + fmt(r.leadTimeDays, 0) +
+            ' يوم + أمان ' + fmt(r.safetyDays, 0) + ' يوم) — ' +
+            (r.needsReorder ? 'المخزون الحالي عند النقطة دي أو تحتها: اطلب دلوقتي.'
+              : 'المخزون الحالي فوق النقطة دي.'),
+          'المخزون المتوقع بعد مدة التوريد: ' + fmt(r.stockAfterLeadTime, 0) + ' وحدة'];
+        if (r.suggestedOrderQty != null) {
+          lines.push('كمية طلب مقترحة لتغطية ' + fmt(r.targetCoverDays, 0) + ' يوم: ' +
+            fmt(r.suggestedOrderQty, 0) + ' وحدة');
+        }
+        return { text: lines.join('\n'), filename: 'stock-days-cover.txt',
+          note: 'الحساب على متوسط بيع ثابت — المواسم والعروض بتغيّر المعدل، فراجع المتوسط على فترة قريبة وممثلة.' };
+      } },
+    { id: 'supplier-comparison-template', cat: 'biz', name: 'قالب مقارنة موردين', desc: 'قالب مقارنة موردين بتكلفة الوحدة شاملة الشحن عند الحد الأدنى، والأرخص والأسرع وأسئلة قبل القرار.',
+      keywords: 'supplier comparison template landed cost sourcing مقارنة موردين قالب تكلفة وحدة شحن توريد',
+      fields: [F('product', 'المنتج أو الخامة', 'text', { wide: true, value: 'علب تغليف كرتون' }),
+        F('suppliers', 'الموردون — كل مورد في سطر: الاسم, سعر الوحدة, الشحن الإجمالي, مدة التوريد بالأيام, الحد الأدنى, تقييم الجودة من 5 (اختياري)', 'textarea',
+          { wide: true, value: 'مورد أ, 50, 500, 7, 100, 4\nمورد ب, 46, 900, 12, 200, 4.5\nمورد ج, 53, 0, 3, 50, 3.5',
+            hint: 'تكلفة الوحدة بالشحن بتتحسب عند الحد الأدنى للطلب' })],
+      run: function (v) {
+        var r = supplierComparisonTemplate(v.product, v.suppliers);
+        return { text: r.text, filename: 'supplier-comparison.txt',
+          note: 'قالب مقارنة بالأرقام اللي بتدخلها — تقييم الجودة تقييمك انت، والأرخص مش دايمًا الأفضل لو الجودة أو الالتزام أضعف.' };
+      } },
+    { id: 'email-campaign-metrics-calculator', cat: 'biz', name: 'حاسبة مؤشرات حملة بريد إلكتروني', desc: 'معدلات الارتداد والفتح والنقر والتحويل وعائد الحملة من أرقام منصتك.',
+      keywords: 'email campaign metrics open rate ctr ctor conversion roi حملة بريد مؤشرات فتح نقر تحويل',
+      fields: [F('sent', 'الرسائل المرسلة', 'number', { value: 10000, min: 1, step: 1 }),
+        F('bounced', 'الرسائل المرتدة (اختياري)', 'number', { value: 200, min: 0, step: 1 }),
+        F('opened', 'الفتح الفريد', 'number', { value: 2450, min: 0, step: 1 }),
+        F('clicked', 'النقرات الفريدة', 'number', { value: 490, min: 0, step: 1 }),
+        F('conversions', 'التحويلات (اختياري)', 'number', { value: 98, min: 0, step: 'any' }),
+        F('revenue', 'الإيراد من الحملة (اختياري)', 'number', { value: 49000, min: 0, step: 'any' }),
+        F('cost', 'تكلفة الحملة (اختياري)', 'number', { value: 3000, min: 0, step: 'any' })],
+      run: function (v) {
+        var r = emailCampaignMetricsCalc(v.sent, v.bounced, v.opened, v.clicked,
+          v.conversions, v.revenue, v.cost);
+        var lines = [
+          'وصلت فعلًا: ' + fmt(r.delivered, 0) + ' من ' + fmt(r.sent, 0) +
+            ' · معدل الارتداد: ' + fmt(r.bounceRatePercent, 2) + '%',
+          'معدل الفتح: ' + fmt(r.openRatePercent, 2) + '% · معدل النقر CTR: ' + fmt(r.ctrPercent, 2) + '%' +
+            (r.ctorPercent != null ? ' · النقر من الفتح CTOR: ' + fmt(r.ctorPercent, 2) + '%' : '')];
+        if (r.conversionRatePercent != null) {
+          lines.push('معدل التحويل من النقرات: ' + fmt(r.conversionRatePercent, 2) + '%');
+        }
+        if (r.revenuePerDelivered != null) {
+          lines.push('إيراد لكل رسالة وصلت: ' + fmt(r.revenuePerDelivered));
+        }
+        if (r.roiPercent != null) lines.push('عائد الحملة ROI: ' + fmt(r.roiPercent, 1) + '%');
+        return { text: lines.join('\n'), filename: 'email-campaign-metrics.txt',
+          note: 'استخدم الفتح والنقر الفريد. معدل الفتح بقى أقل دقة مع حماية خصوصية البريد في بعض الأجهزة، فاعتمد على النقر والتحويل أكتر.' };
+      } },
+    { id: 'press-release-template', cat: 'biz', name: 'قالب بيان صحفي', desc: 'قالب بيان صحفي منظم: عنوان وملخص وتفاصيل وتصريح وتعريف بالجهة وتواصل إعلامي.',
+      keywords: 'press release template media announcement بيان صحفي قالب إعلام إعلان خبر',
+      fields: [F('company', 'اسم الجهة أو الشركة', 'text', { wide: true, value: 'منصة ليمون' }),
+        F('headline', 'عنوان البيان', 'text', { wide: true, value: 'إطلاق خدمة توصيل جديدة في الزقازيق' }),
+        F('cityDate', 'المدينة والتاريخ (اختياري)', 'text', { value: 'الزقازيق — 19 ديسمبر 2026' }),
+        F('summary', 'ملخص الخبر — مين عمل إيه وإمتى وليه', 'textarea',
+          { wide: true, value: 'أعلنت المنصة إطلاق خدمة توصيل طلبات داخل المدينة، بهدف تقليل وقت الانتظار ودعم المتاجر المحلية.' }),
+        F('points', 'نقاط التفاصيل — كل نقطة في سطر (اختياري)', 'textarea',
+          { wide: true, value: 'الخدمة تبدأ بتغطية أحياء وسط المدينة\nالطلب من خلال التطبيق أو واتساب' }),
+        F('quote', 'تصريح مقتبس (اختياري)', 'textarea',
+          { wide: true, value: 'هدفنا نوصل طلبات أهل المدينة لباب البيت بسرعة واعتمادية.' }),
+        F('spokesperson', 'صاحب التصريح ومنصبه (اختياري)', 'text', { value: 'مدير العمليات بالمنصة' }),
+        F('contact', 'بيانات التواصل الإعلامي (اختياري)', 'text', { wide: true, value: '' })],
+      run: function (v) {
+        var r = pressReleaseTemplate(v.company, v.headline, v.cityDate, v.summary,
+          v.points, v.quote, v.spokesperson, v.contact);
+        return { text: r.text, filename: 'press-release.txt',
+          note: 'قالب صياغة — تأكد من دقة كل معلومة وتصريح وموافقة صاحبه قبل الإرسال لأي وسيلة إعلام.' };
+      } },
     /*__MORE_TOOLS__*/
   ];
 
@@ -3025,7 +3737,12 @@
     , qrEncodeMatrix, qrPayloadBuild, saasPricingCalc, ltvCacAdvanced, feasibilityTemplate,
     incomeTaxBracketsCalc, restaurantFoodCostCalc, productLaunchPlanTemplate, retentionRepeatCalc,
     productDescriptionTemplate, salesCommissionCalc, meetingMinutesTemplate, hiringCostCalc,
-    swotTemplate, consultantRateCalc
+    swotTemplate, consultantRateCalc,
+    youtubeContentPlanTemplate, reelsContentCalendarTemplate, adsenseEarningsEstimatorManual,
+    videoDescriptionTemplate, interviewQuestionsTemplate, jobDescriptionTemplate,
+    employeeOnboardingChecklist, ecommerceReturnRateCalc, cartAbandonmentCalc,
+    averageOrderValueCalc, stockDaysCoverCalc, supplierComparisonTemplate,
+    emailCampaignMetricsCalc, pressReleaseTemplate,
     /*__MORE_LOGIC_EXPORT__*/
   } };
 });

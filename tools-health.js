@@ -891,6 +891,377 @@
       totalWorkSeconds: work * 60 * count, totalBreakSeconds: brk * count
     };
   }
+  /* ---- tools500 health: manual fasting / medication template / logs ----
+     Logs are descriptive averages ONLY — no classification, no diagnosis.
+     Fasting times are typed by the user; nothing religious is invented. */
+  function h5Lines(text, what, maxLines) {
+    var s = capText(text, what, 30000);
+    var lines = s.split(/\r?\n/).map(function (x) { return x.trim(); })
+      .filter(function (x) { return x !== ''; });
+    if (!lines.length) err('اكتب ' + what + ' الأول — كل قراءة أو بند في سطر.');
+    if (lines.length > maxLines) err('عدد السطور كبير زيادة — الحد الأقصى ' + maxLines + ' سطر.');
+    return lines;
+  }
+  function h5OptLines(text, what, maxLines) {
+    if (text == null || String(text).trim() === '') return [];
+    return h5Lines(text, what, maxLines);
+  }
+  function h5Split(line) {
+    return line.split(/[,،;\t]/).map(function (x) { return x.trim(); })
+      .filter(function (x) { return x !== ''; });
+  }
+  function h5Stats(values) {
+    var sum = values.reduce(function (s, x) { return s + x; }, 0);
+    return {
+      count: values.length, sum: sum, average: sum / values.length,
+      min: Math.min.apply(null, values), max: Math.max.apply(null, values)
+    };
+  }
+  function h5HalfAverages(values) {
+    if (values.length < 4) return null;
+    var mid = Math.floor(values.length / 2);
+    var first = h5Stats(values.slice(0, mid)).average;
+    var second = h5Stats(values.slice(mid)).average;
+    return { firstAverage: first, secondAverage: second, difference: second - first };
+  }
+  function h5IsoFromDayNumber(dayNumber) {
+    var d = new Date(dayNumber * 86400000 + 12 * 3600000);
+    var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate());
+  }
+  var H5_LOG_NOTE = 'الأرقام دي متوسطات وصفية من قراءاتك انت بس، من غير أي تصنيف أو تشخيص — تفسيرها ومتابعتها مع طبيبك.';
+
+  /* Manual fasting duration: fajr/maghrib typed by the user only. */
+  function fastingHoursManualCalc(input) {
+    input = input || {};
+    if (input.fajrTime == null || String(input.fajrTime).trim() === '' ||
+        input.maghribTime == null || String(input.maghribTime).trim() === '') {
+      err('اكتب وقت الفجر ووقت المغرب بنفسك من مصدرك المحلي — الأداة مش بتحسب مواقيت ولا بتخترعها.');
+    }
+    var fajr = hParseTime(input.fajrTime, 'وقت الفجر اليدوي');
+    var maghrib = hParseTime(input.maghribTime, 'وقت المغرب اليدوي');
+    if (maghrib <= fajr) {
+      err('وقت المغرب اللي كتبته لازم يكون بعد وقت الفجر في نفس اليوم — راجع إدخالك اليدوي.');
+    }
+    var days = Math.round(hRange(hOptNum(input.days, 'عدد الأيام (اختياري)', 1), 1, 366,
+      'عدد الأيام لازم يكون بين يوم و366 يوم.'));
+    var fastingMinutes = maghrib - fajr;
+    return {
+      fajrMinutes: fajr, maghribMinutes: maghrib,
+      fajrText: hFormatTime(fajr).time, maghribText: hFormatTime(maghrib).time,
+      fastingMinutes: fastingMinutes, fastingHours: fastingMinutes / 60,
+      eatingWindowMinutes: 1440 - fastingMinutes,
+      eatingWindowHours: (1440 - fastingMinutes) / 60,
+      days: days, totalFastingHours: fastingMinutes / 60 * days
+    };
+  }
+
+  /* Medication schedule TEMPLATE: names, doses and times are copied from
+     the user's own prescription — the tool suggests nothing. */
+  function medicationScheduleTemplateCalc(input) {
+    input = input || {};
+    var lines = h5Lines(input.medications, 'قائمة الأدوية من روشتتك', 30);
+    var meds = lines.map(function (line, idx) {
+      var parts = line.split('|').map(function (x) { return x.trim(); });
+      if (parts.length < 3 || parts.length > 4 || !parts[0] || !parts[1] || !parts[2]) {
+        err('سطر الدواء رقم ' + (idx + 1) + ' اكتبه كده: اسم الدواء | الجرعة كما كتبها الطبيب | المواعيد مفصولة بفاصلة — واختياريًا | عدد الأقراص اللي معاك.');
+      }
+      var times = parts[2].split(/[,،;]/).map(function (x) { return x.trim(); })
+        .filter(function (x) { return x !== ''; })
+        .map(function (t) {
+          var mins = hParseTime(t, 'ميعاد جرعة «' + parts[0] + '»');
+          return { minutes: mins, text: hFormatTime(mins).time };
+        });
+      if (!times.length || times.length > 12) {
+        err('مواعيد «' + parts[0] + '» لازم تكون من ميعاد واحد لـ12 ميعاد في اليوم.');
+      }
+      times.sort(function (a, b) { return a.minutes - b.minutes; });
+      for (var i = 1; i < times.length; i++) {
+        if (times[i].minutes === times[i - 1].minutes) {
+          err('ميعاد ' + times[i].text + ' مكرر في «' + parts[0] + '» — راجع روشتتك.');
+        }
+      }
+      var pills = null, daysSupply = null;
+      if (parts.length === 4 && parts[3] !== '') {
+        pills = hRange(hNum(parts[3], 'عدد الأقراص اللي معاك من «' + parts[0] + '»'), 1, 100000,
+          'عدد الأقراص لازم يكون بين قرص و100,000.');
+        daysSupply = Math.floor(pills / times.length);
+      }
+      return {
+        name: parts[0].slice(0, 80), doseText: parts[1].slice(0, 120),
+        times: times, dosesPerDay: times.length, pills: pills, daysSupply: daysSupply
+      };
+    });
+    var schedule = [];
+    meds.forEach(function (med) {
+      med.times.forEach(function (t) {
+        schedule.push({ minutes: t.minutes, time: t.text, name: med.name, doseText: med.doseText });
+      });
+    });
+    schedule.sort(function (a, b) { return a.minutes - b.minutes; });
+    return {
+      medications: meds, schedule: schedule,
+      totalDosesPerDay: schedule.length,
+      earliest: schedule[0].time, latest: schedule[schedule.length - 1].time
+    };
+  }
+
+  /* Blood-pressure log: descriptive averages only, NO classification. */
+  function bloodPressureLogCalc(input) {
+    input = input || {};
+    var lines = h5Lines(input.readings, 'قراءات الضغط', 500);
+    var readings = lines.map(function (line, idx) {
+      var parts = h5Split(line);
+      var date = null;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(parts[0])) {
+        date = h4ParseIsoDate(parts[0], 'تاريخ القراءة رقم ' + (idx + 1)).iso;
+        parts = parts.slice(1);
+      }
+      if (parts.length < 2 || parts.length > 3) {
+        err('سطر القراءة رقم ' + (idx + 1) + ' اكتبه كده: الانقباضي، الانبساطي — واختياريًا النبض، أو ابدأه بالتاريخ YYYY-MM-DD.');
+      }
+      var sys = hRange(hNum(parts[0], 'الانقباضي في السطر رقم ' + (idx + 1)), 60, 260,
+        'الانقباضي في السطر رقم ' + (idx + 1) + ' خارج نطاق الإدخال المقبول (60–260) — راجع القراءة.');
+      var dia = hRange(hNum(parts[1], 'الانبساطي في السطر رقم ' + (idx + 1)), 30, 180,
+        'الانبساطي في السطر رقم ' + (idx + 1) + ' خارج نطاق الإدخال المقبول (30–180) — راجع القراءة.');
+      if (sys <= dia) err('في السطر رقم ' + (idx + 1) + ' الانقباضي لازم يكون أكبر من الانبساطي — راجع ترتيب الرقمين.');
+      var pulse = parts.length === 3
+        ? hRange(hNum(parts[2], 'النبض في السطر رقم ' + (idx + 1)), 30, 220,
+            'النبض في السطر رقم ' + (idx + 1) + ' خارج نطاق الإدخال المقبول (30–220).')
+        : null;
+      return { date: date, systolic: sys, diastolic: dia, pulse: pulse };
+    });
+    var pulses = readings.filter(function (r) { return r.pulse != null; })
+      .map(function (r) { return r.pulse; });
+    return {
+      readings: readings, count: readings.length,
+      systolic: h5Stats(readings.map(function (r) { return r.systolic; })),
+      diastolic: h5Stats(readings.map(function (r) { return r.diastolic; })),
+      pulse: pulses.length ? h5Stats(pulses) : null,
+      systolicHalves: h5HalfAverages(readings.map(function (r) { return r.systolic; })),
+      diastolicHalves: h5HalfAverages(readings.map(function (r) { return r.diastolic; }))
+    };
+  }
+
+  /* Blood-sugar log: descriptive averages by the user's own context
+     labels only, NO target classification. */
+  function bloodSugarLogCalc(input) {
+    input = input || {};
+    if (input.unit !== 'mgdl' && input.unit !== 'mmol') {
+      err('اختر وحدة قراءاتك: mg/dL أو mmol/L زي ما جهازك بيطلعها.');
+    }
+    var factor = input.unit === 'mmol' ? 18.018 : 1;
+    var lines = h5Lines(input.readings, 'قراءات السكر', 500);
+    var readings = lines.map(function (line, idx) {
+      var parts = h5Split(line);
+      var date = null;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(parts[0])) {
+        date = h4ParseIsoDate(parts[0], 'تاريخ القراءة رقم ' + (idx + 1)).iso;
+        parts = parts.slice(1);
+      }
+      if (parts.length < 1 || parts.length > 2) {
+        err('سطر القراءة رقم ' + (idx + 1) + ' اكتبه كده: القراءة، واختياريًا وصف من عندك (زي: صايم أو بعد الأكل) — أو ابدأه بالتاريخ.');
+      }
+      var raw = hNum(parts[0], 'قراءة السكر في السطر رقم ' + (idx + 1));
+      var mgdl = raw * factor;
+      if (mgdl < 20 || mgdl > 600) {
+        err('قراءة السطر رقم ' + (idx + 1) + ' خارج نطاق الإدخال المقبول بعد التحويل (20–600 mg/dL) — راجع الرقم والوحدة.');
+      }
+      return {
+        date: date, raw: raw, mgdl: mgdl, mmol: mgdl / 18.018,
+        context: parts.length === 2 ? parts[1].slice(0, 40) : 'من غير وصف'
+      };
+    });
+    var byContext = {};
+    readings.forEach(function (r) {
+      if (!byContext[r.context]) byContext[r.context] = [];
+      byContext[r.context].push(r.mgdl);
+    });
+    return {
+      unit: input.unit, readings: readings, count: readings.length,
+      overall: h5Stats(readings.map(function (r) { return r.mgdl; })),
+      halves: h5HalfAverages(readings.map(function (r) { return r.mgdl; })),
+      contexts: Object.keys(byContext).map(function (k) {
+        var s = h5Stats(byContext[k]);
+        return { context: k, count: s.count, averageMgdl: s.average, minMgdl: s.min, maxMgdl: s.max };
+      })
+    };
+  }
+
+  function weightTrendCalc(input) {
+    input = input || {};
+    var lines = h5Lines(input.entries, 'سجل الوزن', 500);
+    if (lines.length < 2) err('اكتب قراءتين وزن على الأقل بتاريخين مختلفين عشان يبان اتجاه.');
+    var entries = lines.map(function (line, idx) {
+      var parts = h5Split(line);
+      if (parts.length !== 2 || !/^\d{4}-\d{2}-\d{2}$/.test(parts[0])) {
+        err('سطر الوزن رقم ' + (idx + 1) + ' اكتبه كده: التاريخ YYYY-MM-DD، الوزن بالكيلو.');
+      }
+      var parsed = h4ParseIsoDate(parts[0], 'تاريخ السطر رقم ' + (idx + 1));
+      var weight = hRange(hNum(parts[1], 'الوزن في السطر رقم ' + (idx + 1)), 20, 400,
+        'الوزن في السطر رقم ' + (idx + 1) + ' لازم يكون بين 20 و400 كيلو.');
+      return { iso: parsed.iso, dayNumber: parsed.dayNumber, weight: weight };
+    });
+    entries.sort(function (a, b) { return a.dayNumber - b.dayNumber; });
+    for (var i = 1; i < entries.length; i++) {
+      if (entries[i].dayNumber === entries[i - 1].dayNumber) {
+        err('تاريخ ' + entries[i].iso + ' مكرر — سيب قراءة واحدة لكل يوم.');
+      }
+    }
+    var spanDays = entries[entries.length - 1].dayNumber - entries[0].dayNumber;
+    if (spanDays < 1) err('قراءاتك كلها في نفس اليوم — الاتجاه محتاج أيام مختلفة.');
+    var n = entries.length;
+    var meanX = entries.reduce(function (s, e) { return s + (e.dayNumber - entries[0].dayNumber); }, 0) / n;
+    var meanY = entries.reduce(function (s, e) { return s + e.weight; }, 0) / n;
+    var numSlope = 0, denSlope = 0;
+    entries.forEach(function (e) {
+      var x = e.dayNumber - entries[0].dayNumber;
+      numSlope += (x - meanX) * (e.weight - meanY);
+      denSlope += (x - meanX) * (x - meanX);
+    });
+    var slopePerDay = denSlope > 0 ? numSlope / denSlope : 0;
+    var weights = entries.map(function (e) { return e.weight; });
+    var stats = h5Stats(weights);
+    var change = entries[n - 1].weight - entries[0].weight;
+    return {
+      entries: entries, count: n, spanDays: spanDays,
+      firstIso: entries[0].iso, lastIso: entries[n - 1].iso,
+      firstWeight: entries[0].weight, lastWeight: entries[n - 1].weight,
+      changeKg: change, changePercent: change / entries[0].weight * 100,
+      averageWeight: stats.average, minWeight: stats.min, maxWeight: stats.max,
+      trendKgPerWeek: slopePerDay * 7,
+      projectedIn4Weeks: entries[n - 1].weight + slopePerDay * 28
+    };
+  }
+
+  /* Arithmetic estimate from the user's own dates — varies a lot in
+     reality; not a fertility or contraception tool. */
+  function menstrualCycleEstimatorCalc(input) {
+    input = input || {};
+    if (input.lastPeriodDate == null || String(input.lastPeriodDate).trim() === '') {
+      err('اكتب تاريخ أول يوم في آخر دورة بنفسك.');
+    }
+    var last = h4ParseIsoDate(input.lastPeriodDate, 'تاريخ أول يوم في آخر دورة');
+    var cycleLength = Math.round(hRange(hOptNum(input.cycleLength, 'طول دورتك المعتاد بالأيام', 28), 21, 45,
+      'طول الدورة المدخل لازم يكون بين 21 و45 يوم — لو دورتك بره النطاق ده أو غير منتظمة راجعي طبيبة.'));
+    var periodLength = Math.round(hRange(hOptNum(input.periodLength, 'عدد أيام الدورة نفسها', 5), 2, 10,
+      'عدد أيام الدورة المدخل لازم يكون بين يومين و10 أيام.'));
+    var cycles = Math.round(hRange(hOptNum(input.cyclesToShow, 'عدد الدورات الجاية', 3), 1, 6,
+      'عدد الدورات الجاية لازم يكون بين دورة و6 دورات.'));
+    var upcoming = [];
+    for (var i = 1; i <= cycles; i++) {
+      var startDay = last.dayNumber + cycleLength * i;
+      upcoming.push({
+        cycle: i,
+        startIso: h5IsoFromDayNumber(startDay),
+        endIso: h5IsoFromDayNumber(startDay + periodLength - 1)
+      });
+    }
+    return {
+      lastPeriodIso: last.iso, cycleLength: cycleLength,
+      periodLength: periodLength, cyclesToShow: cycles, upcoming: upcoming
+    };
+  }
+
+  /* Mid-parental height estimate — rough genetics arithmetic only. */
+  function childHeightPredictorCalc(input) {
+    input = input || {};
+    var sex = hSex(input.childSex);
+    var father = hRange(hNum(input.fatherHeightCm, 'طول الأب بالسم'), 120, 230,
+      'طول الأب لازم يكون بين 120 و230 سم.');
+    var mother = hRange(hNum(input.motherHeightCm, 'طول الأم بالسم'), 120, 230,
+      'طول الأم لازم يكون بين 120 و230 سم.');
+    var predicted = sex === 'male' ? (father + mother + 13) / 2 : (father + mother - 13) / 2;
+    return {
+      childSex: sex, fatherHeightCm: father, motherHeightCm: mother,
+      predictedCm: predicted, rangeLowCm: predicted - 8.5, rangeHighCm: predicted + 8.5
+    };
+  }
+
+  /* Manual calorie-deficit arithmetic: maintenance is typed by the user. */
+  function calorieDeficitPlannerCalc(input) {
+    input = input || {};
+    var maintenance = hRange(hNum(input.maintenanceCalories, 'سعرات الحفاظ اليومية (من إدخالك)'), 800, 10000,
+      'سعرات الحفاظ لازم تكون بين 800 و10,000 سعرة.');
+    if (input.mode !== 'deficit' && input.mode !== 'target') {
+      err('اختر: هتدخل مقدار العجز اليومي، ولا سعرات الهدف اليومية؟');
+    }
+    var deficit, target;
+    if (input.mode === 'deficit') {
+      deficit = hRange(hNum(input.deficitPerDay, 'مقدار العجز اليومي بالسعرات'), 1, 1500,
+        'العجز اليومي المدخل لازم يكون بين سعرة و1,500 سعرة.');
+      target = maintenance - deficit;
+      if (target < 800) err('العجز ده بيوصّل سعراتك لأقل من 800 — رقم غير آمن كخطة، راجع مدخلاتك وطبيبك.');
+    } else {
+      target = hRange(hNum(input.targetCalories, 'سعرات الهدف اليومية'), 800, 10000,
+        'سعرات الهدف لازم تكون بين 800 و10,000 سعرة.');
+      deficit = maintenance - target;
+      if (deficit <= 0) err('سعرات الهدف لازم تكون أقل من سعرات الحفاظ عشان يبقى فيه عجز.');
+      if (deficit > 1500) err('العجز الناتج أكبر من 1,500 سعرة في اليوم — رقم كبير جدًا كخطة، راجع مدخلاتك وطبيبك.');
+    }
+    var weeks = Math.round(hRange(hOptNum(input.weeks, 'عدد أسابيع الخطة', 8), 1, 52,
+      'عدد الأسابيع لازم يكون بين أسبوع و52 أسبوع.'));
+    var currentWeight = null;
+    if (input.currentWeightKg != null && String(input.currentWeightKg).trim() !== '') {
+      currentWeight = hRange(hNum(input.currentWeightKg, 'وزنك الحالي بالكيلو'), 30, 400,
+        'الوزن الحالي لازم يكون بين 30 و400 كيلو.');
+    }
+    var weeklyKg = deficit * 7 / 7700;
+    return {
+      maintenanceCalories: maintenance, mode: input.mode,
+      deficitPerDay: deficit, targetCalories: target,
+      deficitPercent: deficit / maintenance * 100,
+      weeks: weeks, estimatedWeeklyKg: weeklyKg,
+      estimatedTotalKg: weeklyKg * weeks,
+      currentWeightKg: currentWeight,
+      estimatedEndWeightKg: currentWeight != null ? currentWeight - weeklyKg * weeks : null,
+      lowTargetWarning: target < 1200
+    };
+  }
+
+  function weeklyWorkoutVolumeCalc(input) {
+    input = input || {};
+    var lines = h5Lines(input.exercises, 'تمارين الأسبوع', 100);
+    var exercises = lines.map(function (line, idx) {
+      var parts = h5Split(line);
+      if (parts.length < 3 || parts.length > 5) {
+        err('سطر التمرين رقم ' + (idx + 1) + ' اكتبه كده: التمرين، المجموعات في الأسبوع، التكرارات في المجموعة، واختياريًا الوزن بالكيلو، والعضلة.');
+      }
+      var sets = Math.round(hRange(hNum(parts[1], 'مجموعات «' + parts[0] + '»'), 1, 200,
+        'مجموعات «' + parts[0] + '» في الأسبوع لازم تكون بين مجموعة و200.'));
+      var reps = hRange(hNum(parts[2], 'تكرارات «' + parts[0] + '»'), 1, 1000,
+        'تكرارات «' + parts[0] + '» في المجموعة لازم تكون بين تكرار و1,000.');
+      var weight = null;
+      if (parts.length >= 4 && parts[3] !== '-' && parts[3] !== '') {
+        weight = hRange(hNum(parts[3], 'وزن «' + parts[0] + '» بالكيلو'), 0, 1000,
+          'وزن «' + parts[0] + '» لازم يكون بين صفر و1,000 كيلو.');
+      }
+      var muscle = parts.length === 5 ? parts[4].slice(0, 40) : 'من غير عضلة محددة';
+      return {
+        name: parts[0].slice(0, 80), sets: sets, repsPerSet: reps,
+        weightKg: weight, muscle: muscle,
+        totalReps: sets * reps,
+        volumeKg: weight == null ? null : sets * reps * weight
+      };
+    });
+    var byMuscle = {};
+    exercises.forEach(function (e) {
+      if (!byMuscle[e.muscle]) byMuscle[e.muscle] = { muscle: e.muscle, exercises: 0, sets: 0, reps: 0, volumeKg: 0, hasWeight: false };
+      var m = byMuscle[e.muscle];
+      m.exercises++; m.sets += e.sets; m.reps += e.totalReps;
+      if (e.volumeKg != null) { m.volumeKg += e.volumeKg; m.hasWeight = true; }
+    });
+    var weighted = exercises.filter(function (e) { return e.volumeKg != null; });
+    return {
+      exercises: exercises,
+      totalSets: exercises.reduce(function (s, e) { return s + e.sets; }, 0),
+      totalReps: exercises.reduce(function (s, e) { return s + e.totalReps; }, 0),
+      totalVolumeKg: weighted.length
+        ? weighted.reduce(function (s, e) { return s + e.volumeKg; }, 0) : null,
+      unweightedCount: exercises.length - weighted.length,
+      muscles: Object.keys(byMuscle).map(function (k) { return byMuscle[k]; })
+    };
+  }
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -1782,6 +2153,190 @@
         'في الاستراحة: بص لحاجة بعيدة حوالي 6 متر، رمّش كويس، وقوم اتحرك ومدّ رقبتك وكتافك. ' + HEALTH_NOTE;
     }, 'المؤقّت جاهز — ظبط قعدتك واضغط «ابدأ».');
   } },
+{ id: 'fasting-hours-calculator-manual', cat: 'health', name: 'حاسبة ساعات الصيام بمواقيت يدوية',
+  desc: 'احسب مدة الصيام وفترة الإفطار من وقتي فجر ومغرب تكتبهما انت بنفسك من مصدرك المحلي — الأداة مش بتحسب مواقيت. حساب تقريبي إرشادي، مش نصيحة طبية.',
+  keywords: 'fasting hours calculator manual fajr maghrib ساعات صيام فجر مغرب يدوي مدة افطار',
+  fields: [F('fajrTime', 'وقت الفجر (من مصدرك المحلي)', 'time', {}),
+    F('maghribTime', 'وقت المغرب (من مصدرك المحلي)', 'time', {}),
+    F('days', 'عدد الأيام (اختياري — لإجمالي تقريبي بنفس المواقيت)', 'number', { value: 1, min: 1, max: 366 })],
+  run: function (v) {
+    var r = fastingHoursManualCalc(v);
+    var lines = ['من مواقيتك اليدوية: فجر ' + r.fajrText + ' — مغرب ' + r.maghribText,
+      'مدة الصيام: ' + fmt(Math.floor(r.fastingMinutes / 60), 0) + ' ساعة و' + fmt(r.fastingMinutes % 60, 0) + ' دقيقة',
+      'فترة الإفطار لباقي اليوم: ' + fmt(Math.floor(r.eatingWindowMinutes / 60), 0) + ' ساعة و' + fmt(r.eatingWindowMinutes % 60, 0) + ' دقيقة'];
+    if (r.days > 1) {
+      lines.push('إجمالي ' + fmt(r.days, 0) + ' يوم بنفس المواقيت تقريبًا: ' + fmt(r.totalFastingHours, 1) + ' ساعة صيام (المواقيت الحقيقية بتتغير يوميًا).');
+    }
+    return { text: lines.join('\n'),
+      note: 'المواقيت من إدخالك اليدوي — راجعها مع الجهة المحلية المختصة أو أهل العلم، والأداة مش بتدي حكمًا شرعيًا. لو عندك حالة صحية أو أدوية بمواعيد، قرار الصيام وترتيب الأدوية مع طبيبك. ' + HEALTH_NOTE };
+  } },
+{ id: 'medication-schedule-template', cat: 'health', name: 'قالب جدول مواعيد الأدوية',
+  desc: 'رتّب أدويتك وجرعاتك ومواعيدها زي ما هي مكتوبة في روشتتك بالظبط في جدول يومي قابل للنسخ والتحميل — الأداة مش بتقترح دواء ولا جرعة. حساب تقريبي إرشادي، مش نصيحة طبية.',
+  keywords: 'medication schedule template doses reminder جدول ادوية مواعيد جرعات روشتة تنظيم',
+  fields: [F('medications', 'أدويتك من الروشتة — كل سطر: الاسم | الجرعة كما كتبها الطبيب | المواعيد | عدد الأقراص اللي معاك (اختياري)', 'textarea',
+      { wide: true, rows: 6, placeholder: 'صيغة السطر:\nاسم الدواء | الجرعة كما كتبها الطبيب | 08:00، 20:00 | 30' })],
+  run: function (v) {
+    var r = medicationScheduleTemplateCalc(v);
+    var lines = ['جدول أدويتك اليومي — ' + fmt(r.totalDosesPerDay, 0) + ' جرعة في اليوم، من ' +
+      r.earliest + ' لـ' + r.latest + ' (من إدخالك من الروشتة)', '------------------------'];
+    r.schedule.forEach(function (s) {
+      lines.push(s.time + ' — ' + s.name + ' — ' + s.doseText);
+    });
+    var supply = r.medications.filter(function (m) { return m.daysSupply != null; });
+    if (supply.length) {
+      lines.push('------------------------');
+      supply.forEach(function (m) {
+        lines.push(m.name + ': اللي معاك (' + fmt(m.pills, 0) + ' قرص) يكفي حوالي ' + fmt(m.daysSupply, 0) + ' يوم بالمعدل ده.');
+      });
+    }
+    return { text: lines.join('\n'), filename: 'medication-schedule.txt', mime: 'text/plain',
+      note: 'اتبع تعليمات طبيبك والصيدلي حرفيًا في الدواء والجرعة والمواعيد وعلاقتها بالأكل — الجدول ده بينظّم اللي كتبته بس ومش بيغيّر أي حاجة في علاجك، وأي تعارض أو نسيان جرعة اسأل طبيبك أو الصيدلي. ' + HEALTH_NOTE };
+  } },
+{ id: 'blood-pressure-log-analyzer', cat: 'health', name: 'تحليل سجل قراءات الضغط (متوسطات فقط)',
+  desc: 'متوسطات وصفية لقراءات ضغطك اللي تكتبها: متوسط الانقباضي والانبساطي والنبض وأقل وأعلى قراءة — من غير أي تصنيف أو تشخيص. حساب تقريبي إرشادي، مش نصيحة طبية.',
+  keywords: 'blood pressure log analyzer average systolic diastolic سجل ضغط قراءات متوسط انقباضي انبساطي نبض',
+  fields: [F('readings', 'قراءاتك — كل سطر: الانقباضي، الانبساطي، النبض (اختياري) — أو ابدأ بالتاريخ', 'textarea',
+      { wide: true, rows: 8, placeholder: 'صيغة السطر:\n2026-01-01، 120، 80، 70\nأو من غير تاريخ ونبض:\n120، 80' })],
+  run: function (v) {
+    var r = bloodPressureLogCalc(v);
+    var lines = ['سجل ضغطك: ' + fmt(r.count, 0) + ' قراءة من إدخالك',
+      'متوسط الانقباضي: ' + fmt(r.systolic.average, 1) + ' (أقل ' + fmt(r.systolic.min, 0) + ' — أعلى ' + fmt(r.systolic.max, 0) + ')',
+      'متوسط الانبساطي: ' + fmt(r.diastolic.average, 1) + ' (أقل ' + fmt(r.diastolic.min, 0) + ' — أعلى ' + fmt(r.diastolic.max, 0) + ')'];
+    if (r.pulse) lines.push('متوسط النبض: ' + fmt(r.pulse.average, 1) + ' (أقل ' + fmt(r.pulse.min, 0) + ' — أعلى ' + fmt(r.pulse.max, 0) + ')');
+    if (r.systolicHalves) {
+      lines.push('------------------------');
+      lines.push('النصف الأول من قراءاتك: متوسط ' + fmt(r.systolicHalves.firstAverage, 1) + '/' + fmt(r.diastolicHalves.firstAverage, 1) +
+        ' — النصف التاني: ' + fmt(r.systolicHalves.secondAverage, 1) + '/' + fmt(r.diastolicHalves.secondAverage, 1) +
+        ' (فرق وصفي بس: انقباضي ' + fmt(r.systolicHalves.difference, 1) + '، انبساطي ' + fmt(r.diastolicHalves.difference, 1) + ')');
+    }
+    return { text: lines.join('\n'),
+      note: H5_LOG_NOTE + ' قيس بالطريقة اللي قالك عليها طبيبك وسجّل الظروف، وشارك السجل معاه. ' + HEALTH_NOTE };
+  } },
+{ id: 'blood-sugar-log-analyzer', cat: 'health', name: 'تحليل سجل قراءات السكر (متوسطات فقط)',
+  desc: 'متوسطات وصفية لقراءات سكرك اللي تكتبها، إجمالًا وحسب وصفك انت لكل قراءة — من غير أي تصنيف أو تشخيص. حساب تقريبي إرشادي، مش نصيحة طبية.',
+  keywords: 'blood sugar glucose log analyzer average سجل سكر قراءات متوسط جلوكوز صايم بعد الاكل',
+  fields: [SEL('unit', 'وحدة قراءات جهازك', [
+      OPT('mgdl', 'mg/dL'), OPT('mmol', 'mmol/L')], 'mgdl'),
+    F('readings', 'قراءاتك — كل سطر: القراءة، وصف من عندك (اختياري) — أو ابدأ بالتاريخ', 'textarea',
+      { wide: true, rows: 8, placeholder: 'صيغة السطر:\n2026-01-01، 110، صايم\nأو من غير تاريخ:\n140، بعد الأكل بساعتين' })],
+  run: function (v) {
+    var r = bloodSugarLogCalc(v);
+    var lines = ['سجل سكرك: ' + fmt(r.count, 0) + ' قراءة من إدخالك بوحدة ' + (r.unit === 'mmol' ? 'mmol/L' : 'mg/dL'),
+      'المتوسط العام: ' + fmt(r.overall.average, 1) + ' mg/dL (' + fmt(r.overall.average / 18.018, 1) + ' mmol/L)' +
+      ' — أقل ' + fmt(r.overall.min, 0) + ' وأعلى ' + fmt(r.overall.max, 0) + ' mg/dL',
+      '------------------------', 'حسب وصفك انت لكل قراءة:'];
+    r.contexts.forEach(function (c) {
+      lines.push('• ' + c.context + ': ' + fmt(c.count, 0) + ' قراءة — متوسط ' + fmt(c.averageMgdl, 1) +
+        ' mg/dL (أقل ' + fmt(c.minMgdl, 0) + ' — أعلى ' + fmt(c.maxMgdl, 0) + ')');
+    });
+    if (r.halves) {
+      lines.push('------------------------');
+      lines.push('النصف الأول متوسطه ' + fmt(r.halves.firstAverage, 1) + ' والنصف التاني ' +
+        fmt(r.halves.secondAverage, 1) + ' mg/dL (فرق وصفي بس: ' + fmt(r.halves.difference, 1) + ').');
+    }
+    return { text: lines.join('\n'),
+      note: H5_LOG_NOTE + ' الأهداف المناسبة ليك بيحددها طبيبك حسب حالتك وعلاجك، وشارك السجل معاه. ' + HEALTH_NOTE };
+  } },
+{ id: 'weight-trend-analyzer', cat: 'health', name: 'تحليل اتجاه الوزن',
+  desc: 'اتجاه وزنك من قراءات مؤرخة تكتبها: التغير الكلي ومعدل الأسبوع بخط اتجاه حسابي وتوقع حسابي لأربع أسابيع. حساب تقريبي إرشادي، مش نصيحة طبية.',
+  keywords: 'weight trend analyzer log slope weekly change اتجاه وزن سجل تغير معدل اسبوعي ميزان',
+  fields: [F('entries', 'قراءات وزنك — كل سطر: التاريخ YYYY-MM-DD، الوزن بالكيلو', 'textarea',
+      { wide: true, rows: 8, placeholder: 'صيغة السطر:\n2026-01-01، 85\n2026-01-08، 84.5' })],
+  run: function (v) {
+    var r = weightTrendCalc(v);
+    var direction = r.changeKg < 0 ? 'نقص' : r.changeKg > 0 ? 'زيادة' : 'ثبات';
+    var lines = ['سجل وزنك: ' + fmt(r.count, 0) + ' قراءة من ' + r.firstIso + ' لـ' + r.lastIso +
+      ' (' + fmt(r.spanDays, 0) + ' يوم)',
+      'من ' + fmt(r.firstWeight, 1) + ' لـ' + fmt(r.lastWeight, 1) + ' كيلو — ' + direction + ' ' +
+      fmt(Math.abs(r.changeKg), 1) + ' كيلو (' + fmt(r.changePercent, 1) + '%)',
+      'المتوسط: ' + fmt(r.averageWeight, 1) + ' كيلو — أقل ' + fmt(r.minWeight, 1) + ' وأعلى ' + fmt(r.maxWeight, 1),
+      'معدل الاتجاه الحسابي: ' + fmt(r.trendKgPerWeek, 2) + ' كيلو/أسبوع',
+      'لو كمل نفس المعدل حسابيًا 4 أسابيع: حوالي ' + fmt(r.projectedIn4Weeks, 1) + ' كيلو'];
+    return { text: lines.join('\n'),
+      note: 'تذبذب الوزن اليومي طبيعي (مية وأكل وملح) — قارن متوسطات أسابيع مش أيام، والتوقع الحسابي مش وعد ولا خطة. أي تغير سريع غير مقصود يستاهل طبيب. ' + HEALTH_NOTE };
+  } },
+{ id: 'menstrual-cycle-estimator', cat: 'health', name: 'تقدير مواعيد الدورة الشهرية',
+  desc: 'مواعيد دورات جاية بتقدير حسابي من تاريخ آخر دورة وطول دورتك المعتاد اللي تدخليهما بنفسك. حساب تقريبي إرشادي، مش نصيحة طبية.',
+  keywords: 'menstrual cycle estimator period tracker dates دورة شهرية تقدير مواعيد حيض تقويم',
+  fields: [F('lastPeriodDate', 'أول يوم في آخر دورة', 'date', {}),
+    F('cycleLength', 'طول دورتك المعتاد بالأيام (من أول يوم لأول يوم اللي بعده)', 'number', { value: 28, min: 21, max: 45 }),
+    F('periodLength', 'عدد أيام الدورة نفسها', 'number', { value: 5, min: 2, max: 10 }),
+    F('cyclesToShow', 'عدد الدورات الجاية', 'number', { value: 3, min: 1, max: 6 })],
+  run: function (v) {
+    var r = menstrualCycleEstimatorCalc(v);
+    var lines = ['آخر دورة بدأت ' + r.lastPeriodIso + ' — طول دورتك المدخل ' + fmt(r.cycleLength, 0) +
+      ' يوم ومدتها ' + fmt(r.periodLength, 0) + ' أيام',
+      'المواعيد التقديرية الجاية (حساب تقريبي):', '------------------------'];
+    r.upcoming.forEach(function (c) {
+      lines.push('الدورة الجاية رقم ' + fmt(c.cycle, 0) + ': من ' + c.startIso + ' لـ' + c.endIso + ' تقريبًا');
+    });
+    return { text: lines.join('\n'),
+      note: 'الدورة الحقيقية بتتأثر بالتوتر والنوم والوزن والأدوية وبتختلف من شهر لشهر، فالمواعيد دي تقريبية ومش وسيلة منع حمل ولا تحديد خصوبة. عدم انتظام أو ألم شديد أو نزيف غير معتاد يستاهل طبيبة. ' + HEALTH_NOTE };
+  } },
+{ id: 'child-height-predictor', cat: 'health', name: 'تقدير طول الطفل المتوقع',
+  desc: 'تقدير حسابي تقريبي لطول الطفل البالغ من طولي الأب والأم بمعادلة منتصف الوالدين، مع نطاق واسع. حساب تقريبي إرشادي، مش نصيحة طبية.',
+  keywords: 'child height predictor mid parental adult height طول طفل متوقع والدين نمو قامة',
+  fields: [SEL('childSex', 'جنس الطفل', [OPT('male', 'ولد'), OPT('female', 'بنت')], 'male'),
+    F('fatherHeightCm', 'طول الأب بالسم', 'number', { step: 'any' }),
+    F('motherHeightCm', 'طول الأم بالسم', 'number', { step: 'any' })],
+  run: function (v) {
+    var r = childHeightPredictorCalc(v);
+    return { text: 'طول الأب ' + fmt(r.fatherHeightCm, 0) + ' سم والأم ' + fmt(r.motherHeightCm, 0) + ' سم\n' +
+      'الطول البالغ المتوقع لل' + (r.childSex === 'male' ? 'ولد' : 'بنت') + ' بمعادلة منتصف الوالدين: حوالي ' +
+      fmt(r.predictedCm, 1) + ' سم\n' +
+      'النطاق التقريبي الواسع: من ' + fmt(r.rangeLowCm, 1) + ' لـ' + fmt(r.rangeHighCm, 1) + ' سم',
+      note: 'ده تقدير وراثي حسابي خشن — التغذية والصحة والنوم والنشاط بيفرقوا، وأطفال كتير بيطلعوا بره النطاق عادي. متابعة النمو الحقيقية بمنحنيات النمو عند طبيب الأطفال. ' + HEALTH_NOTE };
+  } },
+{ id: 'calorie-deficit-planner', cat: 'health', name: 'مخطط عجز السعرات اليدوي',
+  desc: 'خطط عجز سعرات من سعرات حفاظ تكتبها انت بنفسك، مع معدل نزول حسابي تقريبي ووزن نهاية متوقع. حساب تقريبي إرشادي، مش نصيحة طبية.',
+  keywords: 'calorie deficit planner manual maintenance target عجز سعرات حفاظ هدف نزول وزن تخطيط',
+  fields: [F('maintenanceCalories', 'سعرات الحفاظ اليومية (من إدخالك — احسبها بأداة TDEE لو حابب)', 'number', { step: 'any' }),
+    SEL('mode', 'هتدخل إيه؟', [
+      OPT('deficit', 'مقدار العجز اليومي'), OPT('target', 'سعرات الهدف اليومية')], 'deficit'),
+    F('deficitPerDay', 'مقدار العجز اليومي بالسعرات (لو اخترت العجز)', 'number', { step: 'any', value: 500 }),
+    F('targetCalories', 'سعرات الهدف اليومية (لو اخترت الهدف)', 'number', { step: 'any', value: 1800 }),
+    F('weeks', 'عدد أسابيع الخطة', 'number', { value: 8, min: 1, max: 52 }),
+    F('currentWeightKg', 'وزنك الحالي بالكيلو (اختياري)', 'number', { step: 'any' })],
+  run: function (v) {
+    var r = calorieDeficitPlannerCalc(v);
+    var lines = ['سعرات الحفاظ من إدخالك: ' + fmt(r.maintenanceCalories, 0) + ' سعرة',
+      'سعرات الهدف: ' + fmt(r.targetCalories, 0) + ' سعرة — عجز ' + fmt(r.deficitPerDay, 0) +
+      ' سعرة/يوم (' + fmt(r.deficitPercent, 1) + '% من الحفاظ)',
+      'معدل النزول الحسابي التقريبي: حوالي ' + fmt(r.estimatedWeeklyKg, 2) + ' كيلو/أسبوع',
+      'على ' + fmt(r.weeks, 0) + ' أسبوع: حوالي ' + fmt(r.estimatedTotalKg, 1) + ' كيلو' +
+      (r.estimatedEndWeightKg != null
+        ? ' — من ' + fmt(r.currentWeightKg, 1) + ' لحوالي ' + fmt(r.estimatedEndWeightKg, 1) + ' كيلو حسابيًا' : '')];
+    if (r.lowTargetWarning) {
+      lines.push('⚠ سعرات الهدف أقل من 1,200 — ده مستوى منخفض جدًا لمعظم البالغين، متبدأوش من غير إشراف طبي.');
+    }
+    return { text: lines.join('\n'),
+      note: 'الحساب على تقريب 7,700 سعرة لكل كيلو، والجسم بيتأقلم فالنزول الحقيقي بيبطأ مع الوقت وسعرات الحفاظ نفسها بتتغير. الحمل والرضاعة والسكري وأدوية السكر والضغط محتاجين خطة مع طبيب. ' + HEALTH_NOTE };
+  } },
+{ id: 'weekly-workout-volume-calculator', cat: 'health', name: 'حاسبة حجم التمرين الأسبوعي',
+  desc: 'اجمع مجموعات وتكرارات وحجم أوزان تمرينك الأسبوعي من تمارين تكتبها انت، إجمالًا وحسب العضلة. حساب تقريبي إرشادي، مش نصيحة طبية.',
+  keywords: 'weekly workout volume calculator sets reps tonnage حجم تمرين اسبوعي مجموعات تكرارات اوزان عضلات',
+  fields: [F('exercises', 'تمارين أسبوعك — كل سطر: التمرين، المجموعات، التكرارات، الوزن بالكيلو (اختياري)، العضلة (اختياري)', 'textarea',
+      { wide: true, rows: 8, placeholder: 'صيغة السطر:\nبنش برس، 12، 8، 60، صدر\nعقلة، 9، 6، -، ضهر' })],
+  run: function (v) {
+    var r = weeklyWorkoutVolumeCalc(v);
+    var lines = ['حجم تمرينك الأسبوعي من إدخالك:', '------------------------'];
+    r.exercises.forEach(function (e) {
+      lines.push('• ' + e.name + ' (' + e.muscle + '): ' + fmt(e.sets, 0) + ' مجموعة × ' +
+        fmt(e.repsPerSet, 0) + ' تكرار = ' + fmt(e.totalReps, 0) + ' تكرار' +
+        (e.volumeKg != null ? ' — حجم ' + fmt(e.volumeKg, 0) + ' كيلو' : ' — من غير وزن مدخل'));
+    });
+    lines.push('------------------------');
+    r.muscles.forEach(function (m) {
+      lines.push(m.muscle + ': ' + fmt(m.sets, 0) + ' مجموعة — ' + fmt(m.reps, 0) + ' تكرار' +
+        (m.hasWeight ? ' — حجم ' + fmt(m.volumeKg, 0) + ' كيلو' : ''));
+    });
+    lines.push('------------------------');
+    lines.push('الإجمالي: ' + fmt(r.totalSets, 0) + ' مجموعة — ' + fmt(r.totalReps, 0) + ' تكرار' +
+      (r.totalVolumeKg != null ? ' — حجم أوزان ' + fmt(r.totalVolumeKg, 0) + ' كيلو' : '') +
+      (r.unweightedCount ? ' (' + fmt(r.unweightedCount, 0) + ' تمرين من غير وزن مش داخل في حجم الأوزان)' : ''));
+    return { text: lines.join('\n'),
+      note: 'الأرقام وصفية لحجم شغلك بس — الحجم المناسب بيختلف بمستواك واستشفائك وتكنيكك، والزيادة المفاجئة أو الألم علامة تخفف وتراجع مختص. ' + HEALTH_NOTE };
+  } },
     /*__MORE_TOOLS__*/
   ];
 
@@ -1789,6 +2344,7 @@
     tdeeCalc, idealWeightCalc, dailyWaterCalc, sleepScheduleCalc, targetHeartRateCalc, bodyFatEstimate, stepsCalorieEstimate, workoutIntervalPlan
 , sleepCycleCalc, foodCaloriesCalc, breathingPlan, caffeineCalc, stepsDistanceConvert, proteinIntakeCalc, macroSplitCalc, oneRepMaxCalc, runningPaceCalc
 , hiitPlan, dailyFiberCalc, addedSugarCalc, habitStreakCalc, restingHeartRateCalc, mealPlanTemplateCalc, vo2MaxCooperCalc, backpackLoadCalc, eyeBreakPlan
+, fastingHoursManualCalc, medicationScheduleTemplateCalc, bloodPressureLogCalc, bloodSugarLogCalc, weightTrendCalc, menstrualCycleEstimatorCalc, childHeightPredictorCalc, calorieDeficitPlannerCalc, weeklyWorkoutVolumeCalc
     /*__MORE_LOGIC_EXPORT__*/
   } };
 });

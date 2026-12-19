@@ -1970,6 +1970,453 @@
       alreadyDone: remaining === 0
     };
   }
+  /* ================= batch 500: edu ================= */
+
+  function edu500OptLines(text, what, maxLines) {
+    if (!String(text == null ? '' : text).trim()) return [];
+    return eduLines(text, what, maxLines || 20).map(function (l) {
+      return edu400Text(l.replace(/^[-•*]\s*/, ''), what, 300, true);
+    });
+  }
+  function edu500Names(text, what, maxNames) {
+    var names = eduLines(text, what, maxNames || 200).map(function (l, i) {
+      return eduName(l.replace(/^\d+[.)-]\s*/, ''), 'اسم في ' + what, i + 1);
+    });
+    return names;
+  }
+
+  function parentTeacherMeetingTemplate(student, className, teacher, dateText,
+      strengthsText, concernsText, goalsText) {
+    var name = edu400Text(student, 'اسم الطالب', 100, true);
+    var cls = edu400Text(className, 'الصف أو الفصل', 100, false);
+    var teach = edu400Text(teacher, 'اسم المعلم', 100, false);
+    var when = edu400Text(dateText, 'موعد الاجتماع', 100, false);
+    var strengths = edu500OptLines(strengthsText, 'نقاط القوة', 15);
+    var concerns = edu500OptLines(concernsText, 'نقاط تحتاج متابعة', 15);
+    var goals = edu500OptLines(goalsText, 'الأهداف المقترحة', 15);
+    if (!strengths.length && !concerns.length && !goals.length) {
+      err('اكتب نقطة واحدة على الأقل: من نقاط القوة أو نقاط المتابعة أو الأهداف.');
+    }
+    var lines = ['اجتماع ولي أمر (قالب) — الطالب: ' + name];
+    if (cls) lines.push('الصف/الفصل: ' + cls);
+    if (teach) lines.push('المعلم: ' + teach);
+    if (when) lines.push('الموعد: ' + when);
+    lines.push('', '## جدول أعمال مقترح',
+      '1. الترحيب وهدف الاجتماع في جملة واحدة.',
+      '2. نقاط القوة والتقدم الملحوظ.',
+      '3. نقاط تحتاج متابعة — بأمثلة محددة مش انطباعات عامة.',
+      '4. الاتفاق على أهداف وخطوات عملية في البيت والمدرسة.',
+      '5. موعد متابعة قريب لقياس التقدم.');
+    if (strengths.length) {
+      lines.push('', '## نقاط القوة');
+      strengths.forEach(function (s) { lines.push('- ' + s); });
+    }
+    if (concerns.length) {
+      lines.push('', '## نقاط تحتاج متابعة');
+      concerns.forEach(function (s) { lines.push('- ' + s); });
+    }
+    lines.push('', '## أهداف وخطوات متفق عليها');
+    if (goals.length) goals.forEach(function (g) { lines.push('- ' + g); });
+    else lines.push('- (تُكتب أثناء الاجتماع)');
+    lines.push('', '## جدول متابعة',
+      'الخطوة | المسؤول (بيت/مدرسة/طالب) | الموعد | تمت؟',
+      '__________ | __________ | ______ | ☐',
+      '__________ | __________ | ______ | ☐',
+      '', 'ملاحظات ولي الأمر: ________________________________________',
+      'موعد الاجتماع الجاي: ____________________');
+    return { student: name, strengths: strengths, concerns: concerns, goals: goals,
+      text: lines.join('\n') };
+  }
+
+  function studentProgressReportTemplate(student, className, period, scoresText,
+      strengthsText, nextStepsText) {
+    var name = edu400Text(student, 'اسم الطالب', 100, true);
+    var cls = edu400Text(className, 'الصف أو الفصل', 100, false);
+    var per = edu400Text(period, 'الفترة', 100, false);
+    var scoreLines = eduLines(scoresText, 'درجات المواد', 25);
+    var subjects = scoreLines.map(function (line, idx) {
+      var parts = eduSplit(line);
+      if (parts.length !== 3) {
+        err('السطر ' + (idx + 1) + ': الصيغة «المادة, الدرجة, الدرجة النهائية». مثال: رياضيات, 45, 50');
+      }
+      var subject = edu400Text(parts[0], 'اسم المادة في السطر ' + (idx + 1), 100, true);
+      var score = eduRange(parts[1], 'درجة ' + subject, 0, 100000);
+      var max = eduRange(parts[2], 'الدرجة النهائية لـ' + subject, 0.01, 100000);
+      if (score > max) err('درجة «' + subject + '» أكبر من الدرجة النهائية — راجع السطر ' + (idx + 1) + '.');
+      return { subject: subject, score: score, max: max, percent: score / max * 100 };
+    });
+    var totalScore = subjects.reduce(function (s, x) { return s + x.score; }, 0);
+    var totalMax = subjects.reduce(function (s, x) { return s + x.max; }, 0);
+    var overallPercent = totalScore / totalMax * 100;
+    var band = eduGradeBand(overallPercent);
+    var strengths = edu500OptLines(strengthsText, 'نقاط القوة', 15);
+    var nextSteps = edu500OptLines(nextStepsText, 'خطوات التحسين', 15);
+    var lines = ['تقرير تقدم طالب (قالب) — ' + name];
+    if (cls) lines.push('الصف/الفصل: ' + cls);
+    if (per) lines.push('الفترة: ' + per);
+    lines.push('', 'المادة | الدرجة | النهائية | النسبة');
+    subjects.forEach(function (s) {
+      lines.push(s.subject + ' | ' + fmt(s.score) + ' | ' + fmt(s.max) + ' | ' + fmt(s.percent, 1) + '%');
+    });
+    lines.push('', 'المجموع: ' + fmt(totalScore) + ' من ' + fmt(totalMax) +
+      ' · النسبة العامة: ' + fmt(overallPercent, 1) + '% · التقدير الشائع: ' + band.arabic);
+    if (strengths.length) {
+      lines.push('', 'نقاط القوة:');
+      strengths.forEach(function (s) { lines.push('- ' + s); });
+    }
+    lines.push('', 'خطوات التحسين الجاية:');
+    if (nextSteps.length) nextSteps.forEach(function (s) { lines.push('- ' + s); });
+    else lines.push('- (تُكتب حسب ملاحظة المعلم)');
+    lines.push('', 'توقيع المعلم: ____________________    توقيع ولي الأمر: ____________________');
+    return { student: name, subjects: subjects, totalScore: totalScore, totalMax: totalMax,
+      overallPercent: overallPercent, band: band.arabic, text: lines.join('\n') };
+  }
+
+  function lessonPlanTemplate(subject, lesson, grade, durationMinutes, objectivesText,
+      materialsText, activitiesText) {
+    var subj = edu400Text(subject, 'المادة', 100, true);
+    var title = edu400Text(lesson, 'عنوان الدرس', 200, true);
+    var level = edu400Text(grade, 'الصف أو المستوى', 100, false);
+    var duration = eduInt(durationMinutes, 'مدة الحصة بالدقائق', 10, 240);
+    var objectives = edu500OptLines(objectivesText, 'أهداف الدرس', 15);
+    if (!objectives.length) err('اكتب أهداف الدرس الأول — كل هدف في سطر.');
+    var materials = edu500OptLines(materialsText, 'الوسائل والمواد', 15);
+    var activities = edu500OptLines(activitiesText, 'أنشطة الدرس', 20);
+    var segments;
+    if (activities.length) {
+      var each = Math.floor(duration / activities.length);
+      var remainder = duration - each * activities.length;
+      segments = activities.map(function (a, i) {
+        return { title: a, minutes: each + (i < remainder ? 1 : 0) };
+      });
+    } else {
+      var plan = [
+        { title: 'تمهيد وربط بالدرس السابق', share: 0.1 },
+        { title: 'عرض وشرح المفاهيم الأساسية', share: 0.35 },
+        { title: 'تطبيق موجّه وأنشطة الطلاب', share: 0.35 },
+        { title: 'تقويم سريع: أسئلة للتحقق من الفهم', share: 0.1 },
+        { title: 'غلق الدرس وتلخيص وتكليف منزلي', share: 0.1 }
+      ];
+      var used = 0;
+      segments = plan.map(function (p, i) {
+        var mins = i === plan.length - 1 ? duration - used : Math.round(duration * p.share);
+        used += mins;
+        return { title: p.title, minutes: mins };
+      });
+    }
+    var lines = ['خطة درس (قالب) — ' + subj + ': ' + title];
+    if (level) lines.push('الصف/المستوى: ' + level);
+    lines.push('مدة الحصة: ' + fmt(duration, 0) + ' دقيقة', '',
+      '## أهداف التعلم — بنهاية الدرس يقدر الطالب:');
+    objectives.forEach(function (o) { lines.push('- ' + o); });
+    if (materials.length) {
+      lines.push('', '## الوسائل والمواد');
+      materials.forEach(function (m) { lines.push('- ' + m); });
+    }
+    var clock = 0;
+    lines.push('', '## سير الدرس');
+    segments.forEach(function (s, i) {
+      lines.push((i + 1) + '. ' + s.title + ' — ' + fmt(s.minutes, 0) + ' دقيقة' +
+        ' (من الدقيقة ' + fmt(clock, 0) + ' للدقيقة ' + fmt(clock + s.minutes, 0) + ')');
+      clock += s.minutes;
+    });
+    lines.push('', '## تقويم وتكليف',
+      '- سؤال خروج: إيه أهم حاجة اتعلمتها النهارده؟',
+      '- واجب/تدريب: ____________________',
+      '- ملاحظات بعد التنفيذ: إيه اللي نجح وإيه اللي هيتعدل المرة الجاية؟');
+    return { subject: subj, lesson: title, duration: duration, objectives: objectives,
+      segments: segments, text: lines.join('\n') };
+  }
+
+  function classroomSeatingPlanner(namesText, columns, mode) {
+    var names = edu500Names(namesText, 'أسماء الطلاب', 200);
+    var cols = eduInt(columns, 'عدد المقاعد في الصف الواحد', 1, 12);
+    if (mode !== 'order' && mode !== 'shuffle') err('اختر طريقة التوزيع: بنفس ترتيب الأسماء أو خلط عشوائي.');
+    var placed = mode === 'shuffle' ? eduShuffle(names) : names.slice();
+    var rows = [];
+    for (var i = 0; i < placed.length; i += cols) rows.push(placed.slice(i, i + cols));
+    var seen = {}, duplicates = [];
+    names.forEach(function (n) {
+      if (seen[n] && duplicates.indexOf(n) === -1) duplicates.push(n);
+      seen[n] = true;
+    });
+    var emptySeats = rows.length * cols - names.length;
+    var lines = ['مخطط جلوس الفصل — ' + fmt(names.length, 0) + ' طالب في ' +
+      fmt(rows.length, 0) + ' صف × ' + fmt(cols, 0) + ' مقعد' +
+      (mode === 'shuffle' ? ' (توزيع عشوائي)' : ' (بنفس ترتيب الأسماء)'),
+      '', 'السبورة', '========================'];
+    rows.forEach(function (row, i) {
+      lines.push('الصف ' + (i + 1) + ': ' + row.join(' | '));
+    });
+    if (emptySeats > 0) lines.push('', 'مقاعد فاضية في آخر صف: ' + fmt(emptySeats, 0));
+    if (duplicates.length) {
+      lines.push('تنبيه: أسماء مكررة في القائمة: ' + duplicates.join('، ') +
+        ' — ميّزهم بلقب أو رقم لو دول طلاب مختلفين.');
+    }
+    return { names: names, placed: placed, columns: cols, rows: rows,
+      rowCount: rows.length, emptySeats: emptySeats, duplicates: duplicates,
+      text: lines.join('\n') };
+  }
+
+  function randomStudentPicker(namesText, count, allowRepeat) {
+    var names = edu500Names(namesText, 'أسماء الطلاب', 500);
+    var pickCount = eduInt(count, 'عدد الطلاب المطلوب اختيارهم', 1, 100);
+    if (allowRepeat !== 'no' && allowRepeat !== 'yes') {
+      err('اختر: الاختيار من غير تكرار ولا بتكرار مسموح؟');
+    }
+    if (allowRepeat === 'no' && pickCount > names.length) {
+      err('طلبت ' + fmt(pickCount, 0) + ' طالب من غير تكرار والقائمة فيها ' +
+        fmt(names.length, 0) + ' بس — قلّل العدد أو اسمح بالتكرار.');
+    }
+    var picked;
+    if (allowRepeat === 'yes') {
+      picked = [];
+      for (var i = 0; i < pickCount; i++) picked.push(names[secureRandomInt(names.length)]);
+    } else {
+      picked = eduShuffle(names).slice(0, pickCount);
+    }
+    var lines = ['اختيار عشوائي من ' + fmt(names.length, 0) + ' طالب' +
+      (allowRepeat === 'yes' ? ' (بتكرار مسموح)' : ' (من غير تكرار)') + ':', ''];
+    picked.forEach(function (n, i) { lines.push((i + 1) + '. ' + n); });
+    return { names: names, picked: picked, allowRepeat: allowRepeat === 'yes',
+      text: lines.join('\n') };
+  }
+
+  function homeworkTrackerTemplate(title, subjectsText, weeks) {
+    var head = edu400Text(title, 'اسم الطالب أو الفصل', 120, false);
+    var subjects = edu500OptLines(subjectsText, 'المواد', 20);
+    if (!subjects.length) err('اكتب المواد الأول — كل مادة في سطر.');
+    var weekCount = eduInt(weeks, 'عدد الأسابيع', 1, 8);
+    var days = ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس'];
+    var lines = ['متابع واجبات منزلية (قالب)' + (head ? ' — ' + head : ''),
+      'علّم ☐ لما تخلص واجب المادة في يومه، واكتب ملحوظة لو الواجب اتأجل.', ''];
+    for (var w = 1; w <= weekCount; w++) {
+      lines.push('## الأسبوع ' + w, 'المادة | ' + days.join(' | '));
+      subjects.forEach(function (s) {
+        lines.push(s + ' | ' + days.map(function () { return '☐'; }).join(' | '));
+      });
+      lines.push('ملاحظات الأسبوع: ________________________________________', '');
+    }
+    return { subjects: subjects, weeks: weekCount, days: days, text: lines.join('\n') };
+  }
+
+  function readingLogTemplate(student, goalMinutesPerDay, days, startDateIso) {
+    var name = edu400Text(student, 'اسم الطالب', 100, false);
+    var goal = eduInt(goalMinutesPerDay, 'هدف القراءة اليومي بالدقائق', 1, 600);
+    var dayCount = eduInt(days, 'عدد أيام سجل القراءة', 1, 31);
+    var start = null;
+    if (String(startDateIso || '').trim()) start = eduParseDate(startDateIso, 'تاريخ بداية السجل');
+    var lines = ['سجل قراءة (قالب)' + (name ? ' — ' + name : ''),
+      'الهدف اليومي: ' + fmt(goal, 0) + ' دقيقة · إجمالي الهدف في ' + fmt(dayCount, 0) +
+      ' يوم: ' + fmt(goal * dayCount, 0) + ' دقيقة', '',
+      'اليوم | الكتاب أو القصة | الصفحات | الدقائق | أجمل حاجة قرأتها | توقيع ولي الأمر'];
+    for (var d = 0; d < dayCount; d++) {
+      var label = start ? eduDateText(eduAddDays(start, d)) : 'اليوم ' + (d + 1);
+      lines.push(label + ' | __________ | ______ | ______ | ____________________ | __________');
+    }
+    lines.push('', 'إجمالي الدقائق الفعلية: ______ من ' + fmt(goal * dayCount, 0) +
+      ' · أكتر كتاب عجبني: ____________________');
+    return { goalMinutesPerDay: goal, days: dayCount,
+      totalGoalMinutes: goal * dayCount, hasDate: !!start, text: lines.join('\n') };
+  }
+
+  function examDayChecklist(subject, examDateIso, examTime, extraItemsText) {
+    var subj = edu400Text(subject, 'المادة أو الامتحان', 150, true);
+    var when = edu400Text(examTime, 'موعد الامتحان', 100, false);
+    var extras = edu500OptLines(extraItemsText, 'حاجات إضافية عايز تفتكرها', 20);
+    var examDate = null;
+    if (String(examDateIso || '').trim()) examDate = eduParseDate(examDateIso, 'تاريخ الامتحان');
+    var phases = [
+      { title: 'الليلة اللي قبلها', items: [
+        'مراجعة خفيفة للملخصات والخرائط الذهنية — مش مذاكرة جديدة تقيلة',
+        'تجهيز الشنطة: أقلام، مسطرة، آلة حاسبة لو مسموحة، بطاقة/رقم الجلوس',
+        'تجهيز اللبس وتأكيد مكان اللجنة وطريق الوصول',
+        'نوم بدري وكفاية — السهر بيكلفك تركيز أغلى من أي مراجعة'] },
+      { title: 'صباح الامتحان', items: [
+        'فطار خفيف ومياه كفاية',
+        'مراجعة سريعة للقوانين والنقاط الأساسية بس',
+        'الخروج بدري بهامش وقت للطريق والزحمة'] },
+      { title: 'قبل دخول اللجنة', items: [
+        'دخول الحمام وشرب مياه قبل البداية',
+        'إغلاق الموبايل وتسليمه حسب تعليمات اللجنة',
+        'تنفس هادي وتذكير نفسك: سؤال صعب مش معناه الامتحان كله صعب'] },
+      { title: 'أثناء الامتحان', items: [
+        'قراءة كل الأسئلة الأول وتوزيع الوقت على الدرجات',
+        'البدء بالأسئلة المضمونة وترك الصعب لآخر الوقت',
+        'كتابة خطوات الحل حتى لو النتيجة النهائية مش أكيدة',
+        'تخصيص آخر 10 دقائق للمراجعة وملء أي فراغات'] },
+      { title: 'بعد الامتحان', items: [
+        'عدم مراجعة الإجابات مع الزملاء لو ده بيوترك',
+        'راحة وأكل كويس قبل مذاكرة المادة الجاية',
+        'تجهيز أدوات وخطة المادة الجاية من بدري'] }
+    ];
+    var lines = ['قائمة يوم الامتحان — ' + subj];
+    if (examDate) lines.push('التاريخ: ' + eduDateText(examDate));
+    if (when) lines.push('الموعد: ' + when);
+    phases.forEach(function (p) {
+      lines.push('', '## ' + p.title);
+      p.items.forEach(function (i) { lines.push('- [ ] ' + i); });
+    });
+    if (extras.length) {
+      lines.push('', '## حاجاتك الإضافية');
+      extras.forEach(function (i) { lines.push('- [ ] ' + i); });
+    }
+    return { subject: subj, phases: phases, extras: extras, hasDate: !!examDate,
+      text: lines.join('\n') };
+  }
+
+  function arabicHandwritingPracticeGenerator(text, repetitions, mode) {
+    var model = edu400Text(text, 'الحرف أو الكلمة أو الجملة', 200, true);
+    if (!/[\u0600-\u06FF]/.test(model)) {
+      err('اكتب نصًا عربيًا للتدريب على الخط — حرف أو كلمة أو جملة قصيرة.');
+    }
+    var reps = eduInt(repetitions, 'عدد مرات التكرار', 1, 20);
+    var modes = { trace: 'تتبع وكتابة', copy: 'نسخ متكرر', dictation: 'إملاء من الذاكرة' };
+    if (!modes[mode]) err('اختر طريقة التدريب: تتبع وكتابة أو نسخ متكرر أو إملاء من الذاكرة.');
+    var letters = graphemes(model).filter(function (g) { return g.trim() !== ''; });
+    var blankLine = letters.map(function () { return 'ـ ـ ـ'; }).join('   ');
+    var lines = ['تدريب خط عربي — ' + modes[mode], '',
+      'النموذج: ' + model];
+    if (letters.length > 1 && letters.length <= 30) {
+      lines.push('تفكيك الحروف: ' + letters.join(' - '));
+    }
+    lines.push('');
+    for (var i = 1; i <= reps; i++) {
+      if (mode === 'trace') {
+        lines.push(i + '. ' + model.split('').join(' ') + '   ← اكتب فوق الحروف ثم لوحدك:');
+        lines.push('   ' + blankLine);
+      } else if (mode === 'copy') {
+        lines.push(i + '. انسخ هنا: ' + blankLine);
+      } else {
+        lines.push(i + '. اكتب من ذاكرتك من غير ما تبص على النموذج: ' + blankLine);
+      }
+    }
+    lines.push('', 'نصائح: امسك القلم براحة، اكتب ببطء الأول، وخلي الحروف على السطر وبأحجام متناسقة.');
+    return { model: model, letters: letters, repetitions: reps, mode: mode,
+      text: lines.join('\n') };
+  }
+
+  function mathWorksheetGenerate(operation, count, maxNumber, seedText) {
+    var ops = { add: 'جمع', sub: 'طرح', mul: 'ضرب', div: 'قسمة', mixed: 'مختلط' };
+    if (!ops[operation]) err('اختر العملية: جمع أو طرح أو ضرب أو قسمة أو مختلط.');
+    var total = eduInt(count, 'عدد المسائل', 1, 100);
+    var max = eduInt(maxNumber, 'أكبر رقم في المسائل', 5, 1000);
+    var seedRaw = String(seedText == null ? '' : seedText).trim();
+    if (seedRaw.length > 50) err('البذرة طويلة زيادة — الحد الأقصى 50 حرفًا.');
+    var seedUsed = seedRaw || String(secureRandomInt(1000000000));
+    var h = 2166136261;
+    for (var c = 0; c < seedUsed.length; c++) {
+      h ^= seedUsed.charCodeAt(c);
+      h = Math.imul(h, 16777619);
+    }
+    var state = h >>> 0;
+    function randInt(min, maxValue) {
+      state = (state + 0x6D2B79F5) >>> 0;
+      var t = state;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      var r = ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      return min + Math.floor(r * (maxValue - min + 1));
+    }
+    var symbols = { add: '+', sub: '−', mul: '×', div: '÷' };
+    var opKeys = ['add', 'sub', 'mul', 'div'];
+    var problems = [], seen = {};
+    var attempts = 0;
+    while (problems.length < total && attempts < total * 50) {
+      attempts++;
+      var op = operation === 'mixed' ? opKeys[randInt(0, 3)] : operation;
+      var a, b, answer;
+      if (op === 'add') { a = randInt(1, max); b = randInt(1, max); answer = a + b; }
+      else if (op === 'sub') {
+        a = randInt(1, max); b = randInt(1, max);
+        if (b > a) { var tmp = a; a = b; b = tmp; }
+        answer = a - b;
+      } else if (op === 'mul') {
+        var mulMax = Math.min(max, 100);
+        a = randInt(2, mulMax); b = randInt(2, Math.min(12, mulMax)); answer = a * b;
+      } else {
+        b = randInt(2, Math.min(12, max));
+        answer = randInt(2, Math.max(2, Math.floor(max / b)));
+        a = b * answer;
+      }
+      var key = op + ':' + a + ':' + b;
+      if (seen[key]) continue;
+      seen[key] = true;
+      problems.push({ a: a, b: b, op: op, symbol: symbols[op], answer: answer,
+        text: fmt(a, 0) + ' ' + symbols[op] + ' ' + fmt(b, 0) + ' = ______' });
+    }
+    if (problems.length < total) {
+      err('مش قادر أعمل ' + fmt(total, 0) + ' مسألة مختلفة بالأرقام دي — كبّر أكبر رقم أو قلّل عدد المسائل.');
+    }
+    var lines = ['ورقة تدريبات رياضيات — ' + ops[operation] +
+      ' (' + fmt(total, 0) + ' مسألة)', 'الاسم: ____________________    التاريخ: ____________________', ''];
+    problems.forEach(function (p, i) { lines.push((i + 1) + '. ' + p.text); });
+    lines.push('', '------------------------', 'مفتاح الإجابات (للمعلم/ولي الأمر):');
+    problems.forEach(function (p, i) {
+      lines.push((i + 1) + '. ' + fmt(p.a, 0) + ' ' + p.symbol + ' ' + fmt(p.b, 0) +
+        ' = ' + fmt(p.answer, 0));
+    });
+    lines.push('', 'بذرة الورقة: ' + seedUsed + ' — اكتب نفس البذرة مع نفس الإعدادات عشان تطلع نفس الورقة تاني.');
+    return { operation: operation, count: total, maxNumber: max, seed: seedUsed,
+      problems: problems, text: lines.join('\n') };
+  }
+
+  function attendanceRegisterAnalyze(registerText, thresholdPercent) {
+    var threshold = eduRange(
+      thresholdPercent == null || String(thresholdPercent).trim() === '' ? 90 : thresholdPercent,
+      'حد نسبة الحضور المطلوب', 0, 100);
+    var linesIn = eduLines(registerText, 'سجل الحضور', 200);
+    var students = linesIn.map(function (line, idx) {
+      var parts = eduSplit(line);
+      if (parts.length < 3 || parts.length > 4) {
+        err('السطر ' + (idx + 1) + ': الصيغة «الاسم, أيام الحضور, أيام الغياب» وعدد مرات التأخير اختياري في الآخر. ' +
+          'مثال: أحمد, 18, 2, 1');
+      }
+      var name = eduName(parts[0], 'اسم الطالب', idx + 1);
+      var present = eduInt(parts[1], 'أيام حضور ' + name, 0, 366);
+      var absent = eduInt(parts[2], 'أيام غياب ' + name, 0, 366);
+      var late = parts.length === 4 && String(parts[3]).trim() !== ''
+        ? eduInt(parts[3], 'مرات تأخير ' + name, 0, 366) : 0;
+      var totalDays = present + absent;
+      if (totalDays <= 0) err('السطر ' + (idx + 1) + ': «' + name + '» حضوره وغيابه صفر — اكتب أيام حقيقية.');
+      if (late > present) {
+        err('مرات تأخير «' + name + '» أكبر من أيام حضوره — التأخير بيتحسب من أيام الحضور.');
+      }
+      return { name: name, present: present, absent: absent, late: late,
+        totalDays: totalDays, attendancePercent: present / totalDays * 100 };
+    });
+    var totalPresent = students.reduce(function (s, x) { return s + x.present; }, 0);
+    var totalAbsent = students.reduce(function (s, x) { return s + x.absent; }, 0);
+    var totalLate = students.reduce(function (s, x) { return s + x.late; }, 0);
+    var classPercent = totalPresent / (totalPresent + totalAbsent) * 100;
+    var sorted = students.slice().sort(function (a, b) {
+      return b.attendancePercent - a.attendancePercent;
+    });
+    var below = students.filter(function (s) { return s.attendancePercent < threshold; });
+    var perfect = students.filter(function (s) { return s.absent === 0; });
+    var out = ['تحليل سجل حضور — ' + fmt(students.length, 0) + ' طالب', '',
+      'نسبة حضور الفصل العامة: ' + fmt(classPercent, 1) + '% (' +
+      fmt(totalPresent, 0) + ' يوم حضور مقابل ' + fmt(totalAbsent, 0) + ' يوم غياب' +
+      (totalLate ? '، و' + fmt(totalLate, 0) + ' مرة تأخير' : '') + ')',
+      'الأعلى حضورًا: ' + sorted[0].name + ' (' + fmt(sorted[0].attendancePercent, 1) + '%)' +
+      ' · الأقل حضورًا: ' + sorted[sorted.length - 1].name +
+      ' (' + fmt(sorted[sorted.length - 1].attendancePercent, 1) + '%)',
+      'حضور كامل من غير غياب: ' + fmt(perfect.length, 0) + ' طالب', '',
+      'الطالب | حاضر | غائب | متأخر | نسبة الحضور'];
+    sorted.forEach(function (s) {
+      out.push(s.name + ' | ' + fmt(s.present, 0) + ' | ' + fmt(s.absent, 0) + ' | ' +
+        fmt(s.late, 0) + ' | ' + fmt(s.attendancePercent, 1) + '%');
+    });
+    out.push('', 'تحت حد ' + fmt(threshold, 0) + '% (' + fmt(below.length, 0) + ' طالب): ' +
+      (below.length ? below.map(function (s) {
+        return s.name + ' (' + fmt(s.attendancePercent, 1) + '%)';
+      }).join('، ') : 'مفيش — كل الطلاب فوق الحد.'));
+    return { students: students, sorted: sorted, classPercent: classPercent,
+      totalPresent: totalPresent, totalAbsent: totalAbsent, totalLate: totalLate,
+      threshold: threshold, belowThreshold: below, perfectCount: perfect.length,
+      text: out.join('\n') };
+  }
+
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -2571,6 +3018,149 @@
         return { text: lines.join('\n'), filename: 'study-days-remaining.txt',
           note: 'الحساب بيعتبر أيام المذاكرة من بكرة لحد يوم الامتحان، وبيوزع الباقي بالتساوي — سيب آخر أيام للمراجعة مش للدروس الجديدة.' };
       } },
+    { id: 'parent-teacher-meeting-template', cat: 'edu', name: 'قالب اجتماع ولي أمر ومعلم', desc: 'قالب اجتماع ولي أمر: جدول أعمال ونقاط قوة ومتابعة وأهداف وجدول خطوات بمسؤول وموعد.',
+      keywords: 'parent teacher meeting template conference قالب اجتماع ولي أمر معلم طالب متابعة',
+      fields: [F('student', 'اسم الطالب', 'text', { wide: true, value: 'يوسف أحمد' }),
+        F('className', 'الصف أو الفصل (اختياري)', 'text', { value: 'الصف الرابع — فصل 2' }),
+        F('teacher', 'اسم المعلم (اختياري)', 'text', { value: '' }),
+        F('when', 'موعد الاجتماع (اختياري)', 'text', { value: '' }),
+        F('strengths', 'نقاط القوة — كل نقطة في سطر (اختياري)', 'textarea',
+          { wide: true, value: 'متفوق في الرياضيات\nبيشارك في أنشطة الفصل' }),
+        F('concerns', 'نقاط تحتاج متابعة — كل نقطة في سطر (اختياري)', 'textarea',
+          { wide: true, value: 'الواجبات بتتسلم متأخر أحيانًا\nالقراءة الجهرية محتاجة تدريب' }),
+        F('goals', 'أهداف مقترحة — كل هدف في سطر (اختياري)', 'textarea',
+          { wide: true, value: 'قراءة 15 دقيقة يوميًا في البيت\nتسليم الواجب في موعده لمدة شهر' })],
+      run: function (v) {
+        var r = parentTeacherMeetingTemplate(v.student, v.className, v.teacher, v.when,
+          v.strengths, v.concerns, v.goals);
+        return { text: r.text, filename: 'parent-teacher-meeting.txt',
+          note: 'قالب تنظيم للاجتماع — ابدأ بنقاط القوة، وخلي النقاط الحساسة بأمثلة محددة وحلول عملية مش لوم.' };
+      } },
+    { id: 'student-progress-report-template', cat: 'edu', name: 'قالب تقرير تقدم طالب', desc: 'قالب تقرير تقدم: درجات المواد ونسبها والمجموع العام ونقاط القوة وخطوات التحسين — قالب، مش مستند رسمي.',
+      keywords: 'student progress report template grades قالب تقرير تقدم طالب درجات مستوى',
+      fields: [F('student', 'اسم الطالب', 'text', { wide: true, value: 'مريم خالد' }),
+        F('className', 'الصف أو الفصل (اختياري)', 'text', { value: 'الصف السادس' }),
+        F('period', 'الفترة (اختياري)', 'text', { value: 'الفصل الدراسي الأول' }),
+        F('scores', 'درجات المواد — كل مادة في سطر: المادة, الدرجة, الدرجة النهائية', 'textarea',
+          { wide: true, value: 'لغة عربية, 45, 50\nرياضيات, 38, 40\nعلوم, 27, 30\nلغة إنجليزية, 42, 50' }),
+        F('strengths', 'نقاط القوة — كل نقطة في سطر (اختياري)', 'textarea',
+          { wide: true, value: 'اجتهاد واضح في الواجبات\nتعاون ممتاز مع زملائها' }),
+        F('nextSteps', 'خطوات التحسين — كل خطوة في سطر (اختياري)', 'textarea',
+          { wide: true, value: 'تدريب إضافي على مفردات اللغة الإنجليزية\nمراجعة أسبوعية قصيرة قبل الاختبارات' })],
+      run: function (v) {
+        var r = studentProgressReportTemplate(v.student, v.className, v.period,
+          v.scores, v.strengths, v.nextSteps);
+        return { text: r.text, filename: 'student-progress-report.txt',
+          note: 'ده قالب تقرير داخلي للمتابعة مع ولي الأمر — مش شهادة أو مستند رسمي، والتقدير على نظام شائع ممكن يختلف عن نظام مدرستك.' };
+      } },
+    { id: 'lesson-plan-template', cat: 'edu', name: 'قالب خطة درس', desc: 'قالب خطة درس بأهداف ووسائل وسير درس موزع بالدقائق على مدة الحصة وتقويم وتكليف.',
+      keywords: 'lesson plan template teacher objectives قالب خطة درس تحضير معلم أهداف حصة',
+      fields: [F('subject', 'المادة', 'text', { value: 'رياضيات' }),
+        F('lesson', 'عنوان الدرس', 'text', { wide: true, value: 'جمع الكسور ذات المقامات المختلفة' }),
+        F('grade', 'الصف أو المستوى (اختياري)', 'text', { value: 'الصف الخامس الابتدائي' }),
+        F('duration', 'مدة الحصة بالدقائق', 'number', { value: 45, min: 10, max: 240, step: 1 }),
+        F('objectives', 'أهداف الدرس — كل هدف في سطر', 'textarea',
+          { wide: true, value: 'يوحّد مقامات كسرين باستخدام المضاعف المشترك\nيجمع كسرين بمقامات مختلفة ويبسّط الناتج' }),
+        F('materials', 'الوسائل والمواد — كل وسيلة في سطر (اختياري)', 'textarea',
+          { wide: true, value: 'شرائح بصرية للكسور\nبطاقات تدريب' }),
+        F('activities', 'أنشطة الدرس بالترتيب — كل نشاط في سطر (اختياري، سيبه فاضي لتوزيع تلقائي)', 'textarea',
+          { wide: true, value: '' })],
+      run: function (v) {
+        var r = lessonPlanTemplate(v.subject, v.lesson, v.grade, v.duration,
+          v.objectives, v.materials, v.activities);
+        return { text: r.text, filename: 'lesson-plan.txt',
+          note: 'قالب تحضير — التوزيع بالدقائق نقطة بداية، عدّله حسب مستوى فصلك وطبيعة الدرس.' };
+      } },
+    { id: 'classroom-seating-planner', cat: 'edu', name: 'مخطط جلوس فصل دراسي', desc: 'أسماء الطلاب تتحول لشبكة جلوس صفوف ومقاعد، بنفس الترتيب أو بتوزيع عشوائي.',
+      keywords: 'classroom seating planner chart grid students مخطط جلوس فصل مقاعد صفوف طلاب',
+      fields: [F('names', 'أسماء الطلاب — كل اسم في سطر', 'textarea',
+          { wide: true, value: 'أحمد\nسارة\nمحمد\nنور\nيوسف\nمريم\nعمر\nهنا\nكريم\nليلى' }),
+        F('columns', 'عدد المقاعد في الصف الواحد', 'number', { value: 4, min: 1, max: 12, step: 1 }),
+        SEL('mode', 'طريقة التوزيع', [OPT('order', 'بنفس ترتيب الأسماء'),
+          OPT('shuffle', 'خلط عشوائي')], 'order')],
+      run: function (v) {
+        var r = classroomSeatingPlanner(v.names, v.columns, v.mode);
+        return { text: r.text, filename: 'classroom-seating.txt',
+          note: 'راجع التوزيع العشوائي قبل اعتماده — احتياجات زي ضعف النظر أو فصل طلاب معينين قرارك انت.' };
+      } },
+    { id: 'random-student-picker', cat: 'edu', name: 'اختيار طالب عشوائي', desc: 'اختيار طالب أو أكتر عشوائيًا من قائمة الأسماء، من غير تكرار أو بتكرار مسموح.',
+      keywords: 'random student picker name selector classroom اختيار طالب عشوائي أسماء فصل قرعة',
+      fields: [F('names', 'أسماء الطلاب — كل اسم في سطر', 'textarea',
+          { wide: true, value: 'أحمد\nسارة\nمحمد\nنور\nيوسف\nمريم\nعمر\nهنا' }),
+        F('count', 'عدد الطلاب المطلوب اختيارهم', 'number', { value: 1, min: 1, max: 100, step: 1 }),
+        SEL('repeat', 'التكرار', [OPT('no', 'من غير تكرار'), OPT('yes', 'بتكرار مسموح')], 'no')],
+      run: function (v) {
+        var r = randomStudentPicker(v.names, v.count, v.repeat);
+        return { text: r.text, filename: 'random-student.txt',
+          note: 'الاختيار عشوائي على جهازك — لو طالب اتختار كتير بالصدفة، شيل اسمه مؤقتًا من القائمة عشان تدي فرصة لغيره.' };
+      } },
+    { id: 'homework-tracker-template', cat: 'edu', name: 'قالب متابع واجبات منزلية', desc: 'قالب جدول متابعة واجبات أسبوعي بالمواد وأيام الأسبوع لحد 8 أسابيع.',
+      keywords: 'homework tracker template checklist weekly قالب متابع واجبات منزلية جدول أسبوعي',
+      fields: [F('title', 'اسم الطالب أو الفصل (اختياري)', 'text', { wide: true, value: 'يوسف — الصف الرابع' }),
+        F('subjects', 'المواد — كل مادة في سطر', 'textarea',
+          { wide: true, value: 'لغة عربية\nرياضيات\nلغة إنجليزية\nعلوم\nدراسات اجتماعية' }),
+        F('weeks', 'عدد الأسابيع', 'number', { value: 4, min: 1, max: 8, step: 1 })],
+      run: function (v) {
+        var r = homeworkTrackerTemplate(v.title, v.subjects, v.weeks);
+        return { text: r.text, filename: 'homework-tracker.txt',
+          note: 'قالب للطباعة أو النسخ في كراسة — أيام الأسبوع من السبت للخميس، عدّلها لو أسبوعك مختلف.' };
+      } },
+    { id: 'reading-log-template', cat: 'edu', name: 'قالب سجل قراءة', desc: 'قالب سجل قراءة يومي بهدف دقائق وتواريخ اختيارية وخانات للكتاب والصفحات وتوقيع ولي الأمر.',
+      keywords: 'reading log template tracker minutes books قالب سجل قراءة متابعة كتب دقائق',
+      fields: [F('student', 'اسم الطالب (اختياري)', 'text', { wide: true, value: 'نور الدين' }),
+        F('goal', 'هدف القراءة اليومي بالدقائق', 'number', { value: 20, min: 1, max: 600, step: 1 }),
+        F('days', 'عدد أيام السجل', 'number', { value: 14, min: 1, max: 31, step: 1 }),
+        F('startDate', 'تاريخ بداية السجل (اختياري)', 'date')],
+      run: function (v) {
+        var r = readingLogTemplate(v.student, v.goal, v.days, v.startDate);
+        return { text: r.text, filename: 'reading-log.txt',
+          note: 'قالب متابعة — الهدف بالدقائق مش بالصفحات عشان يناسب أي مستوى قراءة، وكافئ الاستمرارية مش السرعة.' };
+      } },
+    { id: 'exam-day-checklist', cat: 'edu', name: 'قائمة يوم الامتحان', desc: 'قائمة تجهيز ليوم الامتحان: الليلة اللي قبلها والصباح وداخل اللجنة وبعدها، مع إضافاتك الخاصة.',
+      keywords: 'exam day checklist preparation test قائمة يوم الامتحان تجهيز اختبار مذاكرة',
+      fields: [F('subject', 'المادة أو الامتحان', 'text', { wide: true, value: 'رياضيات — امتحان نهاية الفصل' }),
+        F('examDate', 'تاريخ الامتحان (اختياري)', 'date'),
+        F('examTime', 'موعد الامتحان (اختياري)', 'text', { value: '9 صباحًا' }),
+        F('extras', 'حاجات إضافية عايز تفتكرها — كل حاجة في سطر (اختياري)', 'textarea',
+          { wide: true, value: 'الآلة الحاسبة العلمية\nزجاجة المياه' })],
+      run: function (v) {
+        var r = examDayChecklist(v.subject, v.examDate, v.examTime, v.extras);
+        return { text: r.text, filename: 'exam-day-checklist.txt',
+          note: 'راجع تعليمات لجنتك الرسمية للأدوات المسموحة — القائمة دي تنظيم شخصي مش بديل عنها.' };
+      } },
+    { id: 'arabic-handwriting-practice-generator', cat: 'edu', name: 'مولّد تدريب خط عربي', desc: 'تدريب خط عربي على حرف أو كلمة أو جملة: نموذج وتفكيك حروف وسطور تتبع أو نسخ أو إملاء.',
+      keywords: 'arabic handwriting practice generator tracing letters تدريب خط عربي كتابة حروف تتبع إملاء',
+      fields: [F('text', 'الحرف أو الكلمة أو الجملة', 'text', { wide: true, value: 'العلم نور' }),
+        F('reps', 'عدد مرات التكرار', 'number', { value: 6, min: 1, max: 20, step: 1 }),
+        SEL('mode', 'طريقة التدريب', [OPT('trace', 'تتبع وكتابة'),
+          OPT('copy', 'نسخ متكرر'), OPT('dictation', 'إملاء من الذاكرة')], 'trace')],
+      run: function (v) {
+        var r = arabicHandwritingPracticeGenerator(v.text, v.reps, v.mode);
+        return { text: r.text, filename: 'arabic-handwriting-practice.txt',
+          note: 'التدريب نصي للطباعة أو النسخ في كراسة مسطرة — جودة الخط بتتحسن بالممارسة القصيرة اليومية أكتر من جلسة طويلة واحدة.' };
+      } },
+    { id: 'math-worksheet-generator', cat: 'edu', name: 'مولّد ورقة تدريبات رياضيات', desc: 'ورقة مسائل حسابية بمفتاح إجابات: جمع وطرح وضرب وقسمة أو مختلط، ببذرة اختيارية لتكرار نفس الورقة.',
+      keywords: 'math worksheet generator problems answers seed ورقة تدريبات رياضيات مسائل إجابات حساب',
+      fields: [SEL('operation', 'العملية', [OPT('add', 'جمع'), OPT('sub', 'طرح'),
+          OPT('mul', 'ضرب'), OPT('div', 'قسمة'), OPT('mixed', 'مختلط')], 'mixed'),
+        F('count', 'عدد المسائل', 'number', { value: 20, min: 1, max: 100, step: 1 }),
+        F('maxNumber', 'أكبر رقم في المسائل', 'number', { value: 100, min: 5, max: 1000, step: 1 }),
+        F('seed', 'بذرة الورقة (اختياري — نفس البذرة ونفس الإعدادات = نفس الورقة)', 'text', { value: '' })],
+      run: function (v) {
+        var r = mathWorksheetGenerate(v.operation, v.count, v.maxNumber, v.seed);
+        return { text: r.text, filename: 'math-worksheet.txt',
+          note: 'الطرح من غير نتائج سالبة والقسمة بنتائج صحيحة دايمًا. قص مفتاح الإجابات قبل ما تدي الورقة للطالب.' };
+      } },
+    { id: 'attendance-register-analyzer', cat: 'edu', name: 'محلّل سجل حضور الطلاب', desc: 'تحليل سجل حضور: نسبة الفصل وترتيب الطلاب والحضور الكامل ومين تحت حد الحضور المطلوب.',
+      keywords: 'attendance register analyzer report absence late تحليل سجل حضور غياب تأخير طلاب',
+      fields: [F('register', 'سجل الحضور — كل طالب في سطر: الاسم, أيام الحضور, أيام الغياب, مرات التأخير (اختياري)', 'textarea',
+          { wide: true, value: 'أحمد, 19, 1, 2\nسارة, 20, 0, 0\nمحمد, 16, 4, 3\nنور, 18, 2, 1\nيوسف, 20, 0, 1' }),
+        F('threshold', 'حد نسبة الحضور المطلوب %', 'number', { value: 90, min: 0, max: 100, step: 'any' })],
+      run: function (v) {
+        var r = attendanceRegisterAnalyze(v.register, v.threshold);
+        return { text: r.text, filename: 'attendance-analysis.txt',
+          note: 'التأخير بيتحسب من أيام الحضور ومش بيأثر في نسبة الحضور. راجع أسباب الغياب قبل أي إجراء — الأرقام بداية نقاش مش حكم.' };
+      } },
     /*__MORE_TOOLS__*/
   ];
 
@@ -2580,6 +3170,10 @@
     internationalGradeConvert, englishVocabQuizGenerate, arabicGrammarQuizGenerate, quizCheckAnswer,
     admissionChanceEstimate, graduationProjectPlanTemplate, certificateData, studentIdCardData,
     highSchoolTotalCalc, bookReadingPlan, fractionsPercentDrillGenerate, studyDaysRemainingPlan,
+    parentTeacherMeetingTemplate, studentProgressReportTemplate, lessonPlanTemplate,
+    classroomSeatingPlanner, randomStudentPicker, homeworkTrackerTemplate, readingLogTemplate,
+    examDayChecklist, arabicHandwritingPracticeGenerator, mathWorksheetGenerate,
+    attendanceRegisterAnalyze,
     /*__MORE_LOGIC_EXPORT__*/
   } };
 });

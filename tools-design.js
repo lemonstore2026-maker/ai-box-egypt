@@ -1479,6 +1479,331 @@
     return { width: pw, height: ph };
   }
 
+  /* ---- design batch 500: pure logic (templates / photo frames / css) ---- */
+  function reelsCoverData(title, subtitle, style) {
+    var t = cleanLine(title, 'عنوان الريل', 80, true);
+    var sub = cleanLine(subtitle, 'العنوان الفرعي', 100);
+    var styles = ['center', 'bottom', 'top'];
+    if (styles.indexOf(style) < 0) err('اختر موضع عنوان معروف: في المنتصف أو تحت أو فوق.');
+    return { width: 1080, height: 1920, title: t, subtitle: sub, style: style,
+      safeTop: 250, safeBottom: 340,
+      titleY: style === 'top' ? 560 : style === 'bottom' ? 1240 : 900 };
+  }
+  function storyTemplateData(title, body, cta, style) {
+    var t = cleanLine(title, 'عنوان الستوري', 70, true);
+    var b = cleanLine(body, 'نص الستوري', 220);
+    var c = cleanLine(cta, 'نص زر الدعوة', 40);
+    var styles = ['quote', 'announce', 'offer'];
+    if (styles.indexOf(style) < 0) err('اختر نوع قالب معروف: اقتباس أو إعلان أو عرض.');
+    return { width: 1080, height: 1920, title: t, body: b, cta: c, style: style,
+      safeTop: 250, safeBottom: 300, titleY: style === 'quote' ? 820 : 700 };
+  }
+  function carouselSlideData(title, body, index, total, preset) {
+    var t = cleanLine(title, 'عنوان الشريحة', 70, true);
+    var b = cleanLine(body, 'نص الشريحة', 320);
+    var idx = Math.round(num(index, 'رقم الشريحة'));
+    var tot = Math.round(num(total, 'عدد الشرائح الكلي'));
+    if (tot < 1 || tot > 20) err('عدد الشرائح الكلي لازم يكون بين 1 و20.');
+    if (idx < 1 || idx > tot) err('رقم الشريحة لازم يكون بين 1 وعدد الشرائح الكلي (' + tot + ').');
+    var presets = { portrait: [1080, 1350], square: [1080, 1080] };
+    if (!presets[preset]) err('اختر مقاس شريحة معروف: طولي 1080×1350 أو مربع 1080×1080.');
+    return { width: presets[preset][0], height: presets[preset][1], title: t, body: b,
+      index: idx, total: tot, preset: preset, progress: idx / tot, isLast: idx === tot };
+  }
+  function podcastCoverData(title, host, episode, size) {
+    var t = cleanLine(title, 'اسم البودكاست', 60, true);
+    var h = cleanLine(host, 'اسم المقدّم', 60);
+    var ep = cleanLine(episode, 'نص الحلقة', 40);
+    var s = Math.round(num(size == null ? 1400 : size, 'مقاس الغلاف'));
+    if (s !== 1400 && s !== 3000) err('مقاس غلاف البودكاست لازم يكون 1400 أو 3000 بكسل (مقاسات منصات البودكاست المعتادة).');
+    return { width: s, height: s, title: t, host: h, episode: ep };
+  }
+  function eventPosterData(title, dateText, place, preset) {
+    var t = cleanLine(title, 'اسم الفعالية', 70, true);
+    var d = cleanLine(dateText, 'تاريخ ووقت الفعالية', 60, true);
+    var p = cleanLine(place, 'مكان الفعالية', 80);
+    var presets = { portrait: [1240, 1754], story: [1080, 1920], square: [1080, 1080] };
+    if (!presets[preset]) err('اختر مقاس ملصق معروف: طولي أو ستوري أو مربع.');
+    return { width: presets[preset][0], height: presets[preset][1], title: t,
+      dateText: d, place: p, preset: preset };
+  }
+  function menuTemplateData(name, itemsText, currency) {
+    var n = cleanLine(name, 'اسم المطعم أو القائمة', 60, true);
+    var cur = cleanLine(currency, 'العملة', 12) || 'ج.م';
+    var raw = String(itemsText == null ? '' : itemsText);
+    if (raw.length > 3000) err('نص الأصناف طويل زيادة — الحد الأقصى 3000 حرف.');
+    var lines = raw.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+    if (!lines.length) err('اكتب صنفًا واحدًا على الأقل، كل صنف في سطر بصيغة: الاسم | السعر.');
+    if (lines.length > 12) err('الحد الأقصى 12 صنفًا في القالب الواحد — قسّم القائمة على قالبين لو أطول.');
+    var items = lines.map(function (line, i) {
+      var parts = line.split('|');
+      if (parts.length > 2) err('السطر ' + (i + 1) + ' فيه أكتر من فاصلة «|» — الصيغة: الاسم | السعر.');
+      var itemName = cleanLine(parts[0], 'اسم الصنف في السطر ' + (i + 1), 60, true);
+      var price = parts.length === 2 ? cleanLine(parts[1], 'سعر الصنف في السطر ' + (i + 1), 20) : '';
+      return { name: itemName, price: price };
+    });
+    return { width: 1080, height: 620 + items.length * 118, name: n, currency: cur, items: items };
+  }
+  function testimonialCardData(quote, name, role, stars) {
+    var q = cleanLine(quote, 'نص رأي العميل', 240, true);
+    var n = cleanLine(name, 'اسم صاحب الرأي', 50, true);
+    var r = cleanLine(role, 'وصف صاحب الرأي', 60);
+    var s = Math.round(num(stars == null ? 5 : stars, 'عدد النجوم'));
+    if (s < 1 || s > 5) err('عدد النجوم لازم يكون بين 1 و5.');
+    return { width: 1080, height: 1080, quote: q, name: n, role: r, stars: s };
+  }
+  function photoStripLayout(count, orientation) {
+    var n = Math.round(num(count, 'عدد الصور'));
+    if (n < 2 || n > 4) err('شريط الصور بياخد من صورتين لـ4 صور.');
+    if (orientation !== 'vertical' && orientation !== 'horizontal') {
+      err('اختر اتجاه شريط معروف: رأسي أو أفقي.');
+    }
+    var cell = orientation === 'vertical' ? 760 : 640;
+    var pad = 40, gap = 28, footer = 150;
+    var cells = [];
+    for (var i = 0; i < n; i++) {
+      cells.push(orientation === 'vertical'
+        ? { x: pad, y: pad + i * (cell + gap), width: cell, height: cell }
+        : { x: pad + i * (cell + gap), y: pad, width: cell, height: cell });
+    }
+    return { count: n, orientation: orientation, cell: cell, pad: pad, gap: gap, footer: footer,
+      cells: cells,
+      width: orientation === 'vertical' ? cell + pad * 2 : pad * 2 + n * cell + (n - 1) * gap,
+      height: orientation === 'vertical' ? pad + n * cell + (n - 1) * gap + footer : cell + pad * 2 + footer };
+  }
+  function polaroidLayout(srcW, srcH) {
+    var w = positiveDim(srcW, 'عرض الصورة'), h = positiveDim(srcH, 'ارتفاع الصورة');
+    var scale = Math.min(1, 1200 / w, 1200 / h);
+    var photoW = Math.max(1, Math.round(w * scale));
+    var photoH = Math.max(1, Math.round(h * scale));
+    var margin = 64, bottom = 230;
+    return { width: photoW + margin * 2, height: photoH + margin + bottom,
+      photoX: margin, photoY: margin, photoWidth: photoW, photoHeight: photoH,
+      margin: margin, bottom: bottom, scaled: scale < 1 };
+  }
+  function roundedCornersLayout(srcW, srcH, radiusPercent) {
+    var w = positiveDim(srcW, 'عرض الصورة'), h = positiveDim(srcH, 'ارتفاع الصورة');
+    var pct = num(radiusPercent == null ? 12 : radiusPercent, 'انحناء الزوايا %');
+    if (pct < 1 || pct > 50) err('انحناء الزوايا لازم يكون بين 1% و50% من أقصر ضلع.');
+    var scale = Math.min(1, 2400 / Math.max(w, h));
+    var outW = Math.max(1, Math.round(w * scale));
+    var outH = Math.max(1, Math.round(h * scale));
+    return { width: outW, height: outH, radiusPercent: pct,
+      radiusPx: Math.round(Math.min(outW, outH) * pct / 100), scaled: scale < 1 };
+  }
+  function blurFillLayout(srcW, srcH, preset) {
+    var w = positiveDim(srcW, 'عرض الصورة'), h = positiveDim(srcH, 'ارتفاع الصورة');
+    var presets = { square: [1080, 1080], portrait: [1080, 1350],
+      story: [1080, 1920], landscape: [1920, 1080] };
+    if (!presets[preset]) err('اختر مقاس إخراج معروف: مربع أو طولي أو ستوري أو عرضي.');
+    var tw = presets[preset][0], th = presets[preset][1];
+    var scale = Math.min(tw / w, th / h);
+    var fgW = Math.round(w * scale), fgH = Math.round(h * scale);
+    return { width: tw, height: th, preset: preset, upscaled: scale > 1,
+      fg: { x: Math.round((tw - fgW) / 2), y: Math.round((th - fgH) / 2), width: fgW, height: fgH } };
+  }
+  function tiledWatermarkData(text, srcW, srcH, spacing, angle, opacity) {
+    var t = cleanLine(text, 'نص العلامة المائية', 40, true);
+    var w = positiveDim(srcW, 'عرض الصورة'), h = positiveDim(srcH, 'ارتفاع الصورة');
+    var sp = Math.round(num(spacing == null ? 360 : spacing, 'المسافة بين العلامات'));
+    if (sp < 180 || sp > 700) err('المسافة بين العلامات لازم تكون بين 180 و700 بكسل.');
+    var a = Math.round(num(angle == null ? -30 : angle, 'زاوية العلامة'));
+    if (a < -60 || a > 60) err('زاوية العلامة لازم تكون بين ‎-60 و60 درجة.');
+    var o = Math.round(num(opacity == null ? 28 : opacity, 'وضوح العلامة %'));
+    if (o < 5 || o > 80) err('وضوح العلامة لازم يكون بين 5% و80%.');
+    var scale = Math.min(1, 2400 / Math.max(w, h));
+    var outW = Math.max(1, Math.round(w * scale));
+    var outH = Math.max(1, Math.round(h * scale));
+    var points = [];
+    var row = 0;
+    for (var y = sp / 2; y < outH + sp; y += sp, row++) {
+      for (var x = sp / 2 + (row % 2 ? sp / 2 : 0); x < outW + sp; x += sp) {
+        points.push({ x: Math.round(x), y: Math.round(y) });
+      }
+    }
+    if (points.length > 160) err('عدد العلامات هيبقى كبير زيادة (' + points.length + ') — زوّد المسافة بين العلامات.');
+    return { text: t, width: outW, height: outH, spacing: sp, angle: a, opacity: o,
+      points: points, scaled: scale < 1 };
+  }
+  function scrollbarCss(width, thumb, track, radius) {
+    var w = Math.round(num(width == null ? 10 : width, 'عرض شريط التمرير'));
+    if (w < 4 || w > 24) err('عرض شريط التمرير لازم يكون بين 4 و24 بكسل.');
+    var r = Math.round(num(radius == null ? 8 : radius, 'انحناء الشريط'));
+    if (r < 0 || r > 24) err('انحناء شريط التمرير لازم يكون بين 0 و24 بكسل.');
+    var thumbHex = rgbToHex(parseColor(thumb));
+    var trackHex = rgbToHex(parseColor(track));
+    var css = [
+      '/* شريط تمرير مخصص — WebKit (Chrome/Edge/Safari) + القياسي (Firefox) */',
+      '* {',
+      '  scrollbar-width: ' + (w <= 8 ? 'thin' : 'auto') + ';',
+      '  scrollbar-color: ' + thumbHex + ' ' + trackHex + ';',
+      '}',
+      '::-webkit-scrollbar { width: ' + w + 'px; height: ' + w + 'px; }',
+      '::-webkit-scrollbar-track { background: ' + trackHex + '; }',
+      '::-webkit-scrollbar-thumb {',
+      '  background: ' + thumbHex + ';',
+      '  border-radius: ' + r + 'px;',
+      '}',
+      '::-webkit-scrollbar-thumb:hover { filter: brightness(1.15); }'
+    ].join('\n');
+    return { css: css, width: w, radius: r, thumb: thumbHex, track: trackHex };
+  }
+  function spinnerCss(type, size, color, speedMs) {
+    var types = ['ring', 'dots', 'bars', 'pulse'];
+    if (types.indexOf(type) < 0) err('اختر نوع مؤشر تحميل معروف: حلقة أو نقط أو أعمدة أو نبض.');
+    var s = Math.round(num(size == null ? 48 : size, 'حجم المؤشر'));
+    if (s < 16 || s > 120) err('حجم مؤشر التحميل لازم يكون بين 16 و120 بكسل.');
+    var speed = Math.round(num(speedMs == null ? 900 : speedMs, 'سرعة الدورة بالمللي ثانية'));
+    if (speed < 300 || speed > 3000) err('مدة دورة المؤشر لازم تكون بين 300 و3000 مللي ثانية.');
+    var hex = rgbToHex(parseColor(color));
+    var lines = [];
+    if (type === 'ring') {
+      lines = [
+        '.aibox-spinner {',
+        '  width: ' + s + 'px; height: ' + s + 'px; border-radius: 50%;',
+        '  border: ' + Math.max(3, Math.round(s / 8)) + 'px solid ' + hex + '33;',
+        '  border-top-color: ' + hex + ';',
+        '  animation: aibox-spin ' + speed + 'ms linear infinite;',
+        '}',
+        '@keyframes aibox-spin { to { transform: rotate(360deg); } }'
+      ];
+    } else if (type === 'dots') {
+      var dot = Math.max(6, Math.round(s / 4));
+      lines = [
+        '.aibox-spinner { display: inline-flex; gap: ' + Math.round(dot / 2) + 'px; }',
+        '.aibox-spinner span {',
+        '  width: ' + dot + 'px; height: ' + dot + 'px; border-radius: 50%;',
+        '  background: ' + hex + ';',
+        '  animation: aibox-bounce ' + speed + 'ms ease-in-out infinite;',
+        '}',
+        '.aibox-spinner span:nth-child(2) { animation-delay: ' + Math.round(speed / 6) + 'ms; }',
+        '.aibox-spinner span:nth-child(3) { animation-delay: ' + Math.round(speed / 3) + 'ms; }',
+        '@keyframes aibox-bounce {',
+        '  0%, 100% { transform: translateY(0); opacity: 0.5; }',
+        '  50% { transform: translateY(-' + dot + 'px); opacity: 1; }',
+        '}'
+      ];
+    } else if (type === 'bars') {
+      var barW = Math.max(4, Math.round(s / 7));
+      lines = [
+        '.aibox-spinner { display: inline-flex; align-items: flex-end; gap: ' + Math.round(barW / 2) + 'px; height: ' + s + 'px; }',
+        '.aibox-spinner span {',
+        '  width: ' + barW + 'px; height: 100%; border-radius: ' + Math.round(barW / 2) + 'px;',
+        '  background: ' + hex + '; transform-origin: bottom;',
+        '  animation: aibox-bars ' + speed + 'ms ease-in-out infinite;',
+        '}',
+        '.aibox-spinner span:nth-child(2) { animation-delay: ' + Math.round(speed / 6) + 'ms; }',
+        '.aibox-spinner span:nth-child(3) { animation-delay: ' + Math.round(speed / 3) + 'ms; }',
+        '.aibox-spinner span:nth-child(4) { animation-delay: ' + Math.round(speed / 2) + 'ms; }',
+        '@keyframes aibox-bars {',
+        '  0%, 100% { transform: scaleY(0.35); }',
+        '  50% { transform: scaleY(1); }',
+        '}'
+      ];
+    } else {
+      lines = [
+        '.aibox-spinner {',
+        '  width: ' + s + 'px; height: ' + s + 'px; border-radius: 50%;',
+        '  background: ' + hex + ';',
+        '  animation: aibox-pulse ' + speed + 'ms ease-in-out infinite;',
+        '}',
+        '@keyframes aibox-pulse {',
+        '  0%, 100% { transform: scale(0.7); opacity: 0.55; }',
+        '  50% { transform: scale(1); opacity: 1; }',
+        '}'
+      ];
+    }
+    var html = (type === 'dots' || type === 'bars')
+      ? '<div class="aibox-spinner" role="status" aria-label="جاري التحميل"><span></span><span></span><span></span>' +
+        (type === 'bars' ? '<span></span>' : '') + '</div>'
+      : '<div class="aibox-spinner" role="status" aria-label="جاري التحميل"></div>';
+    return { css: lines.join('\n'), html: html, type: type, size: s, color: hex, speedMs: speed };
+  }
+  var FONT_PAIRINGS = {
+    modern: [
+      { heading: 'Alexandria', body: 'IBM Plex Sans Arabic', note: 'هندسي عصري للعناوين مع نص مقروء جدًا — مناسب للمنتجات والمنصات.' },
+      { heading: 'Cairo', body: 'Tajawal', note: 'ثنائي عربي مألوف وواضح على الشاشات الصغيرة.' },
+      { heading: 'Rubik', body: 'Almarai', note: 'عناوين ناعمة الحواف ونص هادي للواجهات.' }
+    ],
+    classic: [
+      { heading: 'Amiri', body: 'IBM Plex Sans Arabic', note: 'وقار كلاسيكي في العنوان وقراءة عصرية في النص.' },
+      { heading: 'Aref Ruqaa', body: 'Tajawal', note: 'لمسة رقعة للعناوين القصيرة بس — متستخدمهوش في فقرات.' },
+      { heading: 'Playfair Display', body: 'Source Sans 3', note: 'للمحتوى الإنجليزي الكلاسيكي، وادمج معاه عربي من اختيارك.' }
+    ],
+    playful: [
+      { heading: 'Lemonada', body: 'Cairo', note: 'مرح وخفيف للمحتوى الشبابي والسوشيال.' },
+      { heading: 'Changa', body: 'Tajawal', note: 'عناوين جريئة مضغوطة لبوسترات وعروض.' },
+      { heading: 'Baloo Bhaijaan 2', body: 'Almarai', note: 'ودود ومستدير — حلو لمحتوى الأطفال والمتاجر.' }
+    ],
+    corporate: [
+      { heading: 'IBM Plex Sans Arabic', body: 'IBM Plex Sans Arabic', note: 'عيلة واحدة بأوزان مختلفة — أأمن اختيار للشركات والتقارير.' },
+      { heading: 'Almarai', body: 'Almarai', note: 'نظيف ورسمي، وبيشتغل كويس في الجداول والنماذج.' },
+      { heading: 'Inter', body: 'IBM Plex Sans Arabic', note: 'للأرقام والإنجليزي في العناوين مع نص عربي متوازن.' }
+    ],
+    editorial: [
+      { heading: 'Noto Kufi Arabic', body: 'Noto Naskh Arabic', note: 'كوفي للعناوين ونسخ للقراءة الطويلة — روح المجلات.' },
+      { heading: 'Amiri', body: 'Noto Naskh Arabic', note: 'للمقالات الثقافية والدينية بنَفَس تراثي.' },
+      { heading: 'Alexandria', body: 'Noto Naskh Arabic', note: 'عنوان حديث حاد مع متن تقليدي مريح للعين.' }
+    ]
+  };
+  function fontPairingSuggest(use) {
+    var pairs = FONT_PAIRINGS[use];
+    if (!pairs) err('اختر استخدامًا معروفًا: عصري أو كلاسيكي أو مرح أو شركات أو تحريري.');
+    var labels = { modern: 'عصري', classic: 'كلاسيكي', playful: 'مرح',
+      corporate: 'شركات ورسمي', editorial: 'تحريري ومجلات' };
+    var enriched = pairs.map(function (p) {
+      return { heading: p.heading, body: p.body, note: p.note,
+        headingStack: "'" + p.heading + "', 'Segoe UI', Tahoma, sans-serif",
+        bodyStack: "'" + p.body + "', 'Segoe UI', Tahoma, sans-serif" };
+    });
+    var lines = ['اقتراحات مزاوجة خطوط — ' + labels[use],
+      'تنبيه صريح: دي اقتراحات ذوقية من قائمة معلنة، مش قاعدة علمية. الخطوط مش مضمّنة هنا — لازم تضيفها لمشروعك (مثلًا من Google Fonts) أو تتأكد إنها على جهاز القارئ، وإلا المتصفح هيبدّلها بخط بديل.', ''];
+    enriched.forEach(function (p, i) {
+      lines.push((i + 1) + ') عنوان: ' + p.heading + ' — نص: ' + p.body);
+      lines.push('   ' + p.note);
+      lines.push('   h1, h2, h3 { font-family: ' + p.headingStack + '; }');
+      lines.push('   body { font-family: ' + p.bodyStack + '; }');
+      lines.push('');
+    });
+    return { use: use, label: labels[use], pairs: enriched, text: lines.join('\n').trim() };
+  }
+
+  /* canvas drawing helpers for batch 500 templates (user text via fillText only) */
+  function drawWrappedCenter(c, text, cx, y, maxWidth, fontSize, weight, maxLines) {
+    c.font = weight + ' ' + fontSize + 'px Cairo, Tahoma, sans-serif';
+    var lines = wrapCanvasLines(c, text, maxWidth).slice(0, maxLines || 4);
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.direction = hasArabic(text) ? 'rtl' : 'ltr';
+    var lh = fontSize * 1.35;
+    var startY = y - (lines.length - 1) * lh / 2;
+    lines.forEach(function (line, i) { c.fillText(line, cx, startY + i * lh, maxWidth); });
+    return lines.length;
+  }
+  function templateBackground(c, width, height, img, c1, c2, angle, overlay) {
+    if (img) {
+      drawCover(c, img, 0, 0, width, height);
+      var rgb = parseColor(c1);
+      c.fillStyle = 'rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',' +
+        Math.max(0, Math.min(0.9, overlay)) + ')';
+      c.fillRect(0, 0, width, height);
+    } else {
+      c.fillStyle = gradientFor(c, width, height, angle, c1, c2);
+      c.fillRect(0, 0, width, height);
+      drawPatternOverlay(c, width, height, 'dots', '#ffffff', 0.10, 110);
+    }
+  }
+  function withOptionalImage(ctx, v, draw) {
+    if (!v.file) { draw(null, v); return; }
+    var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+    cachedManyImages(ctx, [v.file]).then(function (items) {
+      if (token !== ctx.imageState._token) return;
+      draw(items[0].img, ctx.values());
+    }).catch(function (e) {
+      ctx.setResult({ text: e && e.message ? e.message : 'مش قادر أقرأ الصورة.',
+        blob: null, filename: 'error.txt', mime: 'text/plain' });
+    });
+  }
+
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -3271,6 +3596,578 @@
             });
         });
       } },
+    { id: 'reels-cover-template', cat: 'design', name: 'غلاف ريلز 1080×1920', desc: 'غلاف ريلز طولي بعنوان كبير وفرعي، بتدرج أو صورة خلفية اختيارية — العنوان محطوط بعيد عن مناطق واجهة المنصة فوق وتحت.',
+      keywords: 'reels cover template thumbnail vertical غلاف ريلز صورة مصغرة طولي عنوان انستجرام تيك توك',
+      fields: [F('title', 'العنوان الرئيسي (حتى 80 حرف)', 'text', { wide: true, value: 'عنوان الريل هنا' }),
+        F('subtitle', 'عنوان فرعي (اختياري، حتى 100 حرف)', 'text', { wide: true, value: '' }),
+        SEL('style', 'موضع العنوان', [OPT('center', 'في المنتصف'), OPT('bottom', 'تحت'),
+          OPT('top', 'فوق')], 'center'),
+        F('file', 'صورة خلفية (اختيارية، حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        F('c1', 'لون الخلفية / التعتيم فوق الصورة', 'color', { value: '#0E2A47' }),
+        F('c2', 'لون التدرج الثاني', 'color', { value: '#087F83' }),
+        F('angle', 'زاوية التدرج', 'range', { min: 0, max: 360, value: 150 }),
+        F('overlay', 'تعتيم الصورة %', 'range', { min: 0, max: 90, value: 55 }),
+        F('fg', 'لون النص', 'color', { value: '#F4EAD5' }),
+        F('accent', 'لون الشريط المميز', 'color', { value: '#D9A441' })],
+      customRun: function (ctx, v) {
+        var d0 = reelsCoverData(v.title, v.subtitle, v.style);
+        withOptionalImage(ctx, v, function (img, val) {
+          var d = reelsCoverData(val.title, val.subtitle, val.style);
+          var canvas = makeCanvas(d.width, d.height), c = canvas.getContext('2d');
+          templateBackground(c, d.width, d.height, img, val.c1, val.c2,
+            Number(val.angle) || 0, Number(val.overlay) / 100);
+          c.fillStyle = val.accent;
+          c.fillRect(d.width / 2 - 90, d.titleY - 230, 180, 14);
+          c.fillStyle = val.fg;
+          var lines = drawWrappedCenter(c, d.title, d.width / 2, d.titleY, d.width * 0.86, 104, '900', 3);
+          if (d.subtitle) {
+            c.globalAlpha = 0.92;
+            drawWrappedCenter(c, d.subtitle, d.width / 2,
+              d.titleY + lines * 78 + 110, d.width * 0.8, 52, '700', 2);
+            c.globalAlpha = 1;
+          }
+          ctx.imageState.name = 'reels-cover'; ctx.imageState.fileSize = null;
+          ctx.canvasToResult(canvas, 'image/png', '-1080x1920', null,
+            'غلاف ريلز 1080×1920 والعنوان بعيد عن مناطق الواجهة (أعلى 250 وأسفل 340 بكسل) — راجع قصّ الشبكة المربع في البروفايل بنفسك.');
+        });
+      } },
+    { id: 'story-template-generator', cat: 'design', name: 'قالب ستوري', desc: 'قالب ستوري 1080×1920 بتلاتة أنماط: اقتباس أو إعلان أو عرض، مع زر دعوة اختياري وصورة خلفية اختيارية.',
+      keywords: 'story template generator instagram quote offer announce قالب ستوري انستجرام اقتباس عرض اعلان',
+      fields: [F('title', 'العنوان (حتى 70 حرف)', 'text', { wide: true, value: 'عنوان الستوري' }),
+        F('body', 'النص (اختياري، حتى 220 حرف)', 'textarea', { wide: true, value: '' }),
+        F('cta', 'نص زر الدعوة (اختياري، حتى 40 حرف)', 'text', { value: '' }),
+        SEL('style', 'نمط القالب', [OPT('announce', 'إعلان'), OPT('quote', 'اقتباس'),
+          OPT('offer', 'عرض')], 'announce'),
+        F('file', 'صورة خلفية (اختيارية، حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        F('c1', 'لون الخلفية / التعتيم فوق الصورة', 'color', { value: '#481329' }),
+        F('c2', 'لون التدرج الثاني', 'color', { value: '#701F3D' }),
+        F('angle', 'زاوية التدرج', 'range', { min: 0, max: 360, value: 160 }),
+        F('overlay', 'تعتيم الصورة %', 'range', { min: 0, max: 90, value: 55 }),
+        F('fg', 'لون النص', 'color', { value: '#FAF7F3' }),
+        F('accent', 'لون الزر والمميز', 'color', { value: '#C5A46D' })],
+      customRun: function (ctx, v) {
+        storyTemplateData(v.title, v.body, v.cta, v.style);
+        withOptionalImage(ctx, v, function (img, val) {
+          var d = storyTemplateData(val.title, val.body, val.cta, val.style);
+          var canvas = makeCanvas(d.width, d.height), c = canvas.getContext('2d');
+          templateBackground(c, d.width, d.height, img, val.c1, val.c2,
+            Number(val.angle) || 0, Number(val.overlay) / 100);
+          c.fillStyle = val.accent;
+          if (d.style === 'quote') {
+            c.font = '900 220px Cairo, Tahoma, sans-serif';
+            c.textAlign = 'center'; c.textBaseline = 'middle';
+            c.fillText('”', d.width / 2, d.titleY - 300);
+          } else if (d.style === 'offer') {
+            drawLabelPill(c, 'عرض خاص', d.width / 2, d.titleY - 290, 48, val.accent, val.c1);
+          } else {
+            c.fillRect(d.width / 2 - 90, d.titleY - 250, 180, 14);
+          }
+          c.fillStyle = val.fg;
+          var lines = drawWrappedCenter(c, d.title, d.width / 2, d.titleY, d.width * 0.86, 96, '900', 3);
+          var y = d.titleY + lines * 72 + 120;
+          if (d.body) {
+            c.globalAlpha = 0.94;
+            var bl = drawWrappedCenter(c, d.body, d.width / 2, y + 60, d.width * 0.8, 50, '600', 4);
+            c.globalAlpha = 1;
+            y += bl * 68 + 130;
+          }
+          if (d.cta) drawLabelPill(c, d.cta, d.width / 2, Math.min(y, d.height - d.safeBottom - 90), 52, val.accent, val.c1);
+          ctx.imageState.name = 'story'; ctx.imageState.fileSize = null;
+          ctx.canvasToResult(canvas, 'image/png', '-1080x1920', null,
+            'ستوري 1080×1920 — النص بعيد عن أعلى وأسفل الواجهة، والزر مجرد رسم في الصورة مش رابط قابل للضغط.');
+        });
+      } },
+    { id: 'carousel-slides-template', cat: 'design', name: 'شريحة كاروسيل', desc: 'شريحة واحدة من كاروسيل تعليمي أو تسويقي، برقم الشريحة وشريط تقدم — غيّر الرقم والنص وولّد كل شريحة لوحدها (حتى 20 شريحة).',
+      keywords: 'carousel slide template instagram swipe شريحة كاروسيل انستجرام شرائح تعليمي تقدم',
+      fields: [F('title', 'عنوان الشريحة (حتى 70 حرف)', 'text', { wide: true, value: 'عنوان الشريحة' }),
+        F('body', 'نص الشريحة (حتى 320 حرف)', 'textarea', { wide: true, value: '' }),
+        F('index', 'رقم الشريحة', 'number', { value: 1, min: 1, max: 20 }),
+        F('total', 'عدد الشرائح الكلي', 'number', { value: 5, min: 1, max: 20 }),
+        SEL('preset', 'المقاس', [OPT('portrait', 'طولي 1080×1350'),
+          OPT('square', 'مربع 1080×1080')], 'portrait'),
+        F('c1', 'لون الخلفية الأول', 'color', { value: '#0E2A47' }),
+        F('c2', 'لون التدرج الثاني', 'color', { value: '#123A63' }),
+        F('angle', 'زاوية التدرج', 'range', { min: 0, max: 360, value: 150 }),
+        F('fg', 'لون النص', 'color', { value: '#F4EAD5' }),
+        F('accent', 'لون التقدم والمميز', 'color', { value: '#D9A441' })],
+      customRun: function (ctx, v) {
+        var d = carouselSlideData(v.title, v.body, v.index, v.total, v.preset);
+        var canvas = makeCanvas(d.width, d.height), c = canvas.getContext('2d');
+        templateBackground(c, d.width, d.height, null, v.c1, v.c2, Number(v.angle) || 0, 0);
+        drawLabelPill(c, d.index + ' / ' + d.total, d.width - 130, 110, 44, v.accent, v.c1);
+        c.fillStyle = v.fg;
+        var lines = drawWrappedCenter(c, d.title, d.width / 2, d.height * 0.34, d.width * 0.84, 88, '900', 3);
+        if (d.body) {
+          c.globalAlpha = 0.94;
+          drawWrappedCenter(c, d.body, d.width / 2,
+            d.height * 0.34 + lines * 66 + 170, d.width * 0.8, 50, '600', 5);
+          c.globalAlpha = 1;
+        }
+        var barY = d.height - 110, barX = 90, barW = d.width - 180;
+        c.globalAlpha = 0.3; c.fillStyle = v.fg;
+        roundedPath(c, barX, barY, barW, 16, 8); c.fill();
+        c.globalAlpha = 1; c.fillStyle = v.accent;
+        roundedPath(c, barX, barY, Math.max(16, barW * d.progress), 16, 8); c.fill();
+        c.fillStyle = v.fg; c.globalAlpha = 0.85;
+        c.font = '700 40px Cairo, Tahoma, sans-serif';
+        c.textAlign = 'center'; c.textBaseline = 'middle';
+        var hint = d.isLast ? 'احفظ المنشور وشاركه' : 'اسحب للشريحة التالية';
+        c.direction = 'rtl';
+        c.fillText(hint, d.width / 2, barY - 60);
+        c.globalAlpha = 1;
+        ctx.imageState.name = 'carousel-slide'; ctx.imageState.fileSize = null;
+        ctx.canvasToResult(canvas, 'image/png', '-' + d.index + '-of-' + d.total, null,
+          'شريحة ' + d.index + ' من ' + d.total + ' بمقاس ' + d.width + '×' + d.height +
+          ' — كل شريحة بتتولد لوحدها، غيّر الرقم والنص وكرر.');
+      } },
+    { id: 'podcast-cover-generator', cat: 'design', name: 'غلاف بودكاست', desc: 'غلاف بودكاست مربع 1400 أو 3000 بكسل باسم البرنامج والمقدّم والحلقة، بتدرج أو صورة خلفية اختيارية.',
+      keywords: 'podcast cover art generator square غلاف بودكاست مربع حلقة برنامج صوتي',
+      fields: [F('title', 'اسم البودكاست (حتى 60 حرف)', 'text', { wide: true, value: 'اسم البودكاست' }),
+        F('host', 'اسم المقدّم (اختياري، حتى 60 حرف)', 'text', { value: '' }),
+        F('episode', 'نص الحلقة (اختياري، حتى 40 حرف)', 'text', { value: '' }),
+        SEL('size', 'المقاس', [OPT('1400', '1400×1400'), OPT('3000', '3000×3000')], '1400'),
+        F('file', 'صورة خلفية (اختيارية، حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        F('c1', 'لون الخلفية / التعتيم فوق الصورة', 'color', { value: '#142B3A' }),
+        F('c2', 'لون التدرج الثاني', 'color', { value: '#075E63' }),
+        F('angle', 'زاوية التدرج', 'range', { min: 0, max: 360, value: 140 }),
+        F('overlay', 'تعتيم الصورة %', 'range', { min: 0, max: 90, value: 50 }),
+        F('fg', 'لون النص', 'color', { value: '#F4EAD5' }),
+        F('accent', 'لون المميز', 'color', { value: '#E9B85B' })],
+      customRun: function (ctx, v) {
+        podcastCoverData(v.title, v.host, v.episode, v.size);
+        withOptionalImage(ctx, v, function (img, val) {
+          var d = podcastCoverData(val.title, val.host, val.episode, val.size);
+          var k = d.width / 1400;
+          var canvas = makeCanvas(d.width, d.height), c = canvas.getContext('2d');
+          templateBackground(c, d.width, d.height, img, val.c1, val.c2,
+            Number(val.angle) || 0, Number(val.overlay) / 100);
+          c.strokeStyle = val.accent; c.lineWidth = 10 * k;
+          [70, 120, 170].forEach(function (r) {
+            c.beginPath();
+            c.arc(d.width / 2, 330 * k, r * k, Math.PI * 1.15, Math.PI * 1.85);
+            c.stroke();
+          });
+          c.fillStyle = val.accent;
+          c.beginPath(); c.arc(d.width / 2, 330 * k, 34 * k, 0, Math.PI * 2); c.fill();
+          c.fillStyle = val.fg;
+          var lines = drawWrappedCenter(c, d.title, d.width / 2, d.height * 0.55,
+            d.width * 0.84, 120 * k, '900', 3);
+          var y = d.height * 0.55 + lines * 92 * k + 90 * k;
+          if (d.host) {
+            drawWrappedCenter(c, d.host, d.width / 2, y, d.width * 0.8, 56 * k, '700', 1);
+            y += 110 * k;
+          }
+          if (d.episode) drawLabelPill(c, d.episode, d.width / 2, y, 48 * k, val.accent, val.c1);
+          ctx.imageState.name = 'podcast-cover'; ctx.imageState.fileSize = null;
+          ctx.canvasToResult(canvas, 'image/png', '-' + d.width, null,
+            'غلاف بودكاست ' + d.width + '×' + d.height + ' — تأكد من مقاس ومتطلبات المنصة اللي هترفع عليها قبل النشر.');
+        });
+      } },
+    { id: 'event-poster-template', cat: 'design', name: 'ملصق فعالية', desc: 'ملصق فعالية باسمها وتاريخها ومكانها بمقاس طولي أو ستوري أو مربع — التاريخ نص حر زي ما تكتبه بالظبط.',
+      keywords: 'event poster template flyer date place ملصق فعالية بوستر حدث تاريخ مكان دعوة',
+      fields: [F('title', 'اسم الفعالية (حتى 70 حرف)', 'text', { wide: true, value: 'اسم الفعالية' }),
+        F('dateText', 'التاريخ والوقت كنص (حتى 60 حرف)', 'text', { wide: true, value: 'السبت القادم — 7 مساءً' }),
+        F('place', 'المكان (اختياري، حتى 80 حرف)', 'text', { wide: true, value: '' }),
+        SEL('preset', 'المقاس', [OPT('portrait', 'طولي 1240×1754'),
+          OPT('story', 'ستوري 1080×1920'), OPT('square', 'مربع 1080×1080')], 'portrait'),
+        F('file', 'صورة خلفية (اختيارية، حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        F('c1', 'لون الخلفية / التعتيم فوق الصورة', 'color', { value: '#242321' }),
+        F('c2', 'لون التدرج الثاني', 'color', { value: '#4A4438' }),
+        F('angle', 'زاوية التدرج', 'range', { min: 0, max: 360, value: 155 }),
+        F('overlay', 'تعتيم الصورة %', 'range', { min: 0, max: 90, value: 55 }),
+        F('fg', 'لون النص', 'color', { value: '#F4F1EA' }),
+        F('accent', 'لون المميز', 'color', { value: '#C63D38' })],
+      customRun: function (ctx, v) {
+        eventPosterData(v.title, v.dateText, v.place, v.preset);
+        withOptionalImage(ctx, v, function (img, val) {
+          var d = eventPosterData(val.title, val.dateText, val.place, val.preset);
+          var canvas = makeCanvas(d.width, d.height), c = canvas.getContext('2d');
+          templateBackground(c, d.width, d.height, img, val.c1, val.c2,
+            Number(val.angle) || 0, Number(val.overlay) / 100);
+          c.strokeStyle = val.accent; c.lineWidth = 6;
+          c.strokeRect(48, 48, d.width - 96, d.height - 96);
+          drawLabelPill(c, 'فعالية', d.width / 2, d.height * 0.16, 46, val.accent, '#ffffff');
+          c.fillStyle = val.fg;
+          var lines = drawWrappedCenter(c, d.title, d.width / 2, d.height * 0.38,
+            d.width * 0.82, 104, '900', 3);
+          var y = d.height * 0.38 + lines * 78 + 150;
+          drawLabelPill(c, d.dateText, d.width / 2, y, 54, val.accent, '#ffffff');
+          if (d.place) {
+            c.fillStyle = val.fg;
+            drawWrappedCenter(c, d.place, d.width / 2, y + 150, d.width * 0.8, 52, '700', 2);
+          }
+          ctx.imageState.name = 'event-poster'; ctx.imageState.fileSize = null;
+          ctx.canvasToResult(canvas, 'image/png', '-' + d.width + 'x' + d.height, null,
+            'ملصق ' + d.width + '×' + d.height + ' — راجع التاريخ والمكان بعينك، بيظهروا زي ما كتبتهم بالظبط.');
+        });
+      } },
+    { id: 'menu-template-generator', cat: 'design', name: 'قالب قائمة طعام', desc: 'قائمة أصناف وأسعار بصورة واحدة عرضها 1080 وارتفاعها حسب عدد الأصناف — حتى 12 صنف، كل صنف في سطر بصيغة الاسم | السعر.',
+      keywords: 'menu template generator restaurant price list قالب قائمة طعام مطعم منيو اسعار اصناف',
+      fields: [F('name', 'اسم المطعم أو القائمة (حتى 60 حرف)', 'text', { wide: true, value: 'قائمتنا' }),
+        F('items', 'الأصناف — كل سطر: الاسم | السعر (حتى 12 صنف)', 'textarea',
+          { wide: true, value: 'برجر لحم | 120\nبيتزا مارجريتا | 180\nسلطة سيزر | 90\nعصير برتقال | 45' }),
+        F('currency', 'العملة', 'text', { value: 'ج.م' }),
+        F('bg', 'لون الخلفية', 'color', { value: '#F4EAD5' }),
+        F('fg', 'لون النص', 'color', { value: '#2A2118' }),
+        F('accent', 'لون العنوان والأسعار', 'color', { value: '#B5462A' })],
+      customRun: function (ctx, v) {
+        var d = menuTemplateData(v.name, v.items, v.currency);
+        var canvas = makeCanvas(d.width, d.height), c = canvas.getContext('2d');
+        c.fillStyle = v.bg; c.fillRect(0, 0, d.width, d.height);
+        drawPatternOverlay(c, d.width, d.height, 'dots', v.accent, 0.07, 110);
+        c.strokeStyle = v.accent; c.lineWidth = 5;
+        c.strokeRect(40, 40, d.width - 80, d.height - 80);
+        c.fillStyle = v.accent;
+        drawWrappedCenter(c, d.name, d.width / 2, 190, d.width * 0.84, 84, '900', 2);
+        c.fillRect(d.width / 2 - 90, 290, 180, 10);
+        d.items.forEach(function (item, i) {
+          var y = 420 + i * 118;
+          c.textBaseline = 'middle';
+          c.font = '700 52px Cairo, Tahoma, sans-serif';
+          c.fillStyle = v.fg;
+          c.direction = hasArabic(item.name) ? 'rtl' : 'ltr';
+          c.textAlign = 'right';
+          c.fillText(item.name, d.width - 110, y, d.width * 0.62);
+          if (item.price) {
+            c.direction = 'ltr'; c.textAlign = 'left';
+            c.font = '900 52px Cairo, Tahoma, sans-serif';
+            c.fillStyle = v.accent;
+            c.fillText(item.price + ' ' + d.currency, 110, y, d.width * 0.3);
+          }
+          c.strokeStyle = v.fg; c.globalAlpha = 0.25; c.lineWidth = 2;
+          c.setLineDash([2, 10]);
+          c.beginPath(); c.moveTo(110, y + 52); c.lineTo(d.width - 110, y + 52); c.stroke();
+          c.setLineDash([]); c.globalAlpha = 1;
+        });
+        ctx.imageState.name = 'menu'; ctx.imageState.fileSize = null;
+        ctx.canvasToResult(canvas, 'image/png', '-1080x' + d.height, null,
+          'قائمة فيها ' + d.items.length + ' صنف بمقاس 1080×' + d.height +
+          ' — الأسعار من إدخالك، راجعها قبل النشر.');
+      } },
+    { id: 'testimonial-card-generator', cat: 'design', name: 'بطاقة رأي عميل', desc: 'بطاقة مربعة 1080×1080 لرأي عميل مع نجوم واسمه ووصفه — النص زي ما تكتبه، ومسؤولية صدقه عليك.',
+      keywords: 'testimonial card review stars customer بطاقة رأي عميل تقييم نجوم شهادة',
+      fields: [F('quote', 'نص رأي العميل (حتى 240 حرف)', 'textarea', { wide: true, value: 'تجربة ممتازة من أول مرة، والتعامل راقي جدًا.' }),
+        F('name', 'اسم صاحب الرأي (حتى 50 حرف)', 'text', { value: 'اسم العميل' }),
+        F('role', 'وصفه (اختياري، حتى 60 حرف)', 'text', { value: '' }),
+        F('stars', 'عدد النجوم', 'range', { min: 1, max: 5, value: 5 }),
+        F('file', 'صورة خلفية (اختيارية، حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        F('c1', 'لون الخلفية / التعتيم فوق الصورة', 'color', { value: '#12283A' }),
+        F('c2', 'لون التدرج الثاني', 'color', { value: '#1D4258' }),
+        F('angle', 'زاوية التدرج', 'range', { min: 0, max: 360, value: 145 }),
+        F('overlay', 'تعتيم الصورة %', 'range', { min: 0, max: 90, value: 60 }),
+        F('fg', 'لون النص', 'color', { value: '#F4EAD5' }),
+        F('accent', 'لون النجوم', 'color', { value: '#D9A441' })],
+      customRun: function (ctx, v) {
+        testimonialCardData(v.quote, v.name, v.role, v.stars);
+        withOptionalImage(ctx, v, function (img, val) {
+          var d = testimonialCardData(val.quote, val.name, val.role, val.stars);
+          var canvas = makeCanvas(d.width, d.height), c = canvas.getContext('2d');
+          templateBackground(c, d.width, d.height, img, val.c1, val.c2,
+            Number(val.angle) || 0, Number(val.overlay) / 100);
+          c.fillStyle = val.accent;
+          c.font = '900 84px Cairo, Tahoma, sans-serif';
+          c.textAlign = 'center'; c.textBaseline = 'middle'; c.direction = 'ltr';
+          var starsText = '';
+          for (var i = 0; i < 5; i++) starsText += i < d.stars ? '★' : '☆';
+          c.fillText(starsText, d.width / 2, 190);
+          c.fillStyle = val.fg;
+          var lines = drawWrappedCenter(c, d.quote, d.width / 2, d.height * 0.47,
+            d.width * 0.82, 58, '700', 5);
+          var y = d.height * 0.47 + lines * 46 + 150;
+          drawLabelPill(c, d.name, d.width / 2, y, 50, val.accent, val.c1);
+          if (d.role) {
+            c.fillStyle = val.fg; c.globalAlpha = 0.85;
+            drawWrappedCenter(c, d.role, d.width / 2, y + 105, d.width * 0.8, 42, '600', 1);
+            c.globalAlpha = 1;
+          }
+          ctx.imageState.name = 'testimonial'; ctx.imageState.fileSize = null;
+          ctx.canvasToResult(canvas, 'image/png', '-1080', null,
+            'بطاقة رأي 1080×1080 بـ' + d.stars + ' نجوم — انشر آراء حقيقية بس وبموافقة أصحابها.');
+        });
+      } },
+    { id: 'photo-strip-generator', cat: 'design', name: 'شريط صور', desc: 'شريط صور زي كابينة التصوير: من صورتين لـ4 صور مربعة رأسي أو أفقي مع تعليق تحت — الصور بتتقص من المنتصف لمربعات.',
+      keywords: 'photo strip booth collage vertical horizontal شريط صور كابينة تصوير صور متتالية',
+      fields: [F('file1', 'الصورة الأولى (حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        F('file2', 'الصورة الثانية (حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        F('file3', 'الصورة الثالثة (اختيارية، حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        F('file4', 'الصورة الرابعة (اختيارية، حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        SEL('orientation', 'الاتجاه', [OPT('vertical', 'رأسي'), OPT('horizontal', 'أفقي')], 'vertical'),
+        F('caption', 'تعليق تحت الشريط (اختياري، حتى 50 حرف)', 'text', { wide: true, value: '' }),
+        F('bg', 'لون إطار الشريط', 'color', { value: '#ffffff' }),
+        F('fg', 'لون التعليق', 'color', { value: '#242321' })],
+      customRun: async function (ctx, v) {
+        var files = [v.file1, v.file2, v.file3, v.file4].filter(Boolean);
+        if (files.length < 2) {
+          emptyCustom(ctx);
+          ctx.setResult({ text: 'اختر صورتين على الأقل (لحد 4) عشان نركّب الشريط.',
+            blob: null, filename: 'photo-strip.txt', mime: 'text/plain' });
+          return;
+        }
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var items = await cachedManyImages(ctx, files);
+        if (token !== ctx.imageState._token) return;
+        var val = ctx.values();
+        var layout = photoStripLayout(items.length, val.orientation);
+        var canvas = makeCanvas(layout.width, layout.height), c = canvas.getContext('2d');
+        c.fillStyle = val.bg; c.fillRect(0, 0, layout.width, layout.height);
+        items.forEach(function (it, i) {
+          var cell = layout.cells[i];
+          drawCover(c, it.img, cell.x, cell.y, cell.width, cell.height);
+        });
+        var caption = cleanLine(val.caption, 'التعليق', 50);
+        if (caption) {
+          c.fillStyle = val.fg;
+          drawWrappedCenter(c, caption, layout.width / 2,
+            layout.height - layout.footer / 2, layout.width * 0.86, 54, '800', 1);
+        }
+        ctx.imageState.name = 'photo-strip'; ctx.imageState.fileSize = null;
+        ctx.canvasToResult(canvas, 'image/jpeg', '-' + layout.width + 'x' + layout.height, 0.92,
+          'شريط ' + items.length + ' صور بمقاس ' + layout.width + '×' + layout.height +
+          ' — كل صورة اتقصّت من المنتصف لمربع.');
+      } },
+    { id: 'polaroid-frame-generator', cat: 'design', name: 'إطار بولارويد', desc: 'صورتك في إطار بولارويد أبيض بحافة سفلية واسعة وتعليق اختياري — الصورة بتتصغر لحد 1200 بكسل كحد أقصى.',
+      keywords: 'polaroid frame instant photo caption white border اطار بولارويد صورة فورية تعليق ابيض',
+      fields: [F('file', 'الصورة (حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        F('caption', 'تعليق تحت الصورة (اختياري، حتى 50 حرف)', 'text', { wide: true, value: '' }),
+        F('frame', 'لون الإطار', 'color', { value: '#ffffff' }),
+        F('fg', 'لون التعليق', 'color', { value: '#333333' }),
+        SEL('format', 'صيغة التحميل', [OPT('image/jpeg', 'JPEG'), OPT('image/png', 'PNG')], 'image/jpeg')],
+      customRun: function (ctx, v) {
+        singleImage(ctx, v, function (img, val) {
+          var layout = polaroidLayout(img.naturalWidth, img.naturalHeight);
+          var canvas = makeCanvas(layout.width, layout.height), c = canvas.getContext('2d');
+          c.fillStyle = val.frame; c.fillRect(0, 0, layout.width, layout.height);
+          c.drawImage(img, layout.photoX, layout.photoY, layout.photoWidth, layout.photoHeight);
+          var caption = cleanLine(val.caption, 'التعليق', 50);
+          if (caption) {
+            c.fillStyle = val.fg;
+            drawWrappedCenter(c, caption, layout.width / 2,
+              layout.photoY + layout.photoHeight + layout.bottom / 2,
+              layout.width * 0.86, 56, '700', 1);
+          }
+          ctx.canvasToResult(canvas, val.format, '-polaroid', 0.92,
+            'بولارويد ' + layout.width + '×' + layout.height +
+            (layout.scaled ? ' — الصورة اتصغرت لحد 1200 بكسل قبل التركيب.' : '.'));
+        });
+      } },
+    { id: 'rounded-image-corners', cat: 'design', name: 'زوايا صورة مدوّرة شفافة', desc: 'دوّر زوايا صورتك وخلي اللي برّه الانحناء شفاف — الناتج PNG بس عشان الشفافية، والصورة بتتصغر لحد 2400 بكسل.',
+      keywords: 'rounded corners transparent png radius image زوايا مدورة شفافة صورة انحناء',
+      fields: [F('file', 'الصورة (حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        F('radius', 'انحناء الزوايا % من أقصر ضلع', 'range', { min: 1, max: 50, value: 12 })],
+      customRun: function (ctx, v) {
+        singleImage(ctx, v, function (img, val) {
+          var layout = roundedCornersLayout(img.naturalWidth, img.naturalHeight, val.radius);
+          var canvas = makeCanvas(layout.width, layout.height), c = canvas.getContext('2d');
+          c.save();
+          roundedPath(c, 0, 0, layout.width, layout.height, layout.radiusPx);
+          c.clip();
+          c.drawImage(img, 0, 0, layout.width, layout.height);
+          c.restore();
+          ctx.canvasToResult(canvas, 'image/png', '-rounded', null,
+            'زوايا مدوّرة بنصف قطر ' + layout.radiusPx + ' بكسل وخلفية شفافة (PNG بس)' +
+            (layout.scaled ? ' — الصورة اتصغرت لحد 2400 بكسل.' : '.'));
+        });
+      } },
+    { id: 'blur-background-fill', cat: 'design', name: 'ملء الخلفية بتمويه', desc: 'حط صورتك كاملة في مقاس جديد والفراغ حواليها يتملى بنسخة مموهة منها — بدل القص أو الأشرطة السوداء.',
+      keywords: 'blur background fill fit portrait story no crop تمويه خلفية ملء فراغ صورة كاملة بدون قص',
+      fields: [F('file', 'الصورة (حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        SEL('preset', 'مقاس الإخراج', [OPT('portrait', 'طولي 1080×1350'),
+          OPT('square', 'مربع 1080×1080'), OPT('story', 'ستوري 1080×1920'),
+          OPT('landscape', 'عرضي 1920×1080')], 'portrait'),
+        F('blur', 'قوة التمويه (px)', 'range', { min: 5, max: 60, value: 35 }),
+        F('darken', 'تعتيم الخلفية %', 'range', { min: 0, max: 60, value: 15 }),
+        SEL('format', 'صيغة التحميل', [OPT('image/jpeg', 'JPEG'), OPT('image/png', 'PNG')], 'image/jpeg')],
+      customRun: function (ctx, v) {
+        singleImage(ctx, v, function (img, val) {
+          var layout = blurFillLayout(img.naturalWidth, img.naturalHeight, val.preset);
+          var canvas = makeCanvas(layout.width, layout.height), c = canvas.getContext('2d');
+          var blurPx = Math.max(5, Math.min(60, Number(val.blur) || 35));
+          c.save();
+          try { c.filter = 'blur(' + blurPx + 'px)'; } catch (e) { /* older engines: unblurred fill */ }
+          drawCover(c, img, -blurPx * 2, -blurPx * 2,
+            layout.width + blurPx * 4, layout.height + blurPx * 4);
+          c.restore();
+          var darken = Math.max(0, Math.min(0.6, Number(val.darken) / 100));
+          if (darken > 0) {
+            c.fillStyle = 'rgba(0,0,0,' + darken + ')';
+            c.fillRect(0, 0, layout.width, layout.height);
+          }
+          c.shadowColor = 'rgba(0,0,0,0.35)'; c.shadowBlur = 40; c.shadowOffsetY = 10;
+          c.drawImage(img, layout.fg.x, layout.fg.y, layout.fg.width, layout.fg.height);
+          ctx.canvasToResult(canvas, val.format, '-' + layout.width + 'x' + layout.height, 0.92,
+            'الصورة كاملة في المنتصف والفراغ مموه بمقاس ' + layout.width + '×' + layout.height +
+            (layout.upscaled ? ' — ملحوظة: الصورة الأصلية أصغر من المقاس فاتكبرت وممكن تبان أقل حدة.' : '.') +
+            ' التمويه بيعتمد على دعم المتصفح لفلتر الكانفس.');
+        });
+      } },
+    { id: 'tiled-watermark-image', cat: 'design', name: 'علامة مائية متكررة', desc: 'علامة مائية نصية مكررة ومائلة على كل الصورة لحماية المعاينات — الصورة بتتصغر لحد 2400 بكسل، والعلامة مش حماية قانونية.',
+      keywords: 'tiled watermark repeated diagonal protect preview علامة مائية متكررة مائلة حماية معاينة',
+      fields: [F('file', 'الصورة (حتى 25MB)', 'file', { wide: true, accept: 'image/*' }),
+        F('text', 'نص العلامة (حتى 40 حرف)', 'text', { wide: true, value: '© اسمي' }),
+        F('spacing', 'المسافة بين العلامات (px)', 'range', { min: 180, max: 700, step: 20, value: 360 }),
+        F('angle', 'زاوية الميل (درجة)', 'range', { min: -60, max: 60, value: -30 }),
+        F('opacity', 'وضوح العلامة %', 'range', { min: 5, max: 80, value: 28 }),
+        F('color', 'لون العلامة', 'color', { value: '#ffffff' }),
+        SEL('format', 'صيغة التحميل', [OPT('image/jpeg', 'JPEG'), OPT('image/png', 'PNG')], 'image/jpeg')],
+      customRun: function (ctx, v) {
+        singleImage(ctx, v, function (img, val) {
+          var d = tiledWatermarkData(val.text, img.naturalWidth, img.naturalHeight,
+            val.spacing, val.angle, val.opacity);
+          var canvas = makeCanvas(d.width, d.height), c = canvas.getContext('2d');
+          if (val.format === 'image/jpeg') {
+            c.fillStyle = '#ffffff'; c.fillRect(0, 0, d.width, d.height);
+          }
+          c.drawImage(img, 0, 0, d.width, d.height);
+          c.save();
+          c.globalAlpha = d.opacity / 100;
+          c.fillStyle = val.color;
+          c.font = '800 ' + Math.max(28, Math.round(d.spacing / 7)) + 'px Cairo, Tahoma, sans-serif';
+          c.textAlign = 'center'; c.textBaseline = 'middle';
+          c.direction = hasArabic(d.text) ? 'rtl' : 'ltr';
+          d.points.forEach(function (p) {
+            c.save();
+            c.translate(p.x, p.y);
+            c.rotate(d.angle * Math.PI / 180);
+            c.fillText(d.text, 0, 0);
+            c.restore();
+          });
+          c.restore();
+          ctx.canvasToResult(canvas, val.format, '-watermarked', 0.92,
+            d.points.length + ' علامة مائية على الصورة' +
+            (d.scaled ? ' بعد تصغيرها لحد 2400 بكسل' : '') +
+            ' — دي رادع بصري للمعاينات، مش حماية قانونية ولا بتمنع القص أو الإزالة بالذكاء الاصطناعي.');
+        });
+      } },
+    { id: 'css-scrollbar-generator', cat: 'design', name: 'مولّد شريط تمرير CSS', desc: 'شريط تمرير مخصص بعرض وألوان وانحناء من اختيارك — كود WebKit لمتصفحات كروم وسفاري والقياسي لفايرفوكس.',
+      keywords: 'css scrollbar generator webkit custom thumb track شريط تمرير مخصص سكرول بار',
+      fields: [F('width', 'عرض الشريط (px)', 'range', { min: 4, max: 24, value: 10 }),
+        F('thumb', 'لون المقبض', 'color', { value: '#087F83' }),
+        F('track', 'لون المسار', 'color', { value: '#E8E2D4' }),
+        F('radius', 'انحناء المقبض (px)', 'range', { min: 0, max: 24, value: 8 })],
+      customRun: function (ctx, v) {
+        var r = scrollbarCss(v.width, v.thumb, v.track, v.radius);
+        var stage = ctx.el('div');
+        stage.style.display = 'flex'; stage.style.gap = '14px';
+        stage.style.width = 'min(420px, 90vw)'; stage.style.margin = '0 auto';
+        var body = ctx.el('div');
+        body.style.flex = '1'; body.style.display = 'flex';
+        body.style.flexDirection = 'column'; body.style.gap = '10px';
+        for (var i = 0; i < 6; i++) {
+          var line = ctx.el('div');
+          line.style.height = '14px'; line.style.borderRadius = '7px';
+          line.style.background = 'currentColor'; line.style.opacity = String(0.32 - i * 0.035);
+          line.style.width = (96 - i * 9) + '%';
+          body.appendChild(line);
+        }
+        var track = ctx.el('div');
+        track.style.width = r.width + 'px'; track.style.borderRadius = r.radius + 'px';
+        track.style.background = r.track; track.style.position = 'relative';
+        track.style.minHeight = '150px';
+        var thumb = ctx.el('div');
+        thumb.style.position = 'absolute'; thumb.style.top = '8%';
+        thumb.style.left = '0'; thumb.style.right = '0'; thumb.style.height = '42%';
+        thumb.style.borderRadius = r.radius + 'px'; thumb.style.background = r.thumb;
+        track.appendChild(thumb);
+        stage.appendChild(body); stage.appendChild(track);
+        previewBox(ctx, stage);
+        ctx.setResult({ text: r.css, filename: 'scrollbar.css', mime: 'text/css',
+          note: 'المعاينة تقريبية لشكل الشريط. فايرفوكس بياخد اللون والعرض التقريبي بس، والانحناء والتفاصيل لمتصفحات WebKit.' });
+      } },
+    { id: 'css-loading-spinner-generator', cat: 'design', name: 'مولّد مؤشر تحميل CSS', desc: 'مؤشر تحميل CSS خالص: حلقة أو نقط أو أعمدة أو نبض، بحجم ولون وسرعة من اختيارك — مع كود HTML للاستخدام.',
+      keywords: 'css loading spinner generator loader animation مؤشر تحميل لودر انتظار حركة',
+      fields: [SEL('type', 'النوع', [OPT('ring', 'حلقة دوّارة'), OPT('dots', 'نقط نطاطة'),
+          OPT('bars', 'أعمدة'), OPT('pulse', 'نبض')], 'ring'),
+        F('size', 'الحجم (px)', 'range', { min: 16, max: 120, value: 56 }),
+        F('color', 'اللون', 'color', { value: '#087F83' }),
+        F('speed', 'مدة الدورة (مللي ثانية)', 'range', { min: 300, max: 3000, step: 100, value: 900 })],
+      customRun: function (ctx, v) {
+        var r = spinnerCss(v.type, v.size, v.color, v.speed);
+        var stage = ctx.el('div');
+        stage.style.minHeight = '150px'; stage.style.display = 'flex';
+        stage.style.alignItems = 'center'; stage.style.justifyContent = 'center';
+        var parts = [];
+        if (r.type === 'ring') {
+          var ring = ctx.el('div');
+          ring.style.width = r.size + 'px'; ring.style.height = r.size + 'px';
+          ring.style.borderRadius = '50%';
+          ring.style.border = Math.max(3, Math.round(r.size / 8)) + 'px solid ' + r.color + '33';
+          ring.style.borderTopColor = r.color;
+          stage.appendChild(ring); parts.push(ring);
+          if (ring.animate) ring.animate([{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }],
+            { duration: r.speedMs, iterations: Infinity });
+        } else if (r.type === 'pulse') {
+          var pulse = ctx.el('div');
+          pulse.style.width = r.size + 'px'; pulse.style.height = r.size + 'px';
+          pulse.style.borderRadius = '50%'; pulse.style.background = r.color;
+          stage.appendChild(pulse);
+          if (pulse.animate) pulse.animate(
+            [{ transform: 'scale(0.7)', opacity: 0.55 }, { transform: 'scale(1)', opacity: 1 },
+             { transform: 'scale(0.7)', opacity: 0.55 }],
+            { duration: r.speedMs, iterations: Infinity, easing: 'ease-in-out' });
+        } else {
+          var wrap = ctx.el('div');
+          wrap.style.display = 'inline-flex';
+          wrap.style.alignItems = r.type === 'bars' ? 'flex-end' : 'center';
+          wrap.style.gap = '8px';
+          if (r.type === 'bars') wrap.style.height = r.size + 'px';
+          var count = r.type === 'bars' ? 4 : 3;
+          for (var i = 0; i < count; i++) {
+            var part = ctx.el('span');
+            if (r.type === 'dots') {
+              var dot = Math.max(6, Math.round(r.size / 4));
+              part.style.width = dot + 'px'; part.style.height = dot + 'px';
+              part.style.borderRadius = '50%';
+            } else {
+              var barW = Math.max(4, Math.round(r.size / 7));
+              part.style.width = barW + 'px'; part.style.height = '100%';
+              part.style.borderRadius = Math.round(barW / 2) + 'px';
+              part.style.transformOrigin = 'bottom';
+            }
+            part.style.background = r.color;
+            wrap.appendChild(part); parts.push(part);
+            if (part.animate) {
+              var frames = r.type === 'dots'
+                ? [{ transform: 'translateY(0)', opacity: 0.5 },
+                   { transform: 'translateY(-' + Math.max(6, Math.round(r.size / 4)) + 'px)', opacity: 1 },
+                   { transform: 'translateY(0)', opacity: 0.5 }]
+                : [{ transform: 'scaleY(0.35)' }, { transform: 'scaleY(1)' }, { transform: 'scaleY(0.35)' }];
+              part.animate(frames, { duration: r.speedMs, iterations: Infinity,
+                delay: Math.round(r.speedMs / 6) * i, easing: 'ease-in-out' });
+            }
+          }
+          stage.appendChild(wrap);
+        }
+        previewBox(ctx, stage);
+        ctx.setResult({ text: '/* HTML */\n' + r.html + '\n\n/* CSS */\n' + r.css,
+          filename: 'spinner.css', mime: 'text/css',
+          note: 'حط الـHTML مكان التحميل والصق الـCSS في ملف الأنماط. خلي بالك من تقليل الحركة للي مفعّلين prefers-reduced-motion في مشروعك.' });
+      } },
+    { id: 'font-pairing-suggester', cat: 'design', name: 'مقترح مزاوجة خطوط', desc: 'اقتراحات مزاوجة خط عناوين مع خط نص حسب الاستخدام — قائمة ذوقية معلنة، والخطوط لازم تضيفها لمشروعك بنفسك.',
+      keywords: 'font pairing suggester typography heading body مزاوجة خطوط خط عناوين نص تايبوجرافي',
+      fields: [SEL('use', 'الاستخدام', [OPT('modern', 'عصري ومنصات'), OPT('classic', 'كلاسيكي'),
+          OPT('playful', 'مرح وسوشيال'), OPT('corporate', 'شركات ورسمي'),
+          OPT('editorial', 'تحريري ومجلات')], 'modern')],
+      customRun: function (ctx, v) {
+        var r = fontPairingSuggest(v.use);
+        var wrap = ctx.el('div');
+        wrap.style.display = 'flex'; wrap.style.flexDirection = 'column'; wrap.style.gap = '16px';
+        r.pairs.forEach(function (p) {
+          var card = ctx.el('div');
+          card.style.border = '1px solid currentColor'; card.style.borderRadius = '14px';
+          card.style.padding = '14px 18px';
+          var head = ctx.el('div', null, 'عنوان بخط ' + p.heading);
+          head.style.fontFamily = p.headingStack;
+          head.style.fontSize = '26px'; head.style.fontWeight = '900';
+          var body = ctx.el('div', null, 'نص تجريبي بخط ' + p.body + ' — لو الخط مش على جهازك المعاينة هتظهر بخط بديل.');
+          body.style.fontFamily = p.bodyStack;
+          body.style.fontSize = '16px'; body.style.marginTop = '6px'; body.style.opacity = '0.85';
+          card.appendChild(head); card.appendChild(body);
+          wrap.appendChild(card);
+        });
+        previewBox(ctx, wrap);
+        ctx.setResult({ text: r.text, filename: 'font-pairings-' + r.use + '.txt', mime: 'text/plain',
+          note: 'اقتراحات ذوقية من قائمة معلنة مش قاعدة علمية — ضيف الخطوط لمشروعك (مثلًا Google Fonts) قبل الاعتماد عليها.' });
+      } },
     /*__MORE_TOOLS__*/
   ];
 
@@ -3284,6 +4181,10 @@
     videoFramePlan, gifPlan, gifPalette332, pixelsToGifIndices, encodeGif, stickerData,
     wallpaperData, beforeAfterLayout, profileFrameData, duotonePixels, mirrorLayout,
     gridSplitRects, captionBarLayout, signatureData, SIGNATURE_FONTS, appIconData,
-    svgPatternSvg, brandColorCheck, priceCardData, edgeSketchPixels
+    svgPatternSvg, brandColorCheck, priceCardData, edgeSketchPixels,
+    reelsCoverData, storyTemplateData, carouselSlideData, podcastCoverData,
+    eventPosterData, menuTemplateData, testimonialCardData, photoStripLayout,
+    polaroidLayout, roundedCornersLayout, blurFillLayout, tiledWatermarkData,
+    scrollbarCss, spinnerCss, fontPairingSuggest, FONT_PAIRINGS
   } };
 });

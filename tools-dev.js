@@ -4900,6 +4900,798 @@
     return { header: 'Cache-Control: ' + value, value: value,
       explain: presetDef.explain, warnings: warnings };
   }
+  /* ---- developer batch 500 ---- */
+  function devIntIn(v, what, min, max) {
+    var n = num(v, what);
+    if (!Number.isInteger(n) || n < min || n > max) {
+      err('«' + what + '» لازم يكون عدد صحيح بين ' + fmt(min, 0) + ' و' + fmt(max, 0) + '.');
+    }
+    return n;
+  }
+  function devNumIn(v, what, min, max) {
+    var n = num(v, what);
+    if (n < min || n > max) err('«' + what + '» لازم يكون بين ' + min + ' و' + max + '.');
+    return n;
+  }
+
+  /* ---- CSS box model ---- */
+  function cssSides(value, what) {
+    var s = String(value == null || value === '' ? '0' : value).trim();
+    var parts = s.split(/[\s,]+/).filter(Boolean);
+    if (!parts.length || parts.length > 4) {
+      err('«' + what + '» لازم يكون قيمة واحدة أو لحد 4 قيم (أعلى يمين أسفل يسار) زي مختصر CSS.');
+    }
+    var nums = parts.map(function (p) {
+      var cleaned = p.replace(/px$/i, '');
+      if (!/^\d+(\.\d+)?$/.test(cleaned)) err('قيمة «' + what + '» غير صالحة: «' + p + '» — اكتب أرقام px بس.');
+      return devNumIn(cleaned, what, 0, 100000);
+    });
+    if (nums.length === 1) return { top: nums[0], right: nums[0], bottom: nums[0], left: nums[0] };
+    if (nums.length === 2) return { top: nums[0], right: nums[1], bottom: nums[0], left: nums[1] };
+    if (nums.length === 3) return { top: nums[0], right: nums[1], bottom: nums[2], left: nums[1] };
+    return { top: nums[0], right: nums[1], bottom: nums[2], left: nums[3] };
+  }
+  function cssBoxModelCalc(width, height, padding, border, margin, boxSizing) {
+    var w = devNumIn(width, 'العرض', 0, 100000);
+    var h = devNumIn(height, 'الارتفاع', 0, 100000);
+    var pad = cssSides(padding, 'الحشو (Padding)');
+    var bor = cssSides(border, 'الحدود (Border)');
+    var mar = cssSides(margin, 'الهامش (Margin)');
+    var mode = boxSizing || 'content-box';
+    if (mode !== 'content-box' && mode !== 'border-box') err('اختر box-sizing: content-box أو border-box.');
+    var padX = pad.left + pad.right, padY = pad.top + pad.bottom;
+    var borX = bor.left + bor.right, borY = bor.top + bor.bottom;
+    var marX = mar.left + mar.right, marY = mar.top + mar.bottom;
+    var warnings = [], contentW, contentH, borderBoxW, borderBoxH;
+    if (mode === 'content-box') {
+      contentW = w; contentH = h;
+      borderBoxW = w + padX + borX; borderBoxH = h + padY + borY;
+    } else {
+      borderBoxW = w; borderBoxH = h;
+      contentW = w - padX - borX; contentH = h - padY - borY;
+      if (contentW < 0) { warnings.push('الحشو والحدود أفقيًا أكبر من العرض — المحتوى اتحسب صفر، والعنصر فعليًا هيكبر عن العرض المكتوب.'); contentW = 0; borderBoxW = padX + borX; }
+      if (contentH < 0) { warnings.push('الحشو والحدود رأسيًا أكبر من الارتفاع — المحتوى اتحسب صفر، والعنصر فعليًا هيكبر عن الارتفاع المكتوب.'); contentH = 0; borderBoxH = padY + borY; }
+    }
+    return {
+      boxSizing: mode, contentWidth: contentW, contentHeight: contentH,
+      padding: pad, border: bor, margin: mar,
+      borderBoxWidth: borderBoxW, borderBoxHeight: borderBoxH,
+      marginBoxWidth: borderBoxW + marX, marginBoxHeight: borderBoxH + marY,
+      warnings: warnings
+    };
+  }
+
+  /* ---- SQL IN clause ---- */
+  function sqlInClause(valuesText, type, column) {
+    var s = devCap(valuesText, 'القيم', 100000);
+    var mode = type || 'auto';
+    if (['auto', 'string', 'number'].indexOf(mode) < 0) err('اختر نوع القيم: تلقائي أو نصوص أو أرقام.');
+    var rawLines = s.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+    var values = rawLines;
+    if (rawLines.length === 1 && mode === 'number' && rawLines[0].indexOf(',') >= 0) {
+      values = rawLines[0].split(',').map(function (v) { return v.trim(); }).filter(Boolean);
+    }
+    if (!values.length) err('اكتب قيمة واحدة على الأقل، كل قيمة في سطر.');
+    if (values.length > 1000) err('القيم كتير زيادة — الحد الأقصى 1,000 قيمة للأداة دي.');
+    var seen = {}, duplicates = 0, rendered = [];
+    values.forEach(function (v) {
+      if (v.length > 500) err('فيه قيمة أطول من 500 حرف — قصّرها أو قسّم القائمة.');
+      var out;
+      if (mode === 'number' || (mode === 'auto' && /^-?\d+(\.\d+)?$/.test(v))) {
+        if (!/^-?\d+(\.\d+)?$/.test(v)) err('القيمة «' + v + '» مش رقم صالح — راجعها أو اختر نوع نصوص.');
+        out = String(Number(v));
+      } else if (mode === 'auto' && /^null$/i.test(v)) out = 'NULL';
+      else if (mode === 'auto' && /^(true|false)$/i.test(v)) out = v.toUpperCase();
+      else out = "'" + v.replace(/'/g, "''") + "'";
+      if (seen[out]) duplicates++; else { seen[out] = 1; rendered.push(out); }
+    });
+    var col = String(column == null ? '' : column).trim();
+    if (col && !/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/.test(col)) {
+      err('اسم العمود غير صالح — حروف وأرقام وشرطة سفلية بس، وينفع جدول.عمود.');
+    }
+    var list = '(' + rendered.join(', ') + ')';
+    return {
+      clause: col ? col + ' IN ' + list : 'IN ' + list,
+      list: list, count: rendered.length, duplicatesRemoved: duplicates,
+      hasNull: rendered.indexOf('NULL') >= 0
+    };
+  }
+
+  /* ---- JSON Schema / Zod from a sample ---- */
+  function jsonSampleParse(text) {
+    return jsonParseFriendly(devCap(text, 'JSON', 200000));
+  }
+  function inferJsonSchema(value, depth) {
+    if (depth > 20) err('JSON متداخل بعمق زيادة — الحد الأقصى 20 مستوى للاستنتاج.');
+    if (value === null) return { type: 'null' };
+    if (Array.isArray(value)) {
+      if (!value.length) return { type: 'array', items: {} };
+      var itemSchemas = [], seenSchema = {};
+      value.slice(0, 500).forEach(function (item) {
+        var sch = inferJsonSchema(item, depth + 1);
+        var key = JSON.stringify(sch);
+        if (!seenSchema[key]) { seenSchema[key] = 1; itemSchemas.push(sch); }
+      });
+      var merged = mergeObjectSchemas(itemSchemas);
+      if (merged) return { type: 'array', items: merged };
+      return { type: 'array', items: itemSchemas.length === 1 ? itemSchemas[0] : { anyOf: itemSchemas } };
+    }
+    var t = typeof value;
+    if (t === 'boolean') return { type: 'boolean' };
+    if (t === 'number') return { type: Number.isInteger(value) ? 'integer' : 'number' };
+    if (t === 'string') {
+      var schema = { type: 'string' };
+      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) schema.format = 'email';
+      else if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) schema.format = 'uuid';
+      else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?/.test(value)) schema.format = 'date-time';
+      else if (/^\d{4}-\d{2}-\d{2}$/.test(value)) schema.format = 'date';
+      else if (/^https?:\/\/\S+$/.test(value)) schema.format = 'uri';
+      return schema;
+    }
+    var keys = Object.keys(value);
+    if (keys.length > 500) err('الكائن فيه مفاتيح كتير زيادة — الحد الأقصى 500 مفتاح في المستوى الواحد.');
+    var properties = {};
+    keys.forEach(function (k) { properties[k] = inferJsonSchema(value[k], depth + 1); });
+    var out = { type: 'object', properties: properties };
+    if (keys.length) out.required = keys.slice();
+    return out;
+  }
+  function mergeObjectSchemas(schemas) {
+    if (!schemas.length || !schemas.every(function (s) { return s.type === 'object'; })) return null;
+    var properties = {}, required = null;
+    schemas.forEach(function (s) {
+      Object.keys(s.properties || {}).forEach(function (k) {
+        if (!properties[k]) properties[k] = s.properties[k];
+        else if (JSON.stringify(properties[k]) !== JSON.stringify(s.properties[k])) {
+          var existing = properties[k].anyOf ? properties[k].anyOf.slice() : [properties[k]];
+          if (!existing.some(function (e) { return JSON.stringify(e) === JSON.stringify(s.properties[k]); })) {
+            existing.push(s.properties[k]);
+          }
+          properties[k] = { anyOf: existing };
+        }
+      });
+      var req = s.required || [];
+      required = required === null ? req.slice() : required.filter(function (k) { return req.indexOf(k) >= 0; });
+    });
+    var out = { type: 'object', properties: properties };
+    if (required && required.length) out.required = required;
+    return out;
+  }
+  function jsonSchemaFromJson(text, title) {
+    var data = jsonSampleParse(text);
+    var schema = inferJsonSchema(data, 0);
+    var root = { $schema: 'https://json-schema.org/draft/2020-12/schema' };
+    var cleanTitle = String(title == null ? '' : title).trim();
+    if (cleanTitle.length > 100) err('العنوان طويل زيادة — الحد الأقصى 100 حرف.');
+    if (cleanTitle) root.title = cleanTitle;
+    Object.keys(schema).forEach(function (k) { root[k] = schema[k]; });
+    return root;
+  }
+  function zodFromSchema(schema, indent) {
+    var pad = indent || '';
+    if (schema.anyOf) {
+      var parts = schema.anyOf.map(function (s) { return zodFromSchema(s, indent); });
+      var hasNull = schema.anyOf.some(function (s) { return s.type === 'null'; });
+      var nonNull = schema.anyOf.filter(function (s) { return s.type !== 'null'; });
+      if (hasNull && nonNull.length === 1) return zodFromSchema(nonNull[0], indent) + '.nullable()';
+      return 'z.union([' + parts.join(', ') + '])';
+    }
+    switch (schema.type) {
+      case 'null': return 'z.null()';
+      case 'boolean': return 'z.boolean()';
+      case 'integer': return 'z.number().int()';
+      case 'number': return 'z.number()';
+      case 'string':
+        if (schema.format === 'email') return 'z.string().email()';
+        if (schema.format === 'uuid') return 'z.string().uuid()';
+        if (schema.format === 'date-time') return 'z.string().datetime()';
+        if (schema.format === 'uri') return 'z.string().url()';
+        return 'z.string()';
+      case 'array':
+        return 'z.array(' + (schema.items && Object.keys(schema.items).length
+          ? zodFromSchema(schema.items, indent) : 'z.unknown()') + ')';
+      case 'object': {
+        var keys = Object.keys(schema.properties || {});
+        if (!keys.length) return 'z.object({})';
+        var required = schema.required || [];
+        var lines = keys.map(function (k) {
+          var key = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k) ? k : JSON.stringify(k);
+          var optional = required.indexOf(k) < 0 ? '.optional()' : '';
+          return pad + '  ' + key + ': ' + zodFromSchema(schema.properties[k], pad + '  ') + optional + ',';
+        });
+        return 'z.object({\n' + lines.join('\n') + '\n' + pad + '})';
+      }
+      default: return 'z.unknown()';
+    }
+  }
+  function zodSchemaFromJson(text, name) {
+    var data = jsonSampleParse(text);
+    var schema = inferJsonSchema(data, 0);
+    var rawName = String(name == null || name === '' ? 'Schema' : name).trim();
+    var pascal = rawName.split(/[^A-Za-z0-9]+/).filter(Boolean).map(function (p) {
+      return p.charAt(0).toUpperCase() + p.slice(1);
+    }).join('');
+    if (!pascal || /^\d/.test(pascal)) err('اسم الـSchema لازم يبدأ بحرف إنجليزي — مثال: User أو ProductItem.');
+    if (pascal.length > 60) err('اسم الـSchema طويل زيادة — الحد الأقصى 60 حرف.');
+    var constName = pascal.charAt(0).toLowerCase() + pascal.slice(1) + 'Schema';
+    var code = "import { z } from 'zod';\n\n" +
+      'export const ' + constName + ' = ' + zodFromSchema(schema, '') + ';\n\n' +
+      'export type ' + pascal + ' = z.infer<typeof ' + constName + '>;';
+    return { code: code, constName: constName, typeName: pascal };
+  }
+
+  /* ---- .env -> .env.example (values always hidden) ---- */
+  function envExampleGenerate(text) {
+    var s = devCap(text, 'محتوى .env', 100000);
+    var lines = s.split(/\r?\n/);
+    if (lines.length > 2000) err('الملف كبير زيادة — الحد الأقصى 2,000 سطر للأداة دي.');
+    var out = [], keys = [], seen = {}, warnings = [], i = 0;
+    function placeholderFor(key) {
+      if (/(^|_)PORT$/.test(key)) return '3000';
+      if (/URL|URI|ENDPOINT|HOST/.test(key)) return 'https://example.com';
+      if (/EMAIL|MAIL/.test(key)) return 'you@example.com';
+      if (/ENV|NODE_ENV|APP_ENV/.test(key)) return 'development';
+      if (/DEBUG|ENABLE|DISABLE|_FLAG$/.test(key)) return 'false';
+      return 'your_' + key.toLowerCase() + '_here';
+    }
+    while (i < lines.length) {
+      var line = lines[i].trim(); i++;
+      if (!line) { out.push(''); continue; }
+      if (line.charAt(0) === '#') { out.push(line.slice(0, 200)); continue; }
+      var m = /^(export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/.exec(line);
+      if (!m) {
+        warnings.push('سطر ' + i + ' مش بصيغة KEY=value فاتخطى من غير ما يتنقل محتواه.');
+        continue;
+      }
+      var key = m[2], rest = m[3].trim();
+      var quote = rest.charAt(0);
+      if ((quote === '"' || quote === "'") && (rest.length < 2 || rest.charAt(rest.length - 1) !== quote)) {
+        while (i < lines.length) {
+          var cont = lines[i]; i++;
+          if (cont.indexOf(quote) >= 0) break;
+        }
+        warnings.push('قيمة ' + key + ' متعددة الأسطر — اتخفت كلها واتحط مكانها قيمة توضيحية.');
+      }
+      if (seen[key]) warnings.push('المفتاح ' + key + ' مكرر — اتساب زي ما هو، راجعه قبل النشر.');
+      seen[key] = 1; keys.push(key);
+      out.push((m[1] ? 'export ' : '') + key + '=' + placeholderFor(key));
+    }
+    if (!keys.length) err('ملقيتش أي سطر بصيغة KEY=value — الصق محتوى ملف .env.');
+    var result = out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    return { text: result, keys: keys, count: keys.length, warnings: warnings };
+  }
+
+  /* ---- SemVer range check (simplified, declared) ---- */
+  function semverCmpParts(a, b) {
+    var r = semverCompare(a, b);
+    return r.result;
+  }
+  function semverRangeCheck(version, range) {
+    var v = parseSemver(version, 'الإصدار');
+    var rangeText = devCap(range, 'نطاق الإصدارات (Range)', 200).trim();
+    var versionText = v.major + '.' + v.minor + '.' + v.patch +
+      (v.prerelease.length ? '-' + v.prerelease.join('.') : '');
+    function partial(text) {
+      var mm = /^v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-([0-9A-Za-z.-]+))?$/.exec(text);
+      if (!mm) err('جزء النطاق «' + text + '» غير صالح — أمثلة: ^1.2.3 أو >=2.0.0 أو 1.2.x أو 1.2.3 - 2.3.4');
+      function part(x) { return x == null || /^[xX*]$/.test(x) ? null : Number(x); }
+      return { major: part(mm[1]), minor: part(mm[2]), patch: part(mm[3]), pre: mm[4] || '' };
+    }
+    function full(p, fill) {
+      return (p.major == null ? fill : p.major) + '.' + (p.minor == null ? fill : p.minor) + '.' +
+        (p.patch == null ? fill : p.patch) + (p.pre ? '-' + p.pre : '');
+    }
+    function testComparator(token) {
+      if (token === '*' || token === 'x' || token === 'X') return true;
+      var m = /^(\^|~|>=|<=|>|<|=)?(.+)$/.exec(token);
+      var op = m[1] || '=', p = partial(m[2]);
+      if (p.major == null) return true;
+      if (op === '^' || op === '~') {
+        var lower = full(p, 0);
+        var upper;
+        if (op === '~') {
+          upper = p.minor == null ? (p.major + 1) + '.0.0' : p.major + '.' + (p.minor + 1) + '.0';
+        } else if (p.major > 0 || p.minor == null) upper = (p.major + 1) + '.0.0';
+        else if (p.minor > 0 || p.patch == null) upper = '0.' + (p.minor + 1) + '.0';
+        else upper = '0.0.' + (p.patch + 1);
+        return semverCmpParts(versionText, lower) >= 0 && semverCmpParts(versionText, upper) < 0;
+      }
+      if (p.minor == null || p.patch == null) {
+        var lo = full(p, 0);
+        var hi = p.minor == null ? (p.major + 1) + '.0.0' : p.major + '.' + (p.minor + 1) + '.0';
+        if (op === '=') return semverCmpParts(versionText, lo) >= 0 && semverCmpParts(versionText, hi) < 0;
+        if (op === '>=') return semverCmpParts(versionText, lo) >= 0;
+        if (op === '>') return semverCmpParts(versionText, hi) >= 0;
+        if (op === '<') return semverCmpParts(versionText, lo) < 0;
+        if (op === '<=') return semverCmpParts(versionText, hi) < 0;
+      }
+      var cmp = semverCmpParts(versionText, full(p, 0));
+      if (op === '=') return cmp === 0;
+      if (op === '>') return cmp > 0;
+      if (op === '>=') return cmp >= 0;
+      if (op === '<') return cmp < 0;
+      if (op === '<=') return cmp <= 0;
+      err('عامل مقارنة غير مدعوم في النطاق: «' + token + '».');
+    }
+    function testGroup(group) {
+      var hyphen = /^(\S+)\s+-\s+(\S+)$/.exec(group.trim());
+      if (hyphen) {
+        var lo = partial(hyphen[1]), hi = partial(hyphen[2]);
+        if (lo.major == null || hi.major == null) err('نطاق الشرطة لازم يبدأ وينتهي بإصدار — مثال: 1.2.3 - 2.3.4');
+        var hiFull = hi.minor == null ? (hi.major + 1) + '.0.0'
+          : hi.patch == null ? hi.major + '.' + (hi.minor + 1) + '.0' : null;
+        var aboveLo = semverCmpParts(versionText, full(lo, 0)) >= 0;
+        var belowHi = hiFull ? semverCmpParts(versionText, hiFull) < 0
+          : semverCmpParts(versionText, full(hi, 0)) <= 0;
+        return aboveLo && belowHi;
+      }
+      var tokens = group.trim().split(/\s+/).filter(Boolean);
+      if (!tokens.length) err('فيه جزء فاضي في النطاق — راجع علامات || والمسافات.');
+      if (tokens.length > 10) err('النطاق معقد زيادة — الحد الأقصى 10 شروط في المجموعة الواحدة.');
+      return tokens.every(testComparator);
+    }
+    var groups = rangeText.split('||');
+    if (groups.length > 5) err('النطاق فيه بدائل كتير — الحد الأقصى 5 مجموعات مفصولة بـ||.');
+    var matched = groups.some(testGroup);
+    return { version: versionText, range: rangeText, matched: matched, isPrerelease: v.prerelease.length > 0 };
+  }
+
+  /* ---- Cron next runs list ---- */
+  function cronNextRunsList(expr, count, fromText) {
+    var cron = parseCron(expr);
+    var n = count == null || count === '' ? 10 : devIntIn(count, 'عدد المواعيد', 1, 50);
+    var from = new Date();
+    var fromRaw = String(fromText == null ? '' : fromText).trim();
+    if (fromRaw) {
+      var m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?$/.exec(fromRaw);
+      if (!m) err('تاريخ البداية لازم يكون بصيغة YYYY-MM-DD أو YYYY-MM-DDTHH:MM — مثال: 2026-12-19T09:00');
+      from = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] || 0), Number(m[5] || 0), 0, 0);
+      if (from.getFullYear() !== Number(m[1]) || from.getMonth() !== Number(m[2]) - 1 || from.getDate() !== Number(m[3])) {
+        err('تاريخ البداية مش تاريخ حقيقي — راجع اليوم والشهر.');
+      }
+    }
+    var runs = cronNextRuns(cron, from, n);
+    return {
+      expression: cron.expression, from: from, count: runs.length,
+      runs: runs, formatted: runs.map(cronFormatDate)
+    };
+  }
+
+  /* ---- Base58 ---- */
+  var BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  function base58Convert(text, mode) {
+    var s = devCap(text, mode === 'decode' ? 'نص Base58' : 'النص', 10000);
+    var m = mode || 'encode';
+    if (m === 'encode') {
+      var bytes = Array.prototype.slice.call(new TextEncoder().encode(s));
+      var zeros = 0;
+      while (zeros < bytes.length && bytes[zeros] === 0) zeros++;
+      var digits = [0];
+      bytes.forEach(function (byte) {
+        var carry = byte;
+        for (var i = 0; i < digits.length; i++) {
+          carry += digits[i] << 8;
+          digits[i] = carry % 58;
+          carry = Math.floor(carry / 58);
+        }
+        while (carry) { digits.push(carry % 58); carry = Math.floor(carry / 58); }
+      });
+      var encoded = '';
+      for (var z = 0; z < zeros; z++) encoded += '1';
+      if (!(bytes.length === zeros)) {
+        for (var d = digits.length - 1; d >= 0; d--) encoded += BASE58_ALPHABET[digits[d]];
+      }
+      return encoded;
+    }
+    if (m === 'decode') {
+      var clean = s.trim().replace(/\s/g, '');
+      if (!clean) err('اكتب نص Base58 الأول.');
+      var leading = 0;
+      while (leading < clean.length && clean[leading] === '1') leading++;
+      var bytesOut = [0];
+      for (var i = 0; i < clean.length; i++) {
+        var idx = BASE58_ALPHABET.indexOf(clean[i]);
+        if (idx < 0) err('الحرف «' + clean[i] + '» مش من أبجدية Base58 — مفيش 0 ولا O ولا I ولا l فيها.');
+        var carry2 = idx;
+        for (var j = 0; j < bytesOut.length; j++) {
+          carry2 += bytesOut[j] * 58;
+          bytesOut[j] = carry2 & 0xff;
+          carry2 >>= 8;
+        }
+        while (carry2) { bytesOut.push(carry2 & 0xff); carry2 >>= 8; }
+      }
+      var raw = [];
+      for (var z2 = 0; z2 < leading; z2++) raw.push(0);
+      if (!(clean.length === leading)) {
+        for (var k = bytesOut.length - 1; k >= 0; k--) raw.push(bytesOut[k]);
+      }
+      try {
+        return new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(raw));
+      } catch (e) {
+        err('فك Base58 طلع بيانات مش نص UTF-8 صالح — ممكن تكون بيانات ثنائية مش نص.');
+      }
+    }
+    err('اختر العملية: ترميز أو فك ترميز.');
+  }
+
+  /* ---- CSV -> HTML table (all cells escaped) ---- */
+  function htmlTableFromCsv(csv, hasHeader, className, caption) {
+    var rows = parseCsv(devCap(csv, 'CSV', 200000));
+    if (!rows.length) err('اكتب CSV فيه سطر واحد على الأقل.');
+    if (rows.length > 5000) err('الجدول كبير زيادة — الحد الأقصى 5,000 سطر للأداة دي.');
+    var width = 0;
+    rows.forEach(function (row) { if (row.length > width) width = row.length; });
+    if (!width || width > 100) err('عدد الأعمدة لازم يكون بين 1 و100.');
+    var cls = String(className == null ? '' : className).trim();
+    if (cls && !/^[A-Za-z0-9 _-]{1,100}$/.test(cls)) {
+      err('اسم الكلاس غير صالح — حروف وأرقام ومسافات وشرطات بس.');
+    }
+    var cap = String(caption == null ? '' : caption).trim();
+    if (cap.length > 200) err('عنوان الجدول طويل زيادة — الحد الأقصى 200 حرف.');
+    var header = hasHeader == null || hasHeader === '' ? true : hasHeader === true || hasHeader === 'yes';
+    function cellHtml(tag, value, scope) {
+      return '      <' + tag + (scope ? ' scope="col"' : '') + '>' +
+        htmlEntitiesEncode(String(value == null ? '' : value).trim()) + '</' + tag + '>';
+    }
+    function rowHtml(row, tag, scope) {
+      var cells = [];
+      for (var i = 0; i < width; i++) cells.push(cellHtml(tag, row[i], scope));
+      return '    <tr>\n' + cells.join('\n') + '\n    </tr>';
+    }
+    var lines = ['<table' + (cls ? ' class="' + cls + '"' : '') + '>'];
+    if (cap) lines.push('  <caption>' + htmlEntitiesEncode(cap) + '</caption>');
+    var bodyRows = rows;
+    if (header) {
+      lines.push('  <thead>', rowHtml(rows[0], 'th', true), '  </thead>');
+      bodyRows = rows.slice(1);
+    }
+    lines.push('  <tbody>');
+    bodyRows.forEach(function (row) { lines.push(rowHtml(row, 'td', false)); });
+    lines.push('  </tbody>', '</table>');
+    return { html: lines.join('\n'), rows: rows.length, columns: width, hasHeader: header };
+  }
+
+  /* ---- SVG optimizer (simplified + sanitizing, declared) ---- */
+  function svgOptimizeSimple(svgText) {
+    var s = devCap(svgText, 'كود SVG', 500000);
+    if (!/<svg[\s>]/i.test(s) || !/<\/svg\s*>/i.test(s)) {
+      err('الصق كود SVG كامل فيه وسم <svg> ووسم إغلاق </svg>.');
+    }
+    var before = new TextEncoder().encode(s).length;
+    var removed = [];
+    function strip(re, label) {
+      var count = (s.match(re) || []).length;
+      if (count) { s = s.replace(re, ''); removed.push(label + ' ×' + count); }
+    }
+    strip(/<\?xml[\s\S]*?\?>/gi, 'ترويسة XML');
+    strip(/<!DOCTYPE[\s\S]*?>/gi, 'DOCTYPE');
+    strip(/<!--[\s\S]*?-->/g, 'تعليقات');
+    strip(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, 'سكربتات');
+    strip(/<script\b[^>]*>[\s\S]*$/i, 'سكربت غير مقفول');
+    strip(/<foreignObject\b[^>]*>[\s\S]*?<\/foreignObject\s*>/gi, 'foreignObject');
+    strip(/<metadata\b[^>]*>[\s\S]*?<\/metadata\s*>/gi, 'بيانات وصفية');
+    strip(/<(?:title|desc)\b[^>]*>[\s\S]*?<\/(?:title|desc)\s*>/gi, 'عناوين ووصف');
+    strip(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, 'معالجات أحداث on*');
+    strip(/\s(?:href|xlink:href)\s*=\s*("|')\s*(?:javascript|vbscript|data\s*:\s*text\/html)[\s\S]*?\1/gi, 'روابط خطرة');
+    strip(/\sstyle\s*=\s*("|')[^"']*(?:expression\s*\(|javascript:)[^"']*\1/gi, 'ستايلات خطرة');
+    s = s.replace(/>\s+</g, '><').replace(/\s{2,}/g, ' ').replace(/ \/>/g, '/>').trim();
+    if (!/<svg[\s>]/i.test(s)) err('بعد التنضيف مفيش SVG صالح فاضل — راجع المدخل.');
+    var after = new TextEncoder().encode(s).length;
+    return {
+      svg: s, beforeBytes: before, afterBytes: after,
+      savedPercent: before ? Math.round((1 - after / before) * 1000) / 10 : 0,
+      removed: removed
+    };
+  }
+
+  /* ---- Tailwind class sorter (simplified order, declared) ---- */
+  var TW_CATEGORIES = [
+    [/^(static|fixed|absolute|relative|sticky|visible|invisible|collapse|z-|order-|col-|row-|float-|clear-)/, 1],
+    [/^(block|inline-block|inline|flex|inline-flex|table|inline-table|grid|inline-grid|contents|list-item|hidden|box-|aspect-|container)/, 2],
+    [/^(flex-|grow|shrink|basis-|grid-|auto-cols|auto-rows|gap-|justify-|content-|items-|self-|place-)/, 3],
+    [/^(p[xytrblse]?-|m[xytrblse]?-|space-|inset-|top-|right-|bottom-|left-|start-|end-)/, 4],
+    [/^(w-|h-|size-|min-w-|min-h-|max-w-|max-h-)/, 5],
+    [/^(font-|text-|leading-|tracking-|list-|placeholder-|caret-|accent-|align-|whitespace-|break-|hyphens-|line-clamp)/, 6],
+    [/^(bg-|from-|via-|to-|gradient)/, 7],
+    [/^(border|rounded|divide-|ring|outline)/, 8],
+    [/^(shadow|opacity-|mix-blend|bg-blend)/, 9],
+    [/^(transition|duration-|ease-|delay-|animate-)/, 10],
+    [/^(transform|scale-|rotate-|translate-|skew-|origin-)/, 11],
+    [/^(cursor-|select-|resize|scroll-|snap-|touch-|pointer-events-|user-select)/, 12]
+  ];
+  function tailwindClassSort(classesText) {
+    var s = devCap(classesText, 'كلاسات Tailwind', 20000);
+    if (/[<>"'`;]/.test(s)) err('الكلاسات فيها رموز مش مسموحة زي < أو علامات تنصيص — الصق أسماء الكلاسات بس.');
+    var tokens = s.split(/\s+/).filter(Boolean);
+    if (!tokens.length) err('اكتب كلاس واحد على الأقل.');
+    if (tokens.length > 500) err('الكلاسات كتير زيادة — الحد الأقصى 500 كلاس للأداة دي.');
+    var variantRank = { sm: 1, md: 2, lg: 3, xl: 4, '2xl': 5, dark: 6, hover: 7, focus: 8, active: 9, disabled: 10 };
+    var seen = {}, duplicates = 0, decorated = [];
+    tokens.forEach(function (token, index) {
+      if (seen[token]) { duplicates++; return; }
+      seen[token] = 1;
+      var parts = token.split(':');
+      var base = parts.pop().replace(/^!/, '').replace(/^-/, '');
+      var vRank = 0;
+      parts.forEach(function (variant) {
+        var r = variantRank[variant];
+        vRank = Math.max(vRank, r == null ? 11 : r);
+      });
+      var category = 99;
+      for (var i = 0; i < TW_CATEGORIES.length; i++) {
+        if (TW_CATEGORIES[i][0].test(base)) { category = TW_CATEGORIES[i][1]; break; }
+      }
+      decorated.push({ token: token, vRank: vRank, category: category, index: index });
+    });
+    decorated.sort(function (a, b) {
+      return a.vRank - b.vRank || a.category - b.category ||
+        (a.token < b.token ? -1 : a.token > b.token ? 1 : 0) || a.index - b.index;
+    });
+    var sorted = decorated.map(function (d) { return d.token; });
+    return {
+      sorted: sorted.join(' '), classes: sorted, count: sorted.length,
+      duplicatesRemoved: duplicates,
+      unknown: decorated.filter(function (d) { return d.category === 99; }).map(function (d) { return d.token; })
+    };
+  }
+
+  /* ---- Pagination ---- */
+  function paginationCalc(totalItems, perPage, currentPage, siblings) {
+    var total = devIntIn(totalItems, 'إجمالي العناصر', 0, 1000000000);
+    var per = devIntIn(perPage, 'عناصر الصفحة الواحدة', 1, 10000);
+    var sib = siblings == null || siblings === '' ? 1 : devIntIn(siblings, 'الصفحات المجاورة', 0, 5);
+    var totalPages = total === 0 ? 0 : Math.ceil(total / per);
+    var current = devIntIn(currentPage, 'الصفحة الحالية', 1, 1000000000);
+    if (totalPages === 0) {
+      if (current !== 1) err('مفيش عناصر أصلًا، فالصفحة الحالية لازم تكون 1.');
+      return { totalItems: 0, perPage: per, currentPage: 1, totalPages: 0, offset: 0,
+        from: 0, to: 0, hasPrev: false, hasNext: false, prevPage: null, nextPage: null, window: [] };
+    }
+    if (current > totalPages) {
+      err('الصفحة الحالية (' + current + ') أكبر من عدد الصفحات الكلي (' + totalPages + ').');
+    }
+    var offset = (current - 1) * per;
+    var windowPages = [];
+    var lo = Math.max(2, current - sib), hi = Math.min(totalPages - 1, current + sib);
+    windowPages.push(1);
+    if (lo > 2) windowPages.push('…');
+    for (var p = lo; p <= hi; p++) windowPages.push(p);
+    if (hi < totalPages - 1) windowPages.push('…');
+    if (totalPages > 1) windowPages.push(totalPages);
+    return {
+      totalItems: total, perPage: per, currentPage: current, totalPages: totalPages,
+      offset: offset, from: offset + 1, to: Math.min(offset + per, total),
+      hasPrev: current > 1, hasNext: current < totalPages,
+      prevPage: current > 1 ? current - 1 : null,
+      nextPage: current < totalPages ? current + 1 : null,
+      window: windowPages
+    };
+  }
+
+  /* ---- Rate limit token bucket ---- */
+  function tokenBucketCalc(capacity, refillPerSecond, currentTokens, tokensNeeded) {
+    var cap = devNumIn(capacity, 'سعة الدلو (Tokens)', 0.000001, 1000000000);
+    var rate = devNumIn(refillPerSecond, 'معدل التعبئة في الثانية', 0.000001, 1000000000);
+    var current = currentTokens == null || currentTokens === '' ? cap
+      : devNumIn(currentTokens, 'التوكنز الحالية', 0, 1000000000);
+    if (current > cap) err('التوكنز الحالية أكبر من سعة الدلو — مستحيل في نموذج Token Bucket.');
+    var needed = tokensNeeded == null || tokensNeeded === '' ? 1
+      : devNumIn(tokensNeeded, 'التوكنز المطلوبة للطلب', 0.000001, 1000000000);
+    if (needed > cap) err('الطلب محتاج توكنز أكتر من سعة الدلو كله — عمره ما هيتنفذ، كبّر السعة أو قلّل التكلفة.');
+    var waitSeconds = current >= needed ? 0 : (needed - current) / rate;
+    return {
+      capacity: cap, refillPerSecond: rate, currentTokens: current, tokensNeeded: needed,
+      maxBurstRequests: Math.floor(cap / needed),
+      sustainedPerMinute: rate * 60 / needed,
+      sustainedPerHour: rate * 3600 / needed,
+      secondsToFull: (cap - current) / rate,
+      secondsFromEmptyToFull: cap / rate,
+      waitSeconds: waitSeconds,
+      canRunNow: current >= needed
+    };
+  }
+
+  /* ---- UUID inspector ---- */
+  function uuidInspect(input) {
+    var s = devCap(input, 'UUID', 100).trim()
+      .replace(/^urn:uuid:/i, '').replace(/^\{/, '').replace(/\}$/, '');
+    var m = /^([0-9a-f]{8})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{12})$/i.exec(s);
+    if (!m) err('UUID غير صالح — الصيغة 8-4-4-4-12 خانات Hex زي 550e8400-e29b-41d4-a716-446655440000.');
+    var hex = (m[1] + m[2] + m[3] + m[4] + m[5]).toLowerCase();
+    var version = parseInt(hex[12], 16);
+    var variantBits = parseInt(hex[16], 16);
+    var variant = (variantBits & 0x8) === 0 ? 'NCS (قديم)'
+      : (variantBits & 0xc) === 0x8 ? 'RFC 9562 (القياسي)'
+      : (variantBits & 0xe) === 0xc ? 'Microsoft (قديم)' : 'محجوز للمستقبل';
+    var names = {
+      1: 'v1 — مبني على الوقت وعنوان الجهاز', 2: 'v2 — DCE Security (نادر)',
+      3: 'v3 — هاش MD5 لاسم ونطاق', 4: 'v4 — عشوائي', 5: 'v5 — هاش SHA-1 لاسم ونطاق',
+      6: 'v6 — وقت قابل للترتيب (إعادة ترتيب v1)', 7: 'v7 — وقت Unix بالمللي ثانية + عشوائي',
+      8: 'v8 — صيغة مخصصة'
+    };
+    var result = {
+      uuid: s.toLowerCase(), version: version,
+      versionName: names[version] || 'إصدار غير معروف (' + version + ')',
+      variant: variant, timestamp: null, node: null, clockSequence: null,
+      isNil: /^0+$/.test(hex), isMax: /^f+$/.test(hex)
+    };
+    if (result.isNil) result.versionName = 'Nil UUID — كله أصفار';
+    if (result.isMax) result.versionName = 'Max UUID — كله F';
+    if (version === 1 || version === 6) {
+      var timeHex = version === 1
+        ? hex.slice(13, 16) + hex.slice(8, 12) + hex.slice(0, 8)
+        : hex.slice(0, 8) + hex.slice(8, 12) + hex.slice(13, 16);
+      var gregorian100ns = BigInt('0x' + timeHex);
+      var unixMs = Number((gregorian100ns - 122192928000000000n) / 10000n);
+      result.timestamp = new Date(unixMs);
+      result.clockSequence = parseInt(hex.slice(16, 20), 16) & 0x3fff;
+      result.node = hex.slice(20).replace(/(.{2})(?=.)/g, '$1:');
+    } else if (version === 7) {
+      result.timestamp = new Date(parseInt(hex.slice(0, 12), 16));
+    }
+    return result;
+  }
+
+  /* ---- MAC address formatter ---- */
+  function macAddressFormat(input) {
+    var s = devCap(input, 'عنوان MAC', 50).trim();
+    var hex = null;
+    if (/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(s)) hex = s.replace(/[:-]/g, '');
+    else if (/^([0-9a-f]{4}\.){2}[0-9a-f]{4}$/i.test(s)) hex = s.replace(/\./g, '');
+    else if (/^[0-9a-f]{12}$/i.test(s)) hex = s;
+    else err('عنوان MAC غير صالح — أمثلة: AA:BB:CC:DD:EE:FF أو AA-BB-CC-DD-EE-FF أو aabb.ccdd.eeff أو 12 خانة Hex من غير فواصل.');
+    hex = hex.toLowerCase();
+    var octets = [];
+    for (var i = 0; i < 12; i += 2) octets.push(hex.slice(i, i + 2));
+    var first = parseInt(octets[0], 16);
+    return {
+      colon: octets.join(':'),
+      hyphen: octets.join('-'),
+      cisco: hex.slice(0, 4) + '.' + hex.slice(4, 8) + '.' + hex.slice(8, 12),
+      plain: hex,
+      upperColon: octets.join(':').toUpperCase(),
+      oui: octets.slice(0, 3).join(':').toUpperCase(),
+      isMulticast: (first & 1) === 1,
+      isLocallyAdministered: (first & 2) === 2,
+      isBroadcast: hex === 'ffffffffffff'
+    };
+  }
+
+  /* ---- IPv6 expand / compress ---- */
+  function ipv6ExpandCompress(input) {
+    var s = devCap(input, 'عنوان IPv6', 100).trim();
+    if (s.indexOf('/') >= 0) err('اكتب عنوان IPv6 بس من غير بادئة CIDR — مثال: 2001:db8::1');
+    if (s.indexOf('%') >= 0) err('معرّف المنطقة (Zone ID) بعد % مش مدعوم هنا — شيله واكتب العنوان بس.');
+    var addr = s;
+    if (addr.indexOf('.') >= 0) {
+      var lastColon = addr.lastIndexOf(':');
+      if (lastColon < 0) err('عنوان IPv6 غير صالح — الجزء IPv4 لازم ييجي بعد آخر نقطتين رأسيتين.');
+      var v4 = parseIpv4(addr.slice(lastColon + 1), 'جزء IPv4 جوه IPv6');
+      var hi = ((v4[0] << 8) | v4[1]).toString(16);
+      var lo = ((v4[2] << 8) | v4[3]).toString(16);
+      addr = addr.slice(0, lastColon + 1) + hi + ':' + lo;
+    }
+    var halves = addr.split('::');
+    if (halves.length > 2) err('علامة :: بتظهر مرة واحدة بس في عنوان IPv6.');
+    function parseGroups(part) {
+      if (part === '') return [];
+      return part.split(':').map(function (g) {
+        if (!/^[0-9a-f]{1,4}$/i.test(g)) err('المجموعة «' + g + '» غير صالحة — كل مجموعة 1 لـ4 خانات Hex.');
+        return parseInt(g, 16);
+      });
+    }
+    var groups;
+    if (halves.length === 2) {
+      var left = parseGroups(halves[0]), right = parseGroups(halves[1]);
+      var missing = 8 - left.length - right.length;
+      if (missing < 1) err('علامة :: لازم تختصر مجموعة أصفار واحدة على الأقل، والمجموع الكلي 8.');
+      groups = left.concat(new Array(missing).fill(0), right);
+    } else {
+      groups = parseGroups(addr);
+      if (groups.length !== 8) {
+        err('عنوان IPv6 من غير :: لازم يكون 8 مجموعات بالظبط — اللي كتبته ' + groups.length + '.');
+      }
+    }
+    var expanded = groups.map(function (g) { return ('0000' + g.toString(16)).slice(-4); }).join(':');
+    var bestStart = -1, bestLen = 0, curStart = -1, curLen = 0;
+    groups.forEach(function (g, idx) {
+      if (g === 0) {
+        if (curStart < 0) { curStart = idx; curLen = 1; } else curLen++;
+        if (curLen > bestLen) { bestLen = curLen; bestStart = curStart; }
+      } else { curStart = -1; curLen = 0; }
+    });
+    var compressed;
+    if (bestLen < 2) {
+      compressed = groups.map(function (g) { return g.toString(16); }).join(':');
+    } else {
+      var beforePart = groups.slice(0, bestStart).map(function (g) { return g.toString(16); }).join(':');
+      var afterPart = groups.slice(bestStart + bestLen).map(function (g) { return g.toString(16); }).join(':');
+      compressed = beforePart + '::' + afterPart;
+    }
+    var kind = 'عام (Global Unicast)';
+    if (groups.every(function (g) { return g === 0; })) kind = 'غير محدد (Unspecified ::)';
+    else if (groups.slice(0, 7).every(function (g) { return g === 0; }) && groups[7] === 1) kind = 'محلي (Loopback ::1)';
+    else if ((groups[0] & 0xffc0) === 0xfe80) kind = 'رابط محلي (Link-local fe80::/10)';
+    else if ((groups[0] & 0xfe00) === 0xfc00) kind = 'خاص محلي (Unique Local fc00::/7)';
+    else if ((groups[0] & 0xff00) === 0xff00) kind = 'بث متعدد (Multicast ff00::/8)';
+    else if (groups[0] === 0x2001 && groups[1] === 0x0db8) kind = 'توثيق وأمثلة (Documentation 2001:db8::/32)';
+    else if (groups.slice(0, 5).every(function (g) { return g === 0; }) && groups[5] === 0xffff) kind = 'IPv4 مضمّن (IPv4-mapped)';
+    return { expanded: expanded, compressed: compressed, groups: groups, kind: kind };
+  }
+
+  /* ---- CIDR splitter (IPv4) ---- */
+  function cidrSplit(cidr, newPrefix) {
+    var base = ipSubnet(cidr);
+    var target = devIntIn(newPrefix, 'البادئة الجديدة', 0, 32);
+    if (target < base.prefix) {
+      err('البادئة الجديدة (' + target + ') أصغر من بادئة الشبكة الأصلية (/' + base.prefix + ') — التقسيم لازم يزوّد البادئة أو يساويها.');
+    }
+    var diff = target - base.prefix;
+    if (diff > 10) err('التقسيم ده هيطلع أكتر من 1,024 شبكة فرعية — الحد الأقصى هنا فرق 10 بتات، قسّم على مراحل.');
+    var count = Math.pow(2, diff);
+    var size = Math.pow(2, 32 - target);
+    var networkOctets = parseIpv4(base.network, 'عنوان الشبكة');
+    var start = ipToInt(networkOctets);
+    var subnets = [];
+    for (var i = 0; i < count; i++) {
+      var net = (start + i * size) >>> 0;
+      var bcast = (net + size - 1) >>> 0;
+      var first = target >= 31 ? net : (net + 1) >>> 0;
+      var last = target >= 31 ? bcast : (bcast - 1) >>> 0;
+      subnets.push({
+        cidr: intToIp(net) + '/' + target, network: intToIp(net),
+        broadcast: intToIp(bcast), firstHost: intToIp(first), lastHost: intToIp(last),
+        usableHosts: target === 32 ? 1 : target === 31 ? 2 : size - 2
+      });
+    }
+    return { base: base, newPrefix: target, count: count, subnets: subnets };
+  }
+
+  /* ---- PWA manifest generator (template) ---- */
+  function pwaManifestGenerate(name, shortName, description, startUrl, display, themeColor, backgroundColor, icon192, icon512) {
+    var appName = needText(name, 'اسم التطبيق').trim();
+    if (appName.length > 100) err('اسم التطبيق طويل زيادة — الحد الأقصى 100 حرف.');
+    var short = String(shortName == null || shortName === '' ? appName : shortName).trim();
+    if (short.length > 30) err('الاسم المختصر طويل زيادة — الحد الأقصى 30 حرف عشان يظهر تحت الأيقونة.');
+    var desc = String(description == null ? '' : description).trim();
+    if (desc.length > 300) err('الوصف طويل زيادة — الحد الأقصى 300 حرف.');
+    var start = String(startUrl == null || startUrl === '' ? '/' : startUrl).trim();
+    if (!/^(\/|\.\/|\.\.\/)[^\s"'<>]*$/.test(start) && !/^https:\/\/[^\s"'<>]+$/.test(start)) {
+      err('رابط البداية (start_url) لازم يكون مسار نسبي زي / أو ./ أو رابط https كامل.');
+    }
+    var disp = display || 'standalone';
+    if (['standalone', 'fullscreen', 'minimal-ui', 'browser'].indexOf(disp) < 0) {
+      err('اختر وضع العرض: standalone أو fullscreen أو minimal-ui أو browser.');
+    }
+    function color(value, what, fallback) {
+      var c = String(value == null || value === '' ? fallback : value).trim();
+      if (!/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c)) err('«' + what + '» لازم يكون لون Hex زي #0E2A47 أو #FFF.');
+      return c.toLowerCase();
+    }
+    function iconPath(value, what) {
+      var p = String(value == null ? '' : value).trim();
+      if (!p) return null;
+      if (p.length > 300 || /[\s"'<>]/.test(p) || /^(javascript|data|vbscript):/i.test(p)) {
+        err('مسار أيقونة «' + what + '» غير صالح — اكتب مسار ملف زي /icons/icon-192.png.');
+      }
+      return p;
+    }
+    var icons = [];
+    var i192 = iconPath(icon192, '192×192');
+    var i512 = iconPath(icon512, '512×512');
+    if (i192) icons.push({ src: i192, sizes: '192x192', type: 'image/png', purpose: 'any' });
+    if (i512) icons.push({ src: i512, sizes: '512x512', type: 'image/png', purpose: 'any' });
+    var manifest = {
+      name: appName, short_name: short,
+      start_url: start, scope: start.charAt(0) === '/' ? '/' : './',
+      display: disp, lang: 'ar', dir: 'rtl',
+      theme_color: color(themeColor, 'لون السمة', '#0e2a47'),
+      background_color: color(backgroundColor, 'لون الخلفية', '#ffffff')
+    };
+    if (desc) manifest.description = desc;
+    if (icons.length) manifest.icons = icons;
+    return { manifest: manifest, json: JSON.stringify(manifest, null, 2), iconCount: icons.length };
+  }
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -5916,6 +6708,246 @@
           note: 'الكاش القوي آمن بس لما اسم الملف يتغير مع كل نسخة (بصمة/hash) — من غيرها المستخدمين ممكن يفضلوا على نسخة قديمة.' +
             (r.warnings.length ? ' تنبيهات: ' + r.warnings.join(' ') : '') };
       } },
+    { id: 'css-box-model-calculator', cat: 'dev', name: 'حاسبة نموذج صندوق CSS', desc: 'احسب أبعاد المحتوى والصندوق الكلي مع الحشو والحدود والهامش، بـcontent-box أو border-box.',
+      keywords: 'css box model calculator padding border margin content-box border-box نموذج الصندوق حشو حدود هامش',
+      fields: [F('width', 'العرض (px)', 'number', { placeholder: '300' }),
+        F('height', 'الارتفاع (px)', 'number', { placeholder: '200' }),
+        F('padding', 'الحشو Padding (قيمة لـ4 قيم)', 'text', { dir: 'ltr', placeholder: '16 أو 10 20', hint: 'زي مختصر CSS: أعلى يمين أسفل يسار' }),
+        F('border', 'سمك الحدود Border', 'text', { dir: 'ltr', placeholder: '1' }),
+        F('margin', 'الهامش Margin', 'text', { dir: 'ltr', placeholder: '24' }),
+        SEL('boxSizing', 'box-sizing', [OPT('content-box', 'content-box — العرض للمحتوى بس'), OPT('border-box', 'border-box — العرض شامل الحشو والحدود')], 'border-box')],
+      run: function (v) {
+        var r = cssBoxModelCalc(v.width, v.height, v.padding, v.border, v.margin, v.boxSizing);
+        function sides(s) { return s.top + ' / ' + s.right + ' / ' + s.bottom + ' / ' + s.left; }
+        var lines = [
+          'المحتوى: ' + fmt(r.contentWidth) + ' × ' + fmt(r.contentHeight) + ' px',
+          'الحشو (أعلى/يمين/أسفل/يسار): ' + sides(r.padding),
+          'الحدود (أعلى/يمين/أسفل/يسار): ' + sides(r.border),
+          'الهامش (أعلى/يمين/أسفل/يسار): ' + sides(r.margin),
+          'الصندوق بالحدود (Border Box): ' + fmt(r.borderBoxWidth) + ' × ' + fmt(r.borderBoxHeight) + ' px',
+          'الصندوق بالهامش (Margin Box): ' + fmt(r.marginBoxWidth) + ' × ' + fmt(r.marginBoxHeight) + ' px'
+        ];
+        return { text: lines.join('\n'),
+          note: 'الحساب على قيم px ثابتة بس — النسب المئوية وauto وانهيار الهوامش (Margin Collapsing) برّه الحساب ده.' +
+            (r.warnings.length ? ' تنبيهات: ' + r.warnings.join(' ') : '') };
+      } },
+    { id: 'sql-in-clause-generator', cat: 'dev', name: 'توليد قائمة SQL IN', desc: 'حوّل قائمة قيم (كل قيمة في سطر) لعبارة IN جاهزة، بهروب آمن لعلامات التنصيص وحذف المكرر.',
+      keywords: 'sql in clause generator list values quote escape قائمة قيم استعلام',
+      fields: [F('values', 'القيم — كل قيمة في سطر', 'textarea', { wide: true, dir: 'ltr', placeholder: 'ahmed\nmona\nO\'Brien' }),
+        SEL('type', 'نوع القيم', [OPT('auto', 'تلقائي — أرقام ونصوص وNULL'), OPT('string', 'كلها نصوص'), OPT('number', 'كلها أرقام')], 'auto'),
+        F('column', 'اسم العمود (اختياري)', 'text', { dir: 'ltr', placeholder: 'users.id' })],
+      run: function (v) {
+        var r = sqlInClause(v.values, v.type, v.column);
+        return { text: r.clause, filename: 'sql-in-clause.txt', mime: 'text/plain',
+          note: r.count + ' قيمة بعد حذف ' + r.duplicatesRemoved + ' مكررة. تنبيه أمان: في كود التطبيق استخدم باراميترات مربوطة (Prepared Statements) بدل لصق القيم في الاستعلام، خصوصًا مع مدخلات المستخدم.' +
+            (r.hasNull ? ' ملحوظة: IN مع NULL ما بتطابقش الصفوف الفاضية — استخدم IS NULL لو ده قصدك.' : '') };
+      } },
+    { id: 'json-schema-from-json', cat: 'dev', name: 'JSON Schema من عينة JSON', desc: 'استنتج JSON Schema (Draft 2020-12) من عينة JSON: أنواع وحقول مطلوبة وصيغ معروفة زي الإيميل.',
+      keywords: 'json schema infer generate from sample draft استنتاج مخطط عينة',
+      fields: [F('text', 'عينة JSON', 'textarea', { wide: true, dir: 'ltr', placeholder: '{"name":"أحمد","email":"a@example.com","age":30,"tags":["x"]}' }),
+        F('title', 'عنوان الـSchema (اختياري)', 'text', { placeholder: 'مستخدم' })],
+      run: function (v) {
+        var schema = jsonSchemaFromJson(v.text, v.title);
+        return { text: JSON.stringify(schema, null, 2), filename: 'schema.json', mime: 'application/json',
+          note: 'استنتاج مبسّط من عينة واحدة: كل الحقول اللي ظهرت اتعتبرت مطلوبة، والقيود زي الحد الأدنى والطول مش بتتستنتج — راجع الـSchema وعدّلها قبل الاعتماد عليها.' };
+      } },
+    { id: 'zod-schema-from-json', cat: 'dev', name: 'Zod Schema من JSON', desc: 'ولّد كود Zod Schema ونوع TypeScript مستنتج من عينة JSON، مع حقول اختيارية وقابلة لـnull.',
+      keywords: 'zod schema typescript infer validation generate تحقق أنواع استنتاج',
+      fields: [F('text', 'عينة JSON', 'textarea', { wide: true, dir: 'ltr', placeholder: '{"id":1,"name":"أحمد","email":"a@example.com"}' }),
+        F('name', 'اسم النوع (إنجليزي)', 'text', { dir: 'ltr', placeholder: 'User' })],
+      run: function (v) {
+        var r = zodSchemaFromJson(v.text, v.name);
+        return { text: r.code, filename: 'schema.ts', mime: 'text/plain',
+          note: 'استنتاج مبسّط من عينة واحدة بصيغة Zod الشائعة (.email و.uuid) — الحقول اللي ظهرت في كل العناصر مطلوبة، والقيود الإضافية زي min/max ضيفها بإيدك.' };
+      } },
+    { id: 'env-example-generator', cat: 'dev', name: 'توليد .env.example (إخفاء القيم)', desc: 'حوّل ملف .env لنسخة .env.example آمنة للمشاركة: المفاتيح والتعليقات بس، والقيم كلها مخفية.',
+      keywords: 'env example generator hide secrets dotenv template إخفاء أسرار قالب متغيرات بيئة',
+      fields: [F('text', 'محتوى ملف .env', 'textarea', { wide: true, dir: 'ltr', placeholder: 'DATABASE_URL=postgres://...\nAPI_KEY=secret123\nPORT=3000' })],
+      run: function (v) {
+        var r = envExampleGenerate(v.text);
+        return { text: r.text, filename: '.env.example', mime: 'text/plain',
+          note: r.count + ' مفتاح، والقيم الأصلية ما ظهرتش في الناتج خالص. راجع التعليقات بنفسك قبل النشر — ممكن يكون فيها معلومة حساسة مكتوبة بإيدك.' +
+            (r.warnings.length ? ' تنبيهات: ' + r.warnings.join(' ') : '') };
+      } },
+    { id: 'semver-range-checker', cat: 'dev', name: 'فحص نطاق SemVer', desc: 'اتأكد إن إصدار معين جوه نطاق زي ^1.2.3 أو >=2.0.0 <3.0.0 أو 1.2.x — بصيغة npm الشائعة.',
+      keywords: 'semver range check satisfies caret tilde npm version نطاق إصدار توافق',
+      fields: [F('version', 'الإصدار', 'text', { dir: 'ltr', placeholder: '1.4.2' }),
+        F('range', 'النطاق (Range)', 'text', { dir: 'ltr', placeholder: '^1.2.3', hint: 'يدعم ^ و~ والمقارنات وx ونطاق الشرطة و||' })],
+      run: function (v) {
+        var r = semverRangeCheck(v.version, v.range);
+        return { text: (r.matched ? '✅ الإصدار ' + r.version + ' جوه النطاق «' + r.range + '».'
+            : '❌ الإصدار ' + r.version + ' برّه النطاق «' + r.range + '».'),
+          note: 'فحص مبسّط معلن: قاعدة npm الخاصة بإصدارات ما قبل الإصدار (Prerelease) مش مطبقة هنا، فالإصدار التجريبي بيتحسب بمقارنته الرقمية بس.' +
+            (r.isPrerelease ? ' الإصدار اللي كتبته تجريبي (Prerelease).' : '') };
+      } },
+    { id: 'cron-next-runs', cat: 'dev', name: 'مواعيد Cron الجاية', desc: 'احسب أقرب مواعيد تشغيل (لحد 50) من تعبير Cron بسيط 5 خانات، من دلوقتي أو من تاريخ تختاره.',
+      keywords: 'cron next runs schedule times calculator مواعيد تشغيل جدولة تعبير',
+      fields: [F('expr', 'تعبير Cron — 5 خانات', 'text', { dir: 'ltr', placeholder: '0 9 * * 1-5', hint: 'دقيقة ساعة يوم-الشهر شهر يوم-الأسبوع' }),
+        F('count', 'عدد المواعيد (1–50)', 'number', { placeholder: '10' }),
+        F('from', 'ابدأ من (اختياري)', 'text', { dir: 'ltr', placeholder: '2026-12-19T09:00', hint: 'سيبها فاضية للبدء من دلوقتي' })],
+      run: function (v) {
+        var r = cronNextRunsList(v.expr, v.count, v.from);
+        var lines = ['التعبير: ' + r.expression, ''];
+        r.formatted.forEach(function (f, i) { lines.push((i + 1) + '. ' + f); });
+        return { text: lines.join('\n'), filename: 'cron-next-runs.txt', mime: 'text/plain',
+          note: 'حدود معلنة: تعبيرات 5 خانات بس (من غير ثواني ولا @daily ولا L و# و؟)، والحساب بتوقيت جهازك المحلي، وقاعدة يوم الشهر/يوم الأسبوع القياسية مطبقة.' };
+      } },
+    { id: 'base58-converter', cat: 'dev', name: 'ترميز وفك Base58', desc: 'رمّز أو فك نصوص Base58 بأبجدية بيتكوين — بيدعم العربي UTF-8 وبيكشف الحروف الممنوعة.',
+      keywords: 'base58 encode decode bitcoin alphabet ترميز فك أبجدية',
+      fields: [F('text', 'النص', 'textarea', { wide: true, placeholder: 'اكتب النص أو الصق Base58 للفك' }),
+        SEL('mode', 'العملية', [OPT('encode', 'ترميز إلى Base58'), OPT('decode', 'فك من Base58')], 'encode')],
+      run: function (v) {
+        return { text: base58Convert(v.text, v.mode),
+          note: 'أبجدية Base58 ما فيهاش 0 ولا O ولا I ولا l عشان ما تتلخبطش في القراءة. ده ترميز مش تشفير — أي حد يقدر يفكه.' };
+      } },
+    { id: 'html-table-from-csv', cat: 'dev', name: 'جدول HTML من CSV', desc: 'حوّل CSV لجدول HTML جاهز للصق، مع عناوين أعمدة وكل الخلايا مهروبة بأمان من الحقن.',
+      keywords: 'html table csv convert thead tbody escape جدول تحويل',
+      fields: [F('csv', 'بيانات CSV', 'textarea', { wide: true, placeholder: 'الاسم,المدينة\nأحمد,القاهرة\nمنى,الزقازيق' }),
+        SEL('header', 'السطر الأول عناوين؟', [OPT('yes', 'أيوه — thead وعناوين أعمدة'), OPT('no', 'لأ — كله بيانات')], 'yes'),
+        F('className', 'كلاس CSS للجدول (اختياري)', 'text', { dir: 'ltr', placeholder: 'table table-striped' }),
+        F('caption', 'عنوان الجدول Caption (اختياري)', 'text', { placeholder: 'قائمة المستخدمين' })],
+      run: function (v) {
+        var r = htmlTableFromCsv(v.csv, v.header, v.className, v.caption);
+        return { text: r.html, filename: 'table.html', mime: 'text/html',
+          note: r.rows + ' سطر و' + r.columns + ' عمود. كل الخلايا مهروبة (Escaped) فأي كود جوه CSV هيظهر كنص مش هيتنفذ.' };
+      } },
+    { id: 'svg-optimizer-simple', cat: 'dev', name: 'تصغير وتنضيف SVG (مبسّط)', desc: 'صغّر SVG بشيل التعليقات والبيانات الوصفية والمسافات الزايدة، ونضّفه من السكربتات والأحداث الخطرة.',
+      keywords: 'svg optimize minify clean sanitize remove script تصغير تنضيف أيقونة',
+      fields: [F('svg', 'كود SVG', 'textarea', { wide: true, dir: 'ltr', placeholder: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">...</svg>' })],
+      run: function (v) {
+        var r = svgOptimizeSimple(v.svg);
+        return { text: r.svg, filename: 'optimized.svg', mime: 'image/svg+xml',
+          note: 'مصغّر مبسّط معلن: الحجم من ' + fmt(r.beforeBytes, 0) + ' لـ' + fmt(r.afterBytes, 0) + ' بايت (توفير ' + r.savedPercent + '%).' +
+            (r.removed.length ? ' اتشال: ' + r.removed.join('، ') + '.' : '') +
+            ' ما بيقرّبش الأرقام ولا يعيد كتابة المسارات زي SVGO، وعناوين الوصولية title/desc اتشالت — لو محتاجها ضيفها بعد التصغير.' };
+      } },
+    { id: 'tailwind-class-sorter', cat: 'dev', name: 'ترتيب كلاسات Tailwind', desc: 'رتّب كلاسات Tailwind بترتيب منطقي ثابت: تخطيط ثم مسافات ثم ألوان، مع حذف المكرر.',
+      keywords: 'tailwind class sorter order prettier plugin ترتيب كلاسات تنسيق',
+      fields: [F('classes', 'الكلاسات مفصولة بمسافات', 'textarea', { wide: true, dir: 'ltr', placeholder: 'text-white bg-blue-500 flex p-4 hover:bg-blue-600 items-center' })],
+      run: function (v) {
+        var r = tailwindClassSort(v.classes);
+        return { text: r.sorted,
+          note: r.count + ' كلاس بعد حذف ' + r.duplicatesRemoved + ' مكرر. ترتيب مبسّط معلن قريب من روح إضافة Prettier الرسمية بس مش مطابق لها حرفيًا.' +
+            (r.unknown.length ? ' كلاسات ما اتعرفتش واتحطت في الآخر: ' + r.unknown.join('، ') : '') };
+      } },
+    { id: 'pagination-calculator', cat: 'dev', name: 'حاسبة ترقيم الصفحات', desc: 'من إجمالي العناصر وحجم الصفحة: عدد الصفحات والإزاحة ومدى العناصر وشريط صفحات بنقط حذف.',
+      keywords: 'pagination calculator pages offset limit window ترقيم صفحات إزاحة',
+      fields: [F('totalItems', 'إجمالي العناصر', 'number', { placeholder: '237' }),
+        F('perPage', 'عناصر الصفحة الواحدة', 'number', { placeholder: '20' }),
+        F('currentPage', 'الصفحة الحالية', 'number', { placeholder: '5' }),
+        F('siblings', 'صفحات مجاورة في الشريط (0–5)', 'number', { placeholder: '1' })],
+      run: function (v) {
+        var r = paginationCalc(v.totalItems, v.perPage, v.currentPage, v.siblings);
+        if (!r.totalPages) return { text: 'مفيش عناصر — عدد الصفحات صفر، اعرض حالة فاضية بدل شريط ترقيم.' };
+        var lines = [
+          'عدد الصفحات الكلي: ' + fmt(r.totalPages, 0),
+          'الصفحة الحالية: ' + fmt(r.currentPage, 0) + ' — العناصر من ' + fmt(r.from, 0) + ' لـ' + fmt(r.to, 0) + ' من ' + fmt(r.totalItems, 0),
+          'الإزاحة (OFFSET): ' + fmt(r.offset, 0) + ' — الحد (LIMIT): ' + fmt(r.perPage, 0),
+          'السابقة: ' + (r.prevPage || 'مفيش') + ' — التالية: ' + (r.nextPage || 'مفيش'),
+          'شريط الصفحات: ' + r.window.join('  ')
+        ];
+        return { text: lines.join('\n'),
+          note: 'الإزاحة دي جاهزة لاستعلامات LIMIT/OFFSET. مع بيانات بتتغير بسرعة، ترقيم المؤشر (Cursor Pagination) أثبت من الإزاحة.' };
+      } },
+    { id: 'rate-limit-token-bucket-calculator', cat: 'dev', name: 'حاسبة Token Bucket لحد الطلبات', desc: 'احسب أقصى دفعة طلبات والمعدل المستدام ووقت الانتظار من سعة الدلو ومعدل تعبئته.',
+      keywords: 'rate limit token bucket calculator burst refill throttle حد طلبات دلو معدل',
+      fields: [F('capacity', 'سعة الدلو (أقصى توكنز)', 'number', { placeholder: '100' }),
+        F('refillPerSecond', 'معدل التعبئة (توكن/ثانية)', 'number', { placeholder: '10' }),
+        F('currentTokens', 'التوكنز الحالية (اختياري — الافتراضي دلو مليان)', 'number', { placeholder: '100' }),
+        F('tokensNeeded', 'تكلفة الطلب الواحد بالتوكنز', 'number', { placeholder: '1' })],
+      run: function (v) {
+        var r = tokenBucketCalc(v.capacity, v.refillPerSecond, v.currentTokens, v.tokensNeeded);
+        var lines = [
+          'أقصى دفعة فورية (Burst): ' + fmt(r.maxBurstRequests, 0) + ' طلب',
+          'المعدل المستدام: ' + fmt(r.sustainedPerMinute) + ' طلب/دقيقة — ' + fmt(r.sustainedPerHour, 0) + ' طلب/ساعة',
+          'وقت امتلاء الدلو من الحالي: ' + fmt(r.secondsToFull) + ' ثانية (من فاضي: ' + fmt(r.secondsFromEmptyToFull) + ' ثانية)',
+          r.canRunNow ? 'الطلب يقدر يتنفذ دلوقتي فورًا.'
+            : 'الطلب لازم يستنى ' + fmt(r.waitSeconds) + ' ثانية لحد ما تتجمع توكنز كفاية.'
+        ];
+        return { text: lines.join('\n'),
+          note: 'نموذج Token Bucket القياسي بتعبئة مستمرة — لو نظامك بيعبّي على دفعات دورية (Fixed Window) الأرقام هتختلف حوالين حدود النوافذ.' };
+      } },
+    { id: 'uuid-inspector', cat: 'dev', name: 'فحص وتحليل UUID', desc: 'اعرف إصدار أي UUID ونوعه، وطلّع الوقت المضمّن فيه لو كان v1 أو v6 أو v7.',
+      keywords: 'uuid inspector version variant timestamp decode v1 v4 v7 تحليل إصدار وقت',
+      fields: [F('uuid', 'UUID', 'text', { dir: 'ltr', placeholder: '550e8400-e29b-41d4-a716-446655440000' })],
+      run: function (v) {
+        var r = uuidInspect(v.uuid);
+        var lines = [
+          'UUID: ' + r.uuid,
+          'الإصدار: ' + r.versionName,
+          'النوع (Variant): ' + r.variant
+        ];
+        if (r.timestamp) lines.push('الوقت المضمّن: ' + r.timestamp.toISOString() + ' (UTC)');
+        if (r.node) lines.push('عقدة الجهاز (Node): ' + r.node + ' — تسلسل الساعة: ' + r.clockSequence);
+        if (r.version === 4) lines.push('v4 عشوائي بالكامل — مفيهوش وقت ولا معلومة تانية تستخرج.');
+        return { text: lines.join('\n'),
+          note: 'الوقت المضمّن في v1/v6/v7 معلومة حقيقية عن لحظة الإنشاء — خد بالك قبل ما تعرض معرّفات زي دي علنًا.' };
+      } },
+    { id: 'mac-address-formatter', cat: 'dev', name: 'تنسيق عنوان MAC', desc: 'حوّل عنوان MAC بين صيغ النقطتين والشرطة وCisco والمتصلة، واعرف نوعه وبادئة الشركة OUI.',
+      keywords: 'mac address formatter converter oui multicast cisco عنوان شبكة تنسيق',
+      fields: [F('mac', 'عنوان MAC بأي صيغة', 'text', { dir: 'ltr', placeholder: 'AA:BB:CC:DD:EE:FF' })],
+      run: function (v) {
+        var r = macAddressFormat(v.mac);
+        var kind = r.isBroadcast ? 'بث عام (Broadcast)'
+          : (r.isMulticast ? 'بث متعدد (Multicast)' : 'أحادي (Unicast)') +
+            ' — ' + (r.isLocallyAdministered ? 'مُدار محليًا (عشوائي/افتراضي)' : 'عالمي من الشركة المصنّعة');
+        var lines = [
+          'بنقطتين: ' + r.colon,
+          'بشرطة: ' + r.hyphen,
+          'صيغة Cisco: ' + r.cisco,
+          'متصل: ' + r.plain,
+          'بادئة الشركة (OUI): ' + r.oui,
+          'النوع: ' + kind
+        ];
+        return { text: lines.join('\n'),
+          note: 'الأداة بتطلع الـOUI بس ومش بتبحث عن اسم الشركة — ده محتاج قاعدة بيانات IEEE وشبكة، والأداة محلية بالكامل.' };
+      } },
+    { id: 'ipv6-expander-compressor', cat: 'dev', name: 'توسيع وضغط IPv6', desc: 'وسّع عنوان IPv6 لصورته الكاملة 8 مجموعات أو اضغطه بقاعدة RFC 5952، مع تصنيف نوعه.',
+      keywords: 'ipv6 expand compress rfc5952 address canonical توسيع ضغط عنوان',
+      fields: [F('ip', 'عنوان IPv6', 'text', { dir: 'ltr', placeholder: '2001:db8::1' })],
+      run: function (v) {
+        var r = ipv6ExpandCompress(v.ip);
+        var lines = [
+          'موسّع بالكامل: ' + r.expanded,
+          'مضغوط (RFC 5952): ' + r.compressed,
+          'النوع: ' + r.kind
+        ];
+        return { text: lines.join('\n'),
+          note: 'الضغط بيختصر أطول سلسلة أصفار (مجموعتين على الأقل) بـ:: مرة واحدة، والحروف الصغيرة هي الصيغة القياسية.' };
+      } },
+    { id: 'cidr-splitter', cat: 'dev', name: 'تقسيم شبكة CIDR لشبكات فرعية', desc: 'قسّم شبكة IPv4 لبادئة أطول وطلّع كل الشبكات الفرعية بعناوينها وعدد الأجهزة المتاحة.',
+      keywords: 'cidr splitter subnet split ipv4 subnets تقسيم شبكة فرعية عناوين',
+      fields: [F('cidr', 'الشبكة الأصلية بصيغة CIDR', 'text', { dir: 'ltr', placeholder: '192.168.1.0/24' }),
+        F('newPrefix', 'البادئة الجديدة (أكبر من الأصلية)', 'number', { placeholder: '26', hint: 'مثال: /24 لـ/26 يطلع 4 شبكات فرعية' })],
+      run: function (v) {
+        var r = cidrSplit(v.cidr, v.newPrefix);
+        var lines = ['الشبكة ' + r.base.cidr + ' اتقسمت لـ' + fmt(r.count, 0) + ' شبكة فرعية /' + r.newPrefix + ':', ''];
+        r.subnets.forEach(function (sn, i) {
+          lines.push((i + 1) + '. ' + sn.cidr + ' — الأجهزة ' + sn.firstHost + ' لـ' + sn.lastHost +
+            ' (' + fmt(sn.usableHosts, 0) + ' متاح) — البث ' + sn.broadcast);
+        });
+        return { text: lines.join('\n'), filename: 'cidr-subnets.txt', mime: 'text/plain',
+          note: 'تقسيم IPv4 بس، وبحد أقصى 1,024 شبكة فرعية في المرة. /31 و/32 بيتحسبوا بقواعد الروابط نقطة-لنقطة والجهاز الواحد.' };
+      } },
+    { id: 'pwa-manifest-generator', cat: 'dev', name: 'توليد PWA Manifest (قالب)', desc: 'ابني ملف manifest.webmanifest لتطبيق ويب قابل للتثبيت: اسم وأيقونات وألوان ووضع عرض.',
+      keywords: 'pwa manifest webmanifest generator installable template قالب تطبيق ويب تثبيت',
+      fields: [F('name', 'اسم التطبيق الكامل', 'text', { placeholder: 'منصة مَدار' }),
+        F('shortName', 'الاسم المختصر (تحت الأيقونة)', 'text', { placeholder: 'مَدار' }),
+        F('description', 'وصف قصير (اختياري)', 'text', { placeholder: 'تعليم يصنع مستقبلك' }),
+        F('startUrl', 'رابط البداية start_url', 'text', { dir: 'ltr', placeholder: '/' }),
+        SEL('display', 'وضع العرض', [OPT('standalone', 'standalone — زي تطبيق أصلي'), OPT('fullscreen', 'fullscreen — ملء الشاشة'), OPT('minimal-ui', 'minimal-ui — واجهة متصفح مختصرة'), OPT('browser', 'browser — متصفح عادي')], 'standalone'),
+        F('themeColor', 'لون السمة theme_color', 'text', { dir: 'ltr', placeholder: '#0e2a47' }),
+        F('backgroundColor', 'لون الخلفية background_color', 'text', { dir: 'ltr', placeholder: '#ffffff' }),
+        F('icon192', 'مسار أيقونة 192×192', 'text', { dir: 'ltr', placeholder: '/icons/icon-192.png' }),
+        F('icon512', 'مسار أيقونة 512×512', 'text', { dir: 'ltr', placeholder: '/icons/icon-512.png' })],
+      run: function (v) {
+        var r = pwaManifestGenerate(v.name, v.shortName, v.description, v.startUrl, v.display,
+          v.themeColor, v.backgroundColor, v.icon192, v.icon512);
+        return { text: r.json, filename: 'manifest.webmanifest', mime: 'application/manifest+json',
+          note: 'قالب جاهز للبدء: اربطه في head بـ<link rel="manifest" href="/manifest.webmanifest">، وجهّز ملفات الأيقونات بالمقاسات المكتوبة فعليًا' +
+            (r.iconCount < 2 ? ' — ناقص أيقونات، والمتصفحات بتشترط 192 و512 على الأقل لعرض التثبيت.' : '.') +
+            ' التثبيت محتاج كمان HTTPS وService Worker.' };
+      } },
     /*__MORE_TOOLS__*/
   ];
 
@@ -5934,6 +6966,11 @@
     uuidV5Generate, ansiColorConvert, regexRedosCheck, graphqlSchemaFromJson,
     sqlToPrismaModel, nginxConfigCheck, dockerfileGenerate,
     postmanCollectionToRequests, cacheControlHeaderBuild
+    , cssBoxModelCalc, sqlInClause, jsonSchemaFromJson, zodSchemaFromJson,
+    envExampleGenerate, semverRangeCheck, cronNextRunsList, base58Convert,
+    htmlTableFromCsv, svgOptimizeSimple, tailwindClassSort, paginationCalc,
+    tokenBucketCalc, uuidInspect, macAddressFormat, ipv6ExpandCompress,
+    cidrSplit, pwaManifestGenerate
     /*__MORE_LOGIC_EXPORT__*/
   } };
 });

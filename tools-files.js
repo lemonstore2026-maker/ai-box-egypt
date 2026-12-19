@@ -1076,6 +1076,374 @@
     }
     return { parts: parts, partCount: parts.length, totalRows: data.length, headers: headers };
   }
+  /* ---- files tools (batch 500): pure logic ---- */
+  function fl5CsvRows(text, what) {
+    var s = capText(text, what || 'بيانات CSV', 2000000);
+    var rows = parseCsv(s.replace(/^\uFEFF/, ''));
+    if (rows.length < 2) err('CSV محتاج صف عناوين وصف بيانات واحد على الأقل.');
+    if (rows.length > 100001) err('الملف كبير جدًا — الحد الأقصى 100,000 صف بيانات في المرة الواحدة.');
+    return rows;
+  }
+  function fl5ResolveColumn(headers, spec, what) {
+    var key = String(spec == null ? '' : spec).trim();
+    if (!key) err('اكتب ' + (what || 'اسم العمود أو رقمه') + ' — الأعمدة المتاحة: ' + headers.join('، ') + '.');
+    if (/^\d+$/.test(key)) {
+      var idx = Number(key) - 1;
+      if (idx < 0 || idx >= headers.length) {
+        err('رقم العمود ' + key + ' بره النطاق — الملف فيه ' + headers.length + ' عمود (من 1 لـ' + headers.length + ').');
+      }
+      return idx;
+    }
+    var found = -1;
+    headers.forEach(function (h, i) {
+      if (found < 0 && String(h).trim().toLowerCase() === key.toLowerCase()) found = i;
+    });
+    if (found < 0) err('مفيش عمود اسمه «' + key + '» — الأعمدة المتاحة: ' + headers.join('، ') + ' (أو اكتب رقم العمود).');
+    return found;
+  }
+  function fl5ToCsv(rows) {
+    return '\uFEFF' + rows.map(function (row) { return row.map(csvCell).join(','); }).join('\n') + '\n';
+  }
+
+  /* 1. Extract selected CSV columns (by name or 1-based index). */
+  function csvColumnExtract(text, opts) {
+    opts = opts || {};
+    var rows = fl5CsvRows(text);
+    var headers = rows[0];
+    var specs = String(opts.columns == null ? '' : opts.columns)
+      .split(/[,،;؛]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+    if (!specs.length) err('اكتب الأعمدة المطلوبة بأسمائها أو أرقامها مفصولة بفواصل — المتاح: ' + headers.join('، ') + '.');
+    if (specs.length > 50) err('الحد الأقصى 50 عمود في الاستخراج الواحد.');
+    var indexes = specs.map(function (spec) { return fl5ResolveColumn(headers, spec, 'الأعمدة المطلوبة'); });
+    var out = rows.map(function (row) {
+      return indexes.map(function (i) { return row[i] == null ? '' : row[i]; });
+    });
+    return { csv: fl5ToCsv(out), columns: indexes.map(function (i) { return headers[i]; }),
+      rows: rows.length - 1, totalColumns: headers.length };
+  }
+
+  /* 2. Filter CSV rows by one column condition. */
+  function csvRowFilter(text, opts) {
+    opts = opts || {};
+    var rows = fl5CsvRows(text);
+    var headers = rows[0];
+    var idx = fl5ResolveColumn(headers, opts.column, 'عمود الفلترة');
+    var op = opts.operator == null ? 'contains' : String(opts.operator);
+    var ops = ['contains', 'equals', 'not-equals', 'starts-with', 'greater', 'less', 'empty', 'not-empty'];
+    if (ops.indexOf(op) < 0) err('اختر شرط الفلترة من القائمة.');
+    var value = String(opts.value == null ? '' : opts.value);
+    if (value.length > 500) err('قيمة الفلترة طويلة جدًا — الحد الأقصى 500 حرف.');
+    var needsValue = op !== 'empty' && op !== 'not-empty';
+    if (needsValue && !value.trim()) err('اكتب قيمة الفلترة اللي هتقارن بيها.');
+    var numericValue = null;
+    if (op === 'greater' || op === 'less') numericValue = num(value, 'قيمة الفلترة الرقمية');
+    var needle = value.trim().toLowerCase();
+    var matched = rows.slice(1).filter(function (row) {
+      var cell = String(row[idx] == null ? '' : row[idx]);
+      var lower = cell.trim().toLowerCase();
+      switch (op) {
+        case 'contains': return lower.indexOf(needle) >= 0;
+        case 'equals': return lower === needle;
+        case 'not-equals': return lower !== needle;
+        case 'starts-with': return lower.indexOf(needle) === 0;
+        case 'empty': return !cell.trim();
+        case 'not-empty': return !!cell.trim();
+        case 'greater': case 'less': {
+          var n = Number(cell.replace(/[٠-٩]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); })
+            .replace(/,/g, ''));
+          if (!isFinite(n) || !cell.trim()) return false;
+          return op === 'greater' ? n > numericValue : n < numericValue;
+        }
+      }
+      return false;
+    });
+    return { csv: fl5ToCsv([headers].concat(matched)), column: headers[idx], operator: op,
+      matched: matched.length, total: rows.length - 1 };
+  }
+
+  /* 3. JSON keys & paths extractor. */
+  function jsonKeysPaths(text, opts) {
+    opts = opts || {};
+    var s = capText(text, 'نص JSON', 2000000);
+    var data = jsonParseFriendly(s);
+    var maxDepth = Math.round(num(opts.maxDepth == null || opts.maxDepth === '' ? 10 : opts.maxDepth, 'أقصى عمق'));
+    if (maxDepth < 1 || maxDepth > 30) err('أقصى عمق لازم يكون بين 1 و30.');
+    if (data === null || typeof data !== 'object') {
+      err('JSON ده قيمة واحدة مش كائن أو قائمة — مفيش مفاتيح أو مسارات تطلع منه.');
+    }
+    var lines = [], truncated = false, leafCount = 0;
+    function typeOf(v) {
+      if (v === null) return 'null';
+      if (Array.isArray(v)) return 'قائمة[' + v.length + ']';
+      return { object: 'كائن', string: 'نص', number: 'رقم', boolean: 'منطقي' }[typeof v] || typeof v;
+    }
+    function keyPath(parent, key) {
+      return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key) ? parent + '.' + key
+        : parent + '[' + JSON.stringify(key) + ']';
+    }
+    function walk(value, path, depth) {
+      if (lines.length >= 5000) { truncated = true; return; }
+      lines.push(path + ' — ' + typeOf(value));
+      if (value === null || typeof value !== 'object') { leafCount++; return; }
+      if (depth >= maxDepth) { if (Object.keys(value).length) truncated = true; return; }
+      if (Array.isArray(value)) {
+        value.forEach(function (item, i) { walk(item, path + '[' + i + ']', depth + 1); });
+      } else {
+        Object.keys(value).forEach(function (k) { walk(value[k], keyPath(path, k), depth + 1); });
+      }
+    }
+    walk(data, '$', 0);
+    return { text: lines.join('\n'), paths: lines.length, leaves: leafCount,
+      truncated: truncated, maxDepth: maxDepth };
+  }
+
+  /* 4. SRT <-> VTT subtitle converter. */
+  function fl5ParseCues(text) {
+    var s = capText(text, 'ملف الترجمة', 2000000).replace(/^\uFEFF/, '');
+    var isVtt = /^\s*WEBVTT/.test(s);
+    var blocks = s.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split(/\n{2,}/);
+    var cues = [], skipped = 0;
+    blocks.forEach(function (block) {
+      var lines = block.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+      if (!lines.length) return;
+      if (/^WEBVTT/.test(lines[0])) lines = lines.slice(1);
+      if (!lines.length || /^(NOTE|STYLE|REGION)\b/.test(lines[0])) { skipped++; return; }
+      var timeIdx = -1, m = null;
+      for (var i = 0; i < lines.length; i++) {
+        m = /^(\d{1,2}:\d{2}:\d{2}[.,]\d{1,3}|\d{1,2}:\d{2}[.,]\d{1,3})\s+-->\s+(\d{1,2}:\d{2}:\d{2}[.,]\d{1,3}|\d{1,2}:\d{2}[.,]\d{1,3})/.exec(lines[i]);
+        if (m) { timeIdx = i; break; }
+      }
+      if (!m) { skipped++; return; }
+      var body = lines.slice(timeIdx + 1).join('\n');
+      if (!body) { skipped++; return; }
+      cues.push({ start: fl5NormTimestamp(m[1]), end: fl5NormTimestamp(m[2]), text: body });
+    });
+    return { cues: cues, skipped: skipped, isVtt: isVtt };
+  }
+  function fl5NormTimestamp(ts) {
+    var parts = ts.replace(',', '.').split(':');
+    var h = 0, min, secMs;
+    if (parts.length === 3) { h = Number(parts[0]); min = Number(parts[1]); secMs = parts[2]; }
+    else { min = Number(parts[0]); secMs = parts[1]; }
+    var secParts = secMs.split('.');
+    var sec = Number(secParts[0]);
+    var ms = Number((secParts[1] || '0').padEnd(3, '0').slice(0, 3));
+    if (!(h >= 0) || min > 59 || sec > 59) err('توقيت ترجمة غير صالح: «' + ts + '».');
+    return h * 3600000 + min * 60000 + sec * 1000 + ms;
+  }
+  function fl5FormatTimestamp(ms, sep) {
+    function p(n, len) { return String(n).padStart(len || 2, '0'); }
+    var h = Math.floor(ms / 3600000), min = Math.floor(ms % 3600000 / 60000);
+    var sec = Math.floor(ms % 60000 / 1000), milli = ms % 1000;
+    return p(h) + ':' + p(min) + ':' + p(sec) + sep + p(milli, 3);
+  }
+  function srtVttConvert(text, opts) {
+    opts = opts || {};
+    var direction = opts.direction == null ? 'auto' : String(opts.direction);
+    if (['auto', 'to-vtt', 'to-srt'].indexOf(direction) < 0) err('اختر اتجاه التحويل من القائمة.');
+    var parsed = fl5ParseCues(text);
+    if (!parsed.cues.length) err('مفيش أسطر ترجمة صالحة في الملف — تأكد إنه SRT أو VTT بتوقيتات (00:00:01,000 --> …).');
+    if (parsed.cues.length > 20000) err('الملف فيه أسطر ترجمة كتير جدًا — الحد الأقصى 20,000 سطر.');
+    var toVtt = direction === 'to-vtt' || (direction === 'auto' && !parsed.isVtt);
+    var badOrder = parsed.cues.filter(function (c) { return c.end <= c.start; }).length;
+    var out;
+    if (toVtt) {
+      out = 'WEBVTT\n\n' + parsed.cues.map(function (c) {
+        return fl5FormatTimestamp(c.start, '.') + ' --> ' + fl5FormatTimestamp(c.end, '.') + '\n' + c.text;
+      }).join('\n\n') + '\n';
+    } else {
+      out = parsed.cues.map(function (c, i) {
+        return (i + 1) + '\n' + fl5FormatTimestamp(c.start, ',') + ' --> ' +
+          fl5FormatTimestamp(c.end, ',') + '\n' + c.text.replace(/<[^>]+>/g, '');
+      }).join('\n\n') + '\n';
+    }
+    return { text: out, cues: parsed.cues.length, skipped: parsed.skipped,
+      from: parsed.isVtt ? 'VTT' : 'SRT', to: toVtt ? 'VTT' : 'SRT', badOrder: badOrder };
+  }
+
+  /* 5. INI <-> JSON converter (one section level). */
+  function iniJsonConvert(text, opts) {
+    opts = opts || {};
+    var direction = opts.direction == null ? 'ini-to-json' : String(opts.direction);
+    if (direction !== 'ini-to-json' && direction !== 'json-to-ini') err('اختر اتجاه التحويل من القائمة.');
+    var s = capText(text, direction === 'ini-to-json' ? 'محتوى INI' : 'نص JSON', 1000000);
+    if (direction === 'json-to-ini') {
+      var data = jsonParseFriendly(s);
+      if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+        err('JSON لازم يكون كائنًا {…} عشان يتحول لـ INI — القوائم والقيم المفردة ملهاش أقسام.');
+      }
+      var rootLines = [], sections = [], flattened = 0;
+      function iniValue(v) {
+        if (v === null) return '';
+        if (typeof v === 'object') { flattened++; return JSON.stringify(v); }
+        return String(v);
+      }
+      Object.keys(data).forEach(function (key) {
+        var v = data[key];
+        if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
+          var lines = ['[' + key + ']'];
+          Object.keys(v).forEach(function (k) { lines.push(k + '=' + iniValue(v[k])); });
+          sections.push(lines.join('\n'));
+        } else rootLines.push(key + '=' + iniValue(v));
+      });
+      var ini = rootLines.concat(sections).join('\n\n').trim();
+      if (!ini) err('الكائن فاضي — مفيش حاجة تتحول.');
+      return { text: ini + '\n', direction: direction, sections: sections.length,
+        keys: rootLines.length + sections.reduce(function (a, sec) { return a + sec.split('\n').length - 1; }, 0),
+        flattened: flattened };
+    }
+    var result = {}, current = result, sectionCount = 0, keyCount = 0, duplicates = 0, ignored = 0;
+    var rawLines = s.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
+    if (rawLines.length > 20000) err('الملف كبير جدًا — الحد الأقصى 20,000 سطر INI.');
+    rawLines.forEach(function (raw, i) {
+      var line = raw.trim();
+      if (!line || line[0] === ';' || line[0] === '#') return;
+      var sec = /^\[(.+)\]$/.exec(line);
+      if (sec) {
+        var name = sec[1].trim();
+        if (!name) err('اسم قسم فاضي في السطر ' + (i + 1) + '.');
+        if (!result[name] || typeof result[name] !== 'object') result[name] = {};
+        current = result[name]; sectionCount++;
+        return;
+      }
+      var eq = line.indexOf('=');
+      var colon = line.indexOf(':');
+      var cut = eq >= 0 ? eq : colon;
+      if (cut <= 0) { ignored++; return; }
+      var key = line.slice(0, cut).trim();
+      var value = line.slice(cut + 1).trim().replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1');
+      if (Object.prototype.hasOwnProperty.call(current, key)) duplicates++;
+      current[key] = value; keyCount++;
+    });
+    if (!keyCount) err('مفيش مفاتيح صالحة في INI — الصيغة المتوقعة: [قسم] ثم مفتاح=قيمة في كل سطر.');
+    return { text: JSON.stringify(result, null, 2), direction: direction,
+      sections: sectionCount, keys: keyCount, duplicates: duplicates, ignored: ignored };
+  }
+
+  /* 6. Log file analyzer (levels, time range, repeated messages). */
+  function logFileAnalyze(text) {
+    var s = capText(text, 'محتوى ملف السجل', 2000000);
+    var lines = s.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n')
+      .filter(function (l) { return l.trim(); });
+    if (!lines.length) err('ملف السجل فاضي.');
+    if (lines.length > 50000) err('السجل كبير جدًا — الحد الأقصى 50,000 سطر في التحليل الواحد.');
+    var levels = { error: 0, warn: 0, info: 0, debug: 0, other: 0 };
+    var levelRes = [
+      ['error', /\b(ERROR|ERR|FATAL|CRITICAL|EXCEPTION|FAIL(?:ED|URE)?)\b|خطأ|فشل/i],
+      ['warn', /\b(WARN|WARNING)\b|تحذير/i],
+      ['info', /\b(INFO|NOTICE)\b|معلومة/i],
+      ['debug', /\b(DEBUG|TRACE|VERBOSE)\b/i]
+    ];
+    var timestamps = [], messages = {}, errorSamples = [];
+    lines.forEach(function (line) {
+      var matched = 'other';
+      for (var i = 0; i < levelRes.length; i++) {
+        if (levelRes[i][1].test(line)) { matched = levelRes[i][0]; break; }
+      }
+      levels[matched]++;
+      var ts = /(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?|\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}(?::\d{2})?)/.exec(line);
+      if (ts) timestamps.push(ts[1]);
+      var normalized = line
+        .replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:?\d{2})?/g, '<وقت>')
+        .replace(/\b[0-9a-f]{8}-[0-9a-f-]{27,}\b/gi, '<id>')
+        .replace(/\d+/g, '<رقم>').replace(/\s+/g, ' ').trim().slice(0, 200);
+      messages[normalized] = (messages[normalized] || 0) + 1;
+      if (matched === 'error' && errorSamples.length < 10) errorSamples.push(line.slice(0, 300));
+    });
+    var top = Object.keys(messages).map(function (m) { return { message: m, count: messages[m] }; })
+      .sort(function (a, b) { return b.count - a.count; }).slice(0, 10);
+    return { lines: lines.length, levels: levels,
+      firstTimestamp: timestamps.length ? timestamps[0] : '',
+      lastTimestamp: timestamps.length ? timestamps[timestamps.length - 1] : '',
+      timestampedLines: timestamps.length, uniqueMessages: Object.keys(messages).length,
+      topMessages: top, errorSamples: errorSamples };
+  }
+
+  /* 7. EML headers parser (simplified: headers only, no body/attachments). */
+  function fl5DecodeMimeWord(value) {
+    return String(value).replace(/=\?([^?]+)\?([BbQq])\?([^?]*)\?=/g, function (m, charset, enc, body) {
+      try {
+        var bytes;
+        if (enc.toUpperCase() === 'B') {
+          var bin = atob(body.replace(/\s+/g, ''));
+          bytes = new Uint8Array(bin.length);
+          for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        } else {
+          var qp = body.replace(/_/g, ' ').replace(/=([0-9A-Fa-f]{2})/g, function (x, hex) {
+            return String.fromCharCode(parseInt(hex, 16));
+          });
+          bytes = new Uint8Array(qp.length);
+          for (var j = 0; j < qp.length; j++) bytes[j] = qp.charCodeAt(j) & 255;
+        }
+        return new TextDecoder(charset.toLowerCase()).decode(bytes);
+      } catch (e) { return m; }
+    });
+  }
+  function emlHeadersParse(text) {
+    var s = capText(text, 'محتوى ملف EML', 2000000).replace(/^\uFEFF/, '');
+    var head = s.split(/\r\n\r\n|\n\n|\r\r/)[0];
+    var rawLines = head.split(/\r\n|\r|\n/);
+    var headers = [];
+    rawLines.forEach(function (line) {
+      if (/^[ \t]/.test(line) && headers.length) {
+        headers[headers.length - 1].value += ' ' + line.trim();
+        return;
+      }
+      var m = /^([A-Za-z][A-Za-z0-9-]*):\s*(.*)$/.exec(line);
+      if (m) headers.push({ name: m[1], value: m[2].trim() });
+    });
+    if (headers.length < 2) {
+      err('مفيش ترويسات إيميل صالحة في الملف — تأكد إنه ملف .eml أصلي (بيبدأ بـ From: أو Subject: أو Received:).');
+    }
+    headers.forEach(function (h) { h.value = fl5DecodeMimeWord(h.value); });
+    function get(name) {
+      var found = headers.filter(function (h) { return h.name.toLowerCase() === name; });
+      return found.length ? found[0].value : '';
+    }
+    return { headers: headers, count: headers.length,
+      from: get('from'), to: get('to'), cc: get('cc'), subject: get('subject'),
+      date: get('date'), messageId: get('message-id'), replyTo: get('reply-to'),
+      receivedHops: headers.filter(function (h) { return h.name.toLowerCase() === 'received'; }).length,
+      hasBody: s.length > head.length + 2 };
+  }
+
+  /* 8. ICS calendar events parser (simplified, no recurrence expansion). */
+  function fl5IcsDate(raw) {
+    var v = String(raw || '').trim();
+    var m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?$/.exec(v);
+    if (!m) return { raw: v, readable: v, allDay: false };
+    var date = m[1] + '-' + m[2] + '-' + m[3];
+    if (!m[4]) return { raw: v, readable: date + ' (طول اليوم)', allDay: true };
+    return { raw: v, allDay: false,
+      readable: date + ' ' + m[4] + ':' + m[5] + (m[6] ? ':' + m[6] : '') + (m[7] ? ' UTC' : '') };
+  }
+  function icsEventsParse(text) {
+    var s = capText(text, 'محتوى ملف ICS', 2000000).replace(/^\uFEFF/, '');
+    var unfolded = s.replace(/\r\n[ \t]/g, '').replace(/\n[ \t]/g, '');
+    var blocks = unfolded.match(/BEGIN:VEVENT[\s\S]*?END:VEVENT/g) || [];
+    if (!blocks.length) err('مفيش أحداث VEVENT في الملف — تأكد إنه ملف تقويم .ics صالح.');
+    if (blocks.length > 5000) err('الملف فيه أحداث كتير جدًا — الحد الأقصى 5,000 حدث في المرة الواحدة.');
+    function unescapeIcs(v) {
+      return String(v).replace(/\\n/gi, '\n').replace(/\\,/g, ',')
+        .replace(/\\;/g, ';').replace(/\\\\/g, '\\').trim();
+    }
+    var events = blocks.map(function (block) {
+      var props = {};
+      block.split(/\r\n|\r|\n/).forEach(function (line) {
+        var m = /^([A-Za-z-]+)(?:;[^:]*)?:(.*)$/.exec(line.trim());
+        if (m && props[m[1].toUpperCase()] == null) props[m[1].toUpperCase()] = m[2];
+      });
+      var start = fl5IcsDate(props.DTSTART), end = fl5IcsDate(props.DTEND);
+      return { summary: unescapeIcs(props.SUMMARY || '(من غير عنوان)'),
+        start: start.readable, end: props.DTEND ? end.readable : '',
+        allDay: start.allDay, location: unescapeIcs(props.LOCATION || ''),
+        description: unescapeIcs(props.DESCRIPTION || '').slice(0, 500),
+        uid: (props.UID || '').trim(), recurring: !!props.RRULE };
+    });
+    events.sort(function (a, b) { return a.start < b.start ? -1 : a.start > b.start ? 1 : 0; });
+    return { events: events, count: events.length,
+      recurring: events.filter(function (e) { return e.recurring; }).length };
+  }
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -1560,6 +1928,221 @@
             r.headers.join('، ') + ') مكررة في أول كل جزء. التحميل ملف نصي واحد فيه الأجزاء مفصولة بعناوين واضحة (مش ZIP) — انسخ كل جزء في ملف .csv لوحده عند الحاجة.'
         });
       } },
+    { id: 'csv-column-extractor', cat: 'files', name: 'استخراج أعمدة من CSV', desc: 'ارفع ملف CSV واستخرج أعمدة معينة بس بأسمائها أو أرقامها (بالترتيب اللي تكتبه) في ملف CSV جديد جاهز لـ Excel.',
+      keywords: 'csv column extractor select columns pick استخراج اعمدة جدول اختيار اكسل',
+      fields: [F('file', 'ملف CSV (حتى 5MB)', 'file',
+          { wide: true, accept: '.csv,text/csv',
+            fileNote: 'الملف بيتقرأ على جهازك بس — مش بيترفع لأي مكان. أول سطر لازم يكون عناوين الأعمدة.' }),
+        F('columns', 'الأعمدة المطلوبة (أسماء أو أرقام بفواصل)', 'text', { wide: true,
+          placeholder: 'مثال: الاسم، الهاتف أو 1, 3',
+          hint: 'تقدر تخلط أسماء وأرقام، والترتيب في الناتج زي ما تكتبه هنا.' })],
+      customRun: async function (ctx, v) {
+        if (!v.file) { emptyCustom(ctx, 'columns.csv'); return; }
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var parts = await readTextFilesCached(ctx, [v.file]);
+        if (token !== ctx.imageState._token) return;
+        var r = csvColumnExtract(parts[0].text, ctx.values());
+        ctx.renderPreview(null);
+        ctx.setResult({
+          text: r.csv.replace(/^\uFEFF/, ''),
+          blob: new Blob([r.csv], { type: 'text/csv;charset=utf-8' }),
+          filename: 'columns.csv', mime: 'text/csv',
+          note: 'اتستخرج ' + r.columns.length + ' عمود (' + r.columns.join('، ') + ') من أصل ' +
+            r.totalColumns + '، في ' + fmt(r.rows, 0) + ' صف. الناتج بترميز UTF-8 مع BOM عشان العربي يفتح مظبوط في Excel.'
+        });
+      } },
+    { id: 'csv-row-filter', cat: 'files', name: 'فلترة صفوف CSV بشرط', desc: 'ارفع ملف CSV وفلتر صفوفه بشرط على عمود واحد: يحتوي، يساوي، يبدأ بـ، أكبر/أصغر رقميًا، فاضي/مش فاضي — والناتج CSV بالعناوين.',
+      keywords: 'csv row filter condition where search فلترة صفوف جدول شرط بحث تصفية',
+      fields: [F('file', 'ملف CSV (حتى 5MB)', 'file',
+          { wide: true, accept: '.csv,text/csv',
+            fileNote: 'الملف بيتقرأ على جهازك بس — مش بيترفع لأي مكان. أول سطر لازم يكون عناوين الأعمدة.' }),
+        F('column', 'عمود الفلترة (اسم أو رقم)', 'text', { placeholder: 'مثال: المدينة أو 2' }),
+        SEL('operator', 'الشرط', [OPT('contains', 'يحتوي على'), OPT('equals', 'يساوي بالظبط'),
+          OPT('not-equals', 'لا يساوي'), OPT('starts-with', 'يبدأ بـ'),
+          OPT('greater', 'أكبر من (رقمي)'), OPT('less', 'أصغر من (رقمي)'),
+          OPT('empty', 'فاضي'), OPT('not-empty', 'مش فاضي')], 'contains'),
+        F('value', 'قيمة المقارنة', 'text', { placeholder: 'مثال: القاهرة أو 100 (مش مطلوبة مع فاضي/مش فاضي)' })],
+      customRun: async function (ctx, v) {
+        if (!v.file) { emptyCustom(ctx, 'filtered.csv'); return; }
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var parts = await readTextFilesCached(ctx, [v.file]);
+        if (token !== ctx.imageState._token) return;
+        var r = csvRowFilter(parts[0].text, ctx.values());
+        ctx.renderPreview(null);
+        ctx.setResult({
+          text: r.csv.replace(/^\uFEFF/, ''),
+          blob: new Blob([r.csv], { type: 'text/csv;charset=utf-8' }),
+          filename: 'filtered.csv', mime: 'text/csv',
+          note: 'طابق الشرط ' + fmt(r.matched, 0) + ' صف من ' + fmt(r.total, 0) +
+            ' في عمود «' + r.column + '». المقارنة النصية بتتجاهل حالة الحروف والمسافات الطرفية، والرقمية بتتجاهل الصفوف غير الرقمية.'
+        });
+      } },
+    { id: 'json-keys-paths-extractor', cat: 'files', name: 'مستخرج مفاتيح ومسارات JSON', desc: 'ارفع ملف JSON وطلّع خريطة كاملة بمساراته ($.user.name) وأنواع قيمها، عشان تفهم بنية أي API أو ملف إعدادات بسرعة.',
+      keywords: 'json keys paths extractor structure map مستخرج مفاتيح مسارات بنية جيسون خريطة',
+      fields: [F('file', 'ملف JSON (حتى 5MB)', 'file',
+          { wide: true, accept: '.json,application/json,text/plain',
+            fileNote: 'الملف بيتقرأ على جهازك بس — مش بيترفع لأي مكان.' }),
+        F('maxDepth', 'أقصى عمق للمسارات', 'number', { value: 10, min: 1, max: 30 })],
+      customRun: async function (ctx, v) {
+        if (!v.file) { emptyCustom(ctx, 'json-paths.txt'); return; }
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var parts = await readTextFilesCached(ctx, [v.file]);
+        if (token !== ctx.imageState._token) return;
+        var r = jsonKeysPaths(parts[0].text, ctx.values());
+        ctx.renderPreview(null);
+        ctx.setResult({
+          text: r.text,
+          blob: new Blob([r.text + '\n'], { type: 'text/plain;charset=utf-8' }),
+          filename: 'json-paths.txt', mime: 'text/plain',
+          note: fmt(r.paths, 0) + ' مسار (' + fmt(r.leaves, 0) + ' قيمة نهائية) حتى عمق ' + r.maxDepth +
+            (r.truncated ? '. تنبيه: الناتج اتقص عند حد العمق أو 5,000 مسار — زوّد العمق أو قسّم الملف.' : '.')
+        });
+      } },
+    { id: 'srt-vtt-converter', cat: 'files', name: 'محول ترجمة SRT وVTT', desc: 'حوّل ملف ترجمة بين SRT وVTT في الاتجاهين (أو كشف تلقائي من الملف): توقيتات مظبوطة، ترقيم SRT، وترويسة WEBVTT.',
+      keywords: 'srt vtt converter subtitles convert محول ترجمة تحويل توقيتات فيديو',
+      fields: [F('file', 'ملف الترجمة SRT/VTT (حتى 5MB)', 'file',
+          { wide: true, accept: '.srt,.vtt,text/plain',
+            fileNote: 'الملف بيتقرأ على جهازك بس — مش بيترفع لأي مكان.' }),
+        SEL('direction', 'اتجاه التحويل', [OPT('auto', 'تلقائي — للصيغة التانية'),
+          OPT('to-vtt', 'إلى VTT (للمتصفح/الويب)'), OPT('to-srt', 'إلى SRT (لمشغلات الفيديو)')], 'auto')],
+      customRun: async function (ctx, v) {
+        if (!v.file) { emptyCustom(ctx, 'subtitles.vtt'); return; }
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var parts = await readTextFilesCached(ctx, [v.file]);
+        if (token !== ctx.imageState._token) return;
+        var r = srtVttConvert(parts[0].text, ctx.values());
+        var filename = 'subtitles.' + r.to.toLowerCase();
+        ctx.renderPreview(null);
+        ctx.setResult({
+          text: r.text,
+          blob: new Blob([r.text], { type: 'text/plain;charset=utf-8' }),
+          filename: filename, mime: 'text/plain',
+          note: 'اتحوّل ' + fmt(r.cues, 0) + ' سطر ترجمة من ' + r.from + ' إلى ' + r.to +
+            (r.skipped ? '، واتجاهل ' + r.skipped + ' جزء مش سطر ترجمة (تعليقات/تنسيقات)' : '') +
+            (r.badOrder ? '. تنبيه: ' + r.badOrder + ' سطر نهايته قبل بدايته في الملف الأصلي — اتنقل زي ما هو، راجعه.' : '.') +
+            ' إعدادات موضع VTT ووسوم التنسيق مش بتتنقل لـ SRT.'
+        });
+      } },
+    { id: 'ini-json-converter', cat: 'files', name: 'محول INI وJSON', desc: 'حوّل ملف إعدادات INI لأقسام ومفاتيح في JSON والعكس، مع تقرير بالأقسام والمفاتيح والمكرر والمتجاهل.',
+      keywords: 'ini json converter config settings محول اعدادات اقسام مفاتيح تحويل',
+      fields: [F('file', 'ملف INI أو JSON (حتى 5MB)', 'file',
+          { wide: true, accept: '.ini,.json,.cfg,.conf,text/plain,application/json',
+            fileNote: 'الملف بيتقرأ على جهازك بس — مش بيترفع لأي مكان.' }),
+        SEL('direction', 'اتجاه التحويل', [OPT('ini-to-json', 'INI ← JSON'),
+          OPT('json-to-ini', 'JSON ← INI')], 'ini-to-json')],
+      customRun: async function (ctx, v) {
+        if (!v.file) { emptyCustom(ctx, 'config.json'); return; }
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var parts = await readTextFilesCached(ctx, [v.file]);
+        if (token !== ctx.imageState._token) return;
+        var r = iniJsonConvert(parts[0].text, ctx.values());
+        var toJson = r.direction === 'ini-to-json';
+        var filename = toJson ? 'config.json' : 'config.ini';
+        ctx.renderPreview(null);
+        ctx.setResult({
+          text: r.text,
+          blob: new Blob([r.text], { type: 'text/plain;charset=utf-8' }),
+          filename: filename, mime: toJson ? 'application/json' : 'text/plain',
+          note: r.sections + ' قسم و' + fmt(r.keys, 0) + ' مفتاح' +
+            (r.duplicates ? '، و' + r.duplicates + ' مفتاح مكرر (آخر قيمة كسبت)' : '') +
+            (r.ignored ? '، واتجاهل ' + r.ignored + ' سطر مش مفهوم' : '') +
+            (r.flattened ? '، و' + r.flattened + ' قيمة متداخلة اتكتبت كنص JSON لأن INI مستوى واحد بس' : '') +
+            '. كل قيم INI نصوص — الأرقام والمنطقيات مش بتتحول تلقائيًا.'
+        });
+      } },
+    { id: 'log-file-analyzer', cat: 'files', name: 'محلّل ملفات السجل Log', desc: 'ارفع ملف سجل وحلّله: عدد الأخطاء والتحذيرات والمعلومات، النطاق الزمني، أكثر الرسائل تكرارًا، وعيّنة من أسطر الأخطاء.',
+      keywords: 'log file analyzer errors warnings parse محلل ملفات سجل اخطاء تحذيرات تكرار',
+      fields: [F('file', 'ملف السجل (حتى 5MB)', 'file',
+          { wide: true, accept: '.log,.txt,text/plain',
+            fileNote: 'الملف بيتقرأ على جهازك بس — مش بيترفع لأي مكان. راجع أي بيانات حساسة قبل مشاركة الناتج.' })],
+      customRun: async function (ctx, v) {
+        if (!v.file) { emptyCustom(ctx, 'log-report.txt'); return; }
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var parts = await readTextFilesCached(ctx, [v.file]);
+        if (token !== ctx.imageState._token) return;
+        var r = logFileAnalyze(parts[0].text);
+        var lines = ['الملف: ' + v.file.name, 'الأسطر: ' + fmt(r.lines, 0),
+          'أخطاء: ' + fmt(r.levels.error, 0) + ' | تحذيرات: ' + fmt(r.levels.warn, 0) +
+          ' | معلومات: ' + fmt(r.levels.info, 0) + ' | تصحيح: ' + fmt(r.levels.debug, 0) +
+          ' | غير مصنفة: ' + fmt(r.levels.other, 0)];
+        if (r.firstTimestamp) lines.push('النطاق الزمني الظاهر: ' + r.firstTimestamp + ' ← ' + r.lastTimestamp +
+          ' (' + fmt(r.timestampedLines, 0) + ' سطر بتوقيت)');
+        lines.push('', 'أكثر الرسائل تكرارًا (الأرقام والتواريخ موحّدة):');
+        r.topMessages.forEach(function (m, i) { lines.push((i + 1) + '. ×' + fmt(m.count, 0) + ' — ' + m.message); });
+        if (r.errorSamples.length) {
+          lines.push('', 'عيّنة أسطر أخطاء (أول ' + r.errorSamples.length + '):');
+          r.errorSamples.forEach(function (e) { lines.push('- ' + e); });
+        }
+        var text = lines.join('\n');
+        ctx.renderPreview(null);
+        ctx.setResult({
+          text: text,
+          blob: new Blob([text + '\n'], { type: 'text/plain;charset=utf-8' }),
+          filename: 'log-report.txt', mime: 'text/plain',
+          note: fmt(r.uniqueMessages, 0) + ' رسالة مختلفة بعد توحيد الأرقام والتواريخ والمعرّفات. التصنيف بكلمات المستوى الشائعة (ERROR/WARN/INFO/DEBUG وخطأ/تحذير) — السجلات بصيغ غريبة ممكن تتصنف «غير مصنفة».'
+        });
+      } },
+    { id: 'eml-headers-parser', cat: 'files', name: 'قارئ ترويسات إيميل EML (مبسّط)', desc: 'ارفع ملف إيميل .eml واقرأ ترويساته: من، إلى، الموضوع (حتى لو مشفر MIME)، التاريخ وعدد محطات الاستلام — من غير جسم الرسالة أو المرفقات.',
+      keywords: 'eml headers parser email mime subject قارئ ترويسات ايميل موضوع مرسل ملف',
+      fields: [F('file', 'ملف الإيميل .eml (حتى 5MB)', 'file',
+          { wide: true, accept: '.eml,message/rfc822,text/plain',
+            fileNote: 'الملف بيتقرأ على جهازك بس — مش بيترفع لأي مكان، وجسم الرسالة والمرفقات مش بتتفتح.' })],
+      customRun: async function (ctx, v) {
+        if (!v.file) { emptyCustom(ctx, 'eml-headers.txt'); return; }
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var parts = await readTextFilesCached(ctx, [v.file]);
+        if (token !== ctx.imageState._token) return;
+        var r = emlHeadersParse(parts[0].text);
+        var lines = [];
+        if (r.subject) lines.push('الموضوع: ' + r.subject);
+        if (r.from) lines.push('من: ' + r.from);
+        if (r.to) lines.push('إلى: ' + r.to);
+        if (r.cc) lines.push('نسخة: ' + r.cc);
+        if (r.replyTo) lines.push('الرد إلى: ' + r.replyTo);
+        if (r.date) lines.push('التاريخ: ' + r.date);
+        if (r.messageId) lines.push('معرّف الرسالة: ' + r.messageId);
+        lines.push('محطات الاستلام (Received): ' + r.receivedHops);
+        lines.push('', 'كل الترويسات (' + r.count + '):');
+        r.headers.forEach(function (h) { lines.push(h.name + ': ' + h.value); });
+        var text = lines.join('\n');
+        ctx.renderPreview(null);
+        ctx.setResult({
+          text: text,
+          blob: new Blob([text + '\n'], { type: 'text/plain;charset=utf-8' }),
+          filename: 'eml-headers.txt', mime: 'text/plain',
+          note: 'قارئ مبسّط للترويسات بس: بيفك ترميز MIME للموضوع والأسماء، لكن مش بيقرأ جسم الرسالة أو المرفقات ولا بيتحقق من توقيعات SPF/DKIM. الترويسات ممكن تكون مزوّرة — متعتمدش عليها لوحدها في تحقيق.'
+        });
+      } },
+    { id: 'ics-events-parser', cat: 'files', name: 'قارئ أحداث تقويم ICS', desc: 'ارفع ملف تقويم .ics واعرض أحداثه مرتبة بالتاريخ: العنوان والبداية والنهاية والمكان والوصف، مع تنبيه للأحداث المتكررة.',
+      keywords: 'ics calendar events parser ical قارئ احداث تقويم مواعيد اجتماعات',
+      fields: [F('file', 'ملف التقويم .ics (حتى 5MB)', 'file',
+          { wide: true, accept: '.ics,text/calendar,text/plain',
+            fileNote: 'الملف بيتقرأ على جهازك بس — مش بيترفع لأي مكان.' })],
+      customRun: async function (ctx, v) {
+        if (!v.file) { emptyCustom(ctx, 'events.txt'); return; }
+        var token = (ctx.imageState._token = (ctx.imageState._token || 0) + 1);
+        var parts = await readTextFilesCached(ctx, [v.file]);
+        if (token !== ctx.imageState._token) return;
+        var r = icsEventsParse(parts[0].text);
+        var lines = r.events.map(function (e, i) {
+          var out = (i + 1) + '. ' + e.summary + '\n   البداية: ' + e.start +
+            (e.end ? '\n   النهاية: ' + e.end : '') +
+            (e.location ? '\n   المكان: ' + e.location : '') +
+            (e.recurring ? '\n   حدث متكرر (RRULE) — المعروض أول موعد بس' : '') +
+            (e.description ? '\n   ' + e.description.replace(/\n/g, '\n   ') : '');
+          return out;
+        });
+        var text = lines.join('\n\n');
+        ctx.renderPreview(null);
+        ctx.setResult({
+          text: text,
+          blob: new Blob([text + '\n'], { type: 'text/plain;charset=utf-8' }),
+          filename: 'events.txt', mime: 'text/plain',
+          note: fmt(r.count, 0) + ' حدث مرتب بالتاريخ' +
+            (r.recurring ? '، منها ' + r.recurring + ' متكرر' : '') +
+            '. قارئ مبسّط: الأحداث المتكررة مش بتتفك لمواعيدها كلها، والأوقات المحلية بتتعرض زي ما هي في الملف (UTC مكتوب صراحة) من غير تحويل منطقة زمنية.'
+        });
+      } },
     /*__MORE_TOOLS__*/
   ];
 
@@ -1567,5 +2150,6 @@
     buildPdfFromJpegs, csvTsvConvert, mergeTexts, countDocumentText, jsonToYaml, parseYamlSimple, jsonYamlConvert, extractLinksEmails, bulkRenameList, formatFileInfo, formatBytesAr
 , pdfInfoParse, mergeCsvFilesLogic, splitTextFileParts, jsonNestedToCsv, duplicateLinesInText, sha256HexOfBytes, compareExpectedHash, srtShift, vcfParse
 , srtToPlainText, csvAudit, flParseCsvRaw, jsonToXml, htmlToPlainText, shrinkTextFile, splitCsvParts
+, csvColumnExtract, csvRowFilter, jsonKeysPaths, srtVttConvert, iniJsonConvert, logFileAnalyze, emlHeadersParse, icsEventsParse
   } };
 });

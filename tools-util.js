@@ -2134,6 +2134,497 @@ function statisticsCalc(text) {
       }) : null
     };
   }
+  /* ---- tools500 util: manual religious templates / home / family / car / grocery ----
+     Religious dates, prayer times and amounts are NEVER invented here:
+     every such value is typed by the user and must be verified with the
+     local authority / people of knowledge. Preset checklists are declared
+     editable examples, not requirements. */
+  var U5_RELIGIOUS_NOTE = 'تنبيه: الأداة دي مش بتحدد تاريخًا أو موعدًا أو مبلغًا دينيًا ومش فتوى — كل القيم من إدخالك اليدوي، راجعها مع الجهة المحلية المختصة أو أهل العلم قبل ما تعتمدها.';
+  function u5Int(v, what, min, max) {
+    var n = u4Num(v, what, min, max);
+    if (Math.floor(n) !== n) err('خانة «' + what + '» لازم تكون رقمًا صحيحًا من غير كسور.');
+    return n;
+  }
+  function u5OptInt(v, what, fallback, min, max) {
+    if (v == null || String(v).trim() === '') return fallback;
+    return u5Int(v, what, min, max);
+  }
+  function u5OptLines(text, what, maxLines) {
+    if (text == null || String(text).trim() === '') return [];
+    return u4Lines(text, what, maxLines);
+  }
+  function u5Text(v, what, maxLen) {
+    var s = String(v == null ? '' : v).trim();
+    if (s.length > (maxLen || 80)) err('خانة «' + what + '» أطول من الحد المسموح (' + (maxLen || 80) + ' حرف).');
+    return s;
+  }
+  function u5IsoOf(date) {
+    return date.getUTCFullYear() + '-' + utilPad2(date.getUTCMonth() + 1) + '-' + utilPad2(date.getUTCDate());
+  }
+  function u5AddDays(date, days) { return new Date(date.getTime() + days * 86400000); }
+  var U5_WEEKDAYS = ['الأحد', 'الاتنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+  function u5Weekday(date) { return U5_WEEKDAYS[date.getUTCDay()]; }
+  function u5ParseTime(v, what) {
+    var s = String(v == null ? '' : v).trim();
+    var m = /^(\d{1,2}):(\d{2})$/.exec(s);
+    if (!m) err('اكتب ' + what + ' بصيغة ساعة:دقيقة من إدخالك اليدوي، مثال للصيغة بس: 04:30.');
+    var hh = Number(m[1]), mm = Number(m[2]);
+    if (hh > 23 || mm > 59) err(what + ' مش وقت صحيح — الساعة من 0 لـ23 والدقايق من 0 لـ59.');
+    return { minutes: hh * 60 + mm, text: utilPad2(hh) + ':' + utilPad2(mm) };
+  }
+
+  /* Manual countdown: the target date is typed by the user only. */
+  function ramadanCountdownManualCalc(input, todayIso) {
+    input = input || {};
+    if (input.targetDate == null || String(input.targetDate).trim() === '') {
+      err('اكتب التاريخ اللي عايز تعدّ له بنفسك — الأداة مش بتخترع تاريخ رمضان ولا أي تاريخ ديني.');
+    }
+    var target = utilParseDate(input.targetDate, 'التاريخ اليدوي اللي كتبته');
+    var today;
+    if (todayIso != null && String(todayIso).trim() !== '') today = utilParseDate(todayIso, 'تاريخ اليوم');
+    else {
+      var now = new Date();
+      today = utilParseDate(now.getFullYear() + '-' + utilPad2(now.getMonth() + 1) + '-' + utilPad2(now.getDate()), 'تاريخ اليوم');
+    }
+    var label = u5Text(input.label, 'اسم المناسبة', 60) || 'التاريخ اللي كتبته';
+    var diffDays = Math.round((target.date - today.date) / 86400000);
+    return {
+      label: label, targetIso: target.iso, targetWeekday: u5Weekday(target.date),
+      todayIso: today.iso, diffDays: diffDays,
+      status: diffDays > 0 ? 'future' : diffDays === 0 ? 'today' : 'past',
+      weeks: Math.floor(Math.abs(diffDays) / 7), extraDays: Math.abs(diffDays) % 7
+    };
+  }
+
+  /* Manual imsakia template: every prayer time is typed by the user.
+     One line = same manual times repeated for every day (declared);
+     otherwise exactly one line per day. */
+  function imsakiaTemplateManualCalc(input) {
+    input = input || {};
+    if (input.startDate == null || String(input.startDate).trim() === '') {
+      err('اكتب تاريخ بداية الجدول بنفسك — الأداة مش بتخترع بداية رمضان ولا أي تاريخ ديني.');
+    }
+    var start = utilParseDate(input.startDate, 'تاريخ بداية الجدول اليدوي');
+    var days = u5Int(input.days, 'عدد أيام الجدول', 1, 31);
+    var city = u5Text(input.city, 'المدينة أو المكان', 60);
+    var names = ['الفجر', 'الشروق', 'الظهر', 'العصر', 'المغرب', 'العشاء'];
+    var lines = u4Lines(input.times, 'المواقيت اليدوية', 31);
+    if (lines.length !== 1 && lines.length !== days) {
+      err('عدد سطور المواقيت لازم يكون سطر واحد يتكرر كل الأيام، أو سطر لكل يوم (' + days + ' سطر) — انت كتبت ' + lines.length + ' سطر.');
+    }
+    var parsed = lines.map(function (line, idx) {
+      var parts = u4SplitLine(line);
+      if (parts.length !== 6) {
+        err('سطر المواقيت رقم ' + (idx + 1) + ' لازم يكون 6 مواقيت بالترتيب: فجر، شروق، ظهر، عصر، مغرب، عشاء — كلها من إدخالك اليدوي.');
+      }
+      var times = parts.map(function (p, i) { return u5ParseTime(p, names[i] + ' في السطر رقم ' + (idx + 1)); });
+      for (var i = 1; i < times.length; i++) {
+        if (times[i].minutes <= times[i - 1].minutes) {
+          err('مواقيت السطر رقم ' + (idx + 1) + ' مش مترتبة: ' + names[i] + ' لازم يكون بعد ' + names[i - 1] + ' — راجع إدخالك اليدوي.');
+        }
+      }
+      return times;
+    });
+    var entries = [];
+    for (var d = 0; d < days; d++) {
+      var date = u5AddDays(start.date, d);
+      var times = parsed[parsed.length === 1 ? 0 : d];
+      var fastingMinutes = times[4].minutes - times[0].minutes;
+      entries.push({
+        day: d + 1, iso: u5IsoOf(date), weekday: u5Weekday(date),
+        fajr: times[0].text, sunrise: times[1].text, dhuhr: times[2].text,
+        asr: times[3].text, maghrib: times[4].text, isha: times[5].text,
+        fastingMinutes: fastingMinutes, fastingHours: fastingMinutes / 60
+      });
+    }
+    var csvLines = [['اليوم', 'التاريخ', 'اليوم الأسبوعي'].concat(names).map(csvCell).join(',')];
+    entries.forEach(function (e) {
+      csvLines.push([e.day, e.iso, e.weekday, e.fajr, e.sunrise, e.dhuhr, e.asr, e.maghrib, e.isha].map(csvCell).join(','));
+    });
+    return {
+      city: city, startIso: start.iso, days: days,
+      repeatedSameTimes: parsed.length === 1 && days > 1,
+      entries: entries, csv: csvLines.join('\n')
+    };
+  }
+
+  /* Manual fitr zakat arithmetic only: people x a value the user typed.
+     The tool sets no amount and gives no ruling. */
+  function fitrZakatManualCalc(input) {
+    input = input || {};
+    var people = u5Int(input.people, 'عدد الأفراد', 1, 1000);
+    if (input.valuePerPerson == null || String(input.valuePerPerson).trim() === '') {
+      err('اكتب قيمة الفرد بنفسك من مصدرك المحلي الموثوق — الأداة مش بتحدد قيمة زكاة الفطر.');
+    }
+    var valuePerPerson = u4Num(input.valuePerPerson, 'قيمة الفرد اليدوية', 0.01, 10000000);
+    var extra = u4OptNum(input.extra, 'زيادة اختيارية من عندك', 0, 0, 100000000);
+    var currency = u5Text(input.currency, 'العملة', 20) || 'جنيه';
+    var base = people * valuePerPerson;
+    return {
+      people: people, valuePerPerson: valuePerPerson, extra: extra,
+      currency: currency, base: base, total: base + extra
+    };
+  }
+
+  function sadaqahBudgetPlannerCalc(input) {
+    input = input || {};
+    var income = u4Num(input.monthlyIncome, 'الدخل الشهري', 0.01, 1000000000);
+    var percent = u4OptNum(input.percent, 'نسبة الصدقة من الدخل %', 0, 0, 100);
+    var fixed = u4OptNum(input.fixedAmount, 'مبلغ شهري ثابت (اختياري)', 0, 0, 1000000000);
+    if (percent <= 0 && fixed <= 0) err('اكتب نسبة من الدخل أو مبلغًا شهريًا ثابتًا — واحد منهم على الأقل.');
+    if (fixed > income) err('المبلغ الثابت أكبر من دخلك الشهري — راجع الأرقام.');
+    var months = u5OptInt(input.months, 'عدد شهور الخطة', 12, 1, 120);
+    var goal = u4OptNum(input.goalAmount, 'هدف إجمالي (اختياري)', 0, 0, 10000000000);
+    var monthly = fixed > 0 ? fixed : income * percent / 100;
+    var allocLines = u5OptLines(input.allocations, 'توزيع الصدقة', 20);
+    var allocations = allocLines.map(function (line, idx) {
+      var parts = u4SplitLine(line);
+      if (parts.length !== 2) err('سطر التوزيع رقم ' + (idx + 1) + ' اكتبه كده: البند، النسبة % (مثال: أسر محتاجة، 50).');
+      var pct = u4Num(parts[1], 'نسبة «' + parts[0] + '»', 0.01, 100);
+      return { name: parts[0].slice(0, 60), percent: pct, amount: monthly * pct / 100 };
+    });
+    var allocTotal = allocations.reduce(function (s, a) { return s + a.percent; }, 0);
+    if (allocations.length && Math.abs(allocTotal - 100) > 0.01) {
+      err('نسب توزيع الصدقة مجموعها ' + fmt(allocTotal) + '% ولازم تكمل 100% بالظبط.');
+    }
+    return {
+      monthlyIncome: income, percent: percent, fixedAmount: fixed,
+      monthly: monthly, percentOfIncome: monthly / income * 100,
+      remainingIncome: income - monthly, months: months,
+      totalPlan: monthly * months, yearly: monthly * 12,
+      goalAmount: goal,
+      monthsToGoal: goal > 0 ? Math.ceil(goal / monthly) : null,
+      allocations: allocations
+    };
+  }
+
+  var U5_CHORE_PRESETS = {
+    none: [],
+    basic: [
+      { name: 'غسيل الأطباق وترتيب المطبخ', perWeek: 7 },
+      { name: 'كنس ومسح الأرضيات', perWeek: 2 },
+      { name: 'تنضيف الحمام', perWeek: 2 },
+      { name: 'الغسيل ونشره وطيّه', perWeek: 2 },
+      { name: 'إخراج القمامة', perWeek: 3 },
+      { name: 'ترتيب غرف النوم والمعيشة', perWeek: 3 }
+    ],
+    full: [
+      { name: 'غسيل الأطباق وترتيب المطبخ', perWeek: 7 },
+      { name: 'كنس ومسح الأرضيات', perWeek: 3 },
+      { name: 'تنضيف الحمام', perWeek: 3 },
+      { name: 'الغسيل ونشره وطيّه', perWeek: 3 },
+      { name: 'كي الملابس', perWeek: 1 },
+      { name: 'إخراج القمامة', perWeek: 4 },
+      { name: 'ترتيب غرف النوم والمعيشة', perWeek: 4 },
+      { name: 'تنضيف التلاجة ومراجعة الأكل', perWeek: 1 },
+      { name: 'مسح الأسطح والتراب', perWeek: 2 },
+      { name: 'شراء طلبات البيت', perWeek: 2 }
+    ]
+  };
+  function householdChoresScheduleCalc(input) {
+    input = input || {};
+    var peopleText = capText(input.people, 'أسماء أفراد البيت', 5000);
+    var people = peopleText.split(/[,،;\n]/).map(function (x) { return x.trim().slice(0, 40); })
+      .filter(function (x) { return x !== ''; });
+    if (!people.length) err('اكتب اسم واحد على الأقل من أفراد البيت.');
+    if (people.length > 20) err('عدد الأفراد أكبر من 20 — الحد الأقصى للأداة دي.');
+    var preset = U5_CHORE_PRESETS[input.preset];
+    if (!preset) err('اختر قائمة مهام: أساسية، شاملة، أو من غير جاهز (مهامك انت بس).');
+    var chores = preset.map(function (c) { return { name: c.name, perWeek: c.perWeek, source: 'مثال جاهز قابل للتعديل' }; });
+    u5OptLines(input.customChores, 'مهامك الإضافية', 40).forEach(function (line, idx) {
+      var parts = u4SplitLine(line);
+      if (parts.length > 2) err('سطر المهمة رقم ' + (idx + 1) + ' اكتبه كده: المهمة، كام مرة في الأسبوع (مثال: سقي الزرع، 3).');
+      var perWeek = parts.length === 2 ? u5Int(parts[1], 'مرات «' + parts[0] + '» في الأسبوع', 1, 7) : 1;
+      chores.push({ name: parts[0].slice(0, 80), perWeek: perWeek, source: 'من إدخالك' });
+    });
+    if (!chores.length) err('مفيش مهام — اختر قائمة جاهزة أو اكتب مهامك بنفسك.');
+    if (chores.length > 50) err('عدد المهام أكبر من 50 — قلّلها.');
+    var weeks = u5OptInt(input.weeks, 'عدد الأسابيع في الجدول', 1, 1, 8);
+    var days = [U5_WEEKDAYS[6]].concat(U5_WEEKDAYS.slice(0, 6)); /* السبت..الجمعة */
+    var schedule = days.map(function (day) { return { day: day, tasks: [] }; });
+    var counts = {};
+    people.forEach(function (p) { counts[p] = 0; });
+    var turn = 0;
+    chores.forEach(function (chore) {
+      for (var k = 0; k < chore.perWeek; k++) {
+        var dayIdx = Math.floor(k * 7 / chore.perWeek);
+        var person = people[turn % people.length];
+        turn++;
+        counts[person]++;
+        schedule[dayIdx].tasks.push({ chore: chore.name, person: person, source: chore.source });
+      }
+    });
+    return {
+      people: people, preset: input.preset, chores: chores, weeks: weeks,
+      schedule: schedule, counts: counts,
+      totalTasksPerWeek: chores.reduce(function (s, c) { return s + c.perWeek; }, 0)
+    };
+  }
+
+  var U5_NEWBORN_SECTIONS = {
+    clothing: { label: 'ملابس', items: ['أطقم داخلية قطنية (5–7)', 'أطقم خارجية (4–6)', 'جوارب وقفازات خفيفة', 'قبعة قطنية', 'بطانية خفيفة وبطانية تقيلة حسب الجو'] },
+    feeding: { label: 'رضاعة وتغذية', items: ['فوط قماش للتجشؤ (6)', 'وسادة رضاعة (اختيارية)', 'لو هتستخدمي ببرونة: ببرونات وفرشة تنضيف — النوع والكمية حسب إرشاد الطبيب', 'كريم عناية حسب إرشاد الطبيب أو الصيدلي'] },
+    sleep: { label: 'نوم', items: ['سرير أو مهد آمن بمرتبة ثابتة', 'ملايات قطنية (2–3)', 'كيس نوم للرضع أو بطانية مناسبة للجو', 'إضاءة ليلية خفيفة'] },
+    hygiene: { label: 'نضافة وعناية', items: ['حفاضات مقاس حديثي الولادة (كمية بداية)', 'مناديل مبللة أو قطن ومية', 'كريم حفاض حسب إرشاد الطبيب أو الصيدلي', 'حوض استحمام صغير وفوطة ناعمة', 'مقص أظافر أطفال وشفاط أنف'] },
+    documents: { label: 'أوراق ومشاوير', items: ['شنطة خروج فيها غيار وحفاضات', 'ملف لأوراق المولود والتطعيمات', 'كرسي عربية للرضع لو بتسافروا بالعربية', 'قائمة أرقام مهمة: الطبيب وأقرب مستشفى'] }
+  };
+  function newbornChecklistCalc(input) {
+    input = input || {};
+    var keys = Object.keys(U5_NEWBORN_SECTIONS).filter(function (k) { return !!input[k]; });
+    var extra = u5OptLines(input.extraItems, 'بنودك الإضافية', 50)
+      .map(function (x) { return x.slice(0, 100); });
+    if (!keys.length && !extra.length) err('اختر قسم واحد على الأقل من القائمة أو اكتب بنودك بنفسك.');
+    var sections = keys.map(function (k) {
+      return { key: k, label: U5_NEWBORN_SECTIONS[k].label, items: U5_NEWBORN_SECTIONS[k].items.slice() };
+    });
+    if (extra.length) sections.push({ key: 'extra', label: 'بنودك الإضافية', items: extra });
+    return {
+      sections: sections,
+      totalItems: sections.reduce(function (s, x) { return s + x.items.length; }, 0)
+    };
+  }
+
+  var U5_TRIP_TYPES = {
+    general: { label: 'سفر عام', extras: ['شاحن موبايل وباور بانك', 'سماعات', 'كيس للملابس المتسخة'] },
+    beach: { label: 'بحر ومصيف', extras: ['ملابس سباحة وفوطة بحر', 'واقي شمس ونضارة شمس', 'شبشب بحر', 'كيس ضد المية للموبايل'] },
+    business: { label: 'شغل ومؤتمرات', extras: ['ملابس رسمية وجزمة رسمية', 'لاب توب وشاحنه', 'أوراق الشغل وبطاقات تعريف', 'مكواة سفر صغيرة (اختيارية)'] },
+    family: { label: 'عائلي مع أطفال', extras: ['غيار إضافي لكل طفل في شنطة اليد', 'سناكس ومية للأطفال', 'ألعاب صغيرة أو كتاب تلوين', 'أدوية الأطفال الموصوفة من طبيبهم'] }
+  };
+  function travelPackingChecklistCalc(input) {
+    input = input || {};
+    var days = u5Int(input.days, 'عدد أيام السفر', 1, 90);
+    var travelers = u5OptInt(input.travelers, 'عدد المسافرين', 1, 1, 20);
+    var trip = U5_TRIP_TYPES[input.tripType];
+    if (!trip) err('اختر نوع الرحلة: عام، بحر، شغل، أو عائلي.');
+    var perPerson = Math.min(days + 1, 14);
+    var sections = [
+      { label: 'أوراق وفلوس', items: ['بطاقة شخصية / جواز سفر حسب وجهتك', 'تذاكر وحجوزات (نسخة على الموبايل ونسخة ورقية)', 'كارت بنكي وكاش بسيط', 'عنوان مكان الإقامة مكتوب'] },
+      { label: 'ملابس (للفرد الواحد)', items: [
+        'ملابس داخلية × ' + perPerson, 'تيشيرتات / قمصان × ' + Math.min(days, 10),
+        'بنطلونات أو جيبات × ' + Math.max(1, Math.ceil(days / 3)),
+        'بيجامة × ' + Math.max(1, Math.ceil(days / 4)),
+        'جاكيت خفيف حسب جو وجهتك', 'جزمة مريحة للمشي وجزمة إضافية'] },
+      { label: 'عناية شخصية', items: ['فرشة ومعجون أسنان', 'شامبو وصابون أو بدائل سفر', 'مزيل عرق وعطر صغير', 'أدويتك الموصوفة من طبيبك بكمية تكفي الرحلة وزيادة يومين'] },
+      { label: 'إلكترونيات', items: ['شاحن موبايل وكابل', 'باور بانك مشحون', 'محول فيشة لو مسافر بره بلدك'] },
+      { label: 'خاص بنوع رحلتك: ' + trip.label, items: trip.extras.slice() }
+    ];
+    var extra = u5OptLines(input.extraItems, 'بنودك الإضافية', 50)
+      .map(function (x) { return x.slice(0, 100); });
+    if (extra.length) sections.push({ label: 'بنودك الإضافية', items: extra });
+    return {
+      days: days, travelers: travelers, tripType: input.tripType, tripLabel: trip.label,
+      sections: sections,
+      totalItems: sections.reduce(function (s, x) { return s + x.items.length; }, 0)
+    };
+  }
+
+  var U5_SCHOOL_STAGES = {
+    primary: { label: 'ابتدائي', items: [
+      ['شنطة مدرسة خفيفة بحزامين', 1], ['كراسات مسطرة ومربعات', 6], ['أقلام رصاص', 6],
+      ['أستيكة وبراية', 2], ['مسطرة 20 سم', 1], ['ألوان خشب', 1], ['مقلمة', 1],
+      ['زمزمية مية ولانش بوكس', 1], ['ملف أو حافظة أوراق', 1]] },
+    prep: { label: 'إعدادي', items: [
+      ['شنطة مدرسة', 1], ['كشاكيل للمواد', 8], ['أقلام جاف أزرق وأسود', 6],
+      ['أقلام رصاص وأستيكة وبراية', 3], ['مسطرة ومثلث ومنقلة وبرجل', 1],
+      ['آلة حاسبة حسب ما تسمح بيه المدرسة', 1], ['مقلمة وملف أوراق', 1], ['زمزمية مية', 1]] },
+    secondary: { label: 'ثانوي', items: [
+      ['شنطة أو حقيبة كتب', 1], ['كشاكيل أو ملازم للمواد', 8], ['أقلام جاف', 6],
+      ['أقلام رصاص وأستيكة', 3], ['أدوات هندسية كاملة', 1],
+      ['آلة حاسبة علمية حسب ما تسمح بيه المدرسة', 1], ['ملف أو منظم أوراق', 1], ['زمزمية مية', 1]] }
+  };
+  function schoolSuppliesChecklistCalc(input) {
+    input = input || {};
+    var stage = U5_SCHOOL_STAGES[input.stage];
+    if (!stage) err('اختر المرحلة: ابتدائي، إعدادي، أو ثانوي.');
+    var students = u5OptInt(input.students, 'عدد الطلاب', 1, 1, 50);
+    var budgetPerStudent = u4OptNum(input.budgetPerStudent, 'ميزانية تقديرية للطالب (اختياري)', 0, 0, 10000000);
+    var items = stage.items.map(function (pair) {
+      return { name: pair[0], perStudent: pair[1], total: pair[1] * students };
+    });
+    u5OptLines(input.extraItems, 'بنودك الإضافية', 50).forEach(function (line, idx) {
+      var parts = u4SplitLine(line);
+      if (parts.length > 2) err('سطر البند رقم ' + (idx + 1) + ' اكتبه كده: البند، الكمية للطالب (مثال: كراسة رسم، 2).');
+      var qty = parts.length === 2 ? u5Int(parts[1], 'كمية «' + parts[0] + '» للطالب', 1, 1000) : 1;
+      items.push({ name: parts[0].slice(0, 100), perStudent: qty, total: qty * students });
+    });
+    return {
+      stage: input.stage, stageLabel: stage.label, students: students, items: items,
+      totalPieces: items.reduce(function (s, x) { return s + x.total; }, 0),
+      budgetPerStudent: budgetPerStudent,
+      budgetTotal: budgetPerStudent > 0 ? budgetPerStudent * students : null
+    };
+  }
+
+  function pocketMoneyPlannerCalc(input) {
+    input = input || {};
+    var amount = u4Num(input.amountPerChild, 'المصروف للطفل في المرة', 0.01, 1000000);
+    if (input.period !== 'weekly' && input.period !== 'monthly') err('اختر المصروف أسبوعي ولا شهري.');
+    var children = u5OptInt(input.children, 'عدد الأطفال', 1, 1, 50);
+    var periods = u5OptInt(input.periods, 'عدد المرات في الخطة', input.period === 'weekly' ? 12 : 6, 1, 260);
+    var savePercent = u4OptNum(input.savePercent, 'نسبة الادخار من المصروف %', 0, 0, 100);
+    var goalPerChild = u4OptNum(input.goalPerChild, 'هدف ادخار للطفل (اختياري)', 0, 0, 100000000);
+    var savePerPeriod = amount * savePercent / 100;
+    var perYearPeriods = input.period === 'weekly' ? 52 : 12;
+    return {
+      amountPerChild: amount, period: input.period,
+      periodLabel: input.period === 'weekly' ? 'أسبوع' : 'شهر',
+      children: children, periods: periods, savePercent: savePercent,
+      savePerPeriod: savePerPeriod, spendPerPeriod: amount - savePerPeriod,
+      totalPerPeriodAllChildren: amount * children,
+      totalPlan: amount * children * periods,
+      savedPerChildPlan: savePerPeriod * periods,
+      yearlyAllChildren: amount * children * perYearPeriods,
+      goalPerChild: goalPerChild,
+      periodsToGoal: goalPerChild > 0 && savePerPeriod > 0 ? Math.ceil(goalPerChild / savePerPeriod) : null
+    };
+  }
+
+  function carOwnershipCostCalc(input) {
+    input = input || {};
+    var price = u4Num(input.purchasePrice, 'سعر شراء العربية', 0.01, 10000000000);
+    var years = u4Num(input.years, 'عدد سنين الاستخدام', 0.25, 50);
+    var resale = u4OptNum(input.resaleValue, 'قيمة البيع المتوقعة بعد المدة (اختياري)', 0, 0, 10000000000);
+    if (resale > price) err('قيمة البيع المتوقعة أكبر من سعر الشراء — راجع الأرقام.');
+    var fuelMonthly = u4OptNum(input.fuelMonthly, 'بنزين / شحن شهريًا', 0, 0, 10000000);
+    var parkingMonthly = u4OptNum(input.parkingMonthly, 'جراج / ركن شهريًا', 0, 0, 10000000);
+    var otherMonthly = u4OptNum(input.otherMonthly, 'مصاريف شهرية أخرى', 0, 0, 10000000);
+    var maintenanceYearly = u4OptNum(input.maintenanceYearly, 'صيانة وكاوتش سنويًا', 0, 0, 100000000);
+    var insuranceYearly = u4OptNum(input.insuranceYearly, 'تأمين سنويًا', 0, 0, 100000000);
+    var registrationYearly = u4OptNum(input.registrationYearly, 'ترخيص وضرائب ورسوم سنويًا', 0, 0, 100000000);
+    var kmPerYear = u4OptNum(input.kmPerYear, 'كيلومتراتك في السنة (اختياري)', 0, 0, 1000000);
+    var depreciation = price - resale;
+    var runningYearly = (fuelMonthly + parkingMonthly + otherMonthly) * 12 +
+      maintenanceYearly + insuranceYearly + registrationYearly;
+    var totalCost = depreciation + runningYearly * years;
+    return {
+      purchasePrice: price, years: years, resaleValue: resale,
+      depreciation: depreciation, depreciationPerYear: depreciation / years,
+      runningYearly: runningYearly, runningMonthly: runningYearly / 12,
+      totalCost: totalCost, costPerYear: totalCost / years,
+      costPerMonth: totalCost / (years * 12),
+      kmPerYear: kmPerYear,
+      costPerKm: kmPerYear > 0 ? totalCost / (kmPerYear * years) : null
+    };
+  }
+
+  var U5_HOME_PRESET = [
+    { name: 'تنضيف فلاتر التكييف', everyMonths: 1 },
+    { name: 'مراجعة كاوتش العربية وضغطه (لو عندك عربية)', everyMonths: 1 },
+    { name: 'تنضيف فلتر الغسالة', everyMonths: 3 },
+    { name: 'مراجعة تسريبات الحنفيات والسيفونات', everyMonths: 3 },
+    { name: 'تنضيف شفاط المطبخ والفلاتر', everyMonths: 3 },
+    { name: 'مراجعة بطاريات كاشف الدخان (لو موجود)', everyMonths: 6 },
+    { name: 'صيانة التكييف الشاملة', everyMonths: 12 },
+    { name: 'دهان وترميمات بسيطة', everyMonths: 12 }
+  ];
+  function homeMaintenancePlannerCalc(input) {
+    input = input || {};
+    var start = input.startDate && String(input.startDate).trim() !== ''
+      ? utilParseDate(input.startDate, 'تاريخ بداية الخطة')
+      : null;
+    if (!start) {
+      var now = new Date();
+      start = utilParseDate(now.getFullYear() + '-' + utilPad2(now.getMonth() + 1) + '-' + utilPad2(now.getDate()), 'تاريخ بداية الخطة');
+    }
+    var horizon = u5OptInt(input.horizonMonths, 'مدة الخطة بالشهور', 12, 1, 36);
+    var tasks = [];
+    if (input.includePreset) {
+      U5_HOME_PRESET.forEach(function (t) {
+        tasks.push({ name: t.name, everyMonths: t.everyMonths, lastIso: null, source: 'مثال جاهز قابل للتعديل' });
+      });
+    }
+    u5OptLines(input.customTasks, 'مهامك الإضافية', 50).forEach(function (line, idx) {
+      var parts = u4SplitLine(line);
+      if (parts.length < 2 || parts.length > 3) {
+        err('سطر المهمة رقم ' + (idx + 1) + ' اكتبه كده: المهمة، كل كام شهر، واختياريًا آخر مرة اتعملت YYYY-MM-DD (مثال: تنضيف الخزان، 6).');
+      }
+      var every = u5Int(parts[1], 'تكرار «' + parts[0] + '» بالشهور', 1, 60);
+      var lastIso = null;
+      if (parts.length === 3) lastIso = utilParseDate(parts[2], 'آخر مرة اتعملت «' + parts[0] + '»').iso;
+      tasks.push({ name: parts[0].slice(0, 100), everyMonths: every, lastIso: lastIso, source: 'من إدخالك' });
+    });
+    if (!tasks.length) err('فعّل القائمة الجاهزة أو اكتب مهامك بنفسك — مفيش مهام لحد دلوقتي.');
+    if (tasks.length > 60) err('عدد المهام أكبر من 60 — قلّلها.');
+    function addMonths(date, months) {
+      var d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + months, date.getUTCDate(), 12));
+      return d;
+    }
+    var horizonEnd = addMonths(start.date, horizon);
+    var occurrences = [];
+    tasks.forEach(function (task) {
+      var base = task.lastIso ? utilParseDate(task.lastIso, 'آخر مرة').date : start.date;
+      var due = addMonths(base, task.everyMonths);
+      var guard = 0;
+      while (due <= horizonEnd && guard < 100) {
+        if (due >= start.date) {
+          occurrences.push({
+            name: task.name, everyMonths: task.everyMonths, source: task.source,
+            dueIso: u5IsoOf(due), weekday: u5Weekday(due),
+            overdueAtStart: false
+          });
+        }
+        due = addMonths(due, task.everyMonths);
+        guard++;
+      }
+      if (task.lastIso && addMonths(base, task.everyMonths) < start.date) {
+        occurrences.push({
+          name: task.name, everyMonths: task.everyMonths, source: task.source,
+          dueIso: u5IsoOf(addMonths(base, task.everyMonths)),
+          weekday: u5Weekday(addMonths(base, task.everyMonths)),
+          overdueAtStart: true
+        });
+      }
+    });
+    occurrences.sort(function (a, b) { return a.dueIso < b.dueIso ? -1 : a.dueIso > b.dueIso ? 1 : 0; });
+    return {
+      startIso: start.iso, horizonMonths: horizon, horizonEndIso: u5IsoOf(horizonEnd),
+      tasks: tasks, occurrences: occurrences,
+      overdueCount: occurrences.filter(function (o) { return o.overdueAtStart; }).length
+    };
+  }
+
+  function groceryListBudgetCalc(input) {
+    input = input || {};
+    var budget = u4OptNum(input.budget, 'ميزانيتك (اختياري — 0 لو من غير ميزانية)', 0, 0, 1000000000);
+    var lines = u4Lines(input.items, 'قائمة المشتريات', 200);
+    var items = lines.map(function (line, idx) {
+      var parts = u4SplitLine(line);
+      if (parts.length < 1 || parts.length > 4) {
+        err('سطر الصنف رقم ' + (idx + 1) + ' اكتبه كده: الصنف، الكمية، سعر الوحدة، القسم (اختياري) — مثال: أرز، 2، 35، بقوليات وحبوب.');
+      }
+      var qty = parts.length >= 2 ? u4Num(parts[1], 'كمية «' + parts[0] + '»', 0.01, 100000) : 1;
+      var unitPrice = null;
+      if (parts.length >= 3 && parts[2] !== '-' && parts[2] !== '') {
+        unitPrice = u4Num(parts[2], 'سعر وحدة «' + parts[0] + '»', 0, 10000000);
+      }
+      var category = parts.length === 4 ? parts[3].slice(0, 40) : 'من غير قسم';
+      return {
+        name: parts[0].slice(0, 100), qty: qty, unitPrice: unitPrice,
+        category: category, lineTotal: unitPrice == null ? null : qty * unitPrice
+      };
+    });
+    var pricedTotal = items.reduce(function (s, x) { return s + (x.lineTotal || 0); }, 0);
+    var unpricedCount = items.filter(function (x) { return x.unitPrice == null; }).length;
+    var byCategory = {};
+    items.forEach(function (x) {
+      if (!byCategory[x.category]) byCategory[x.category] = { category: x.category, items: 0, total: 0 };
+      byCategory[x.category].items++;
+      byCategory[x.category].total += x.lineTotal || 0;
+    });
+    var csvLines = [['الصنف', 'الكمية', 'سعر الوحدة', 'الإجمالي', 'القسم'].map(csvCell).join(',')];
+    items.forEach(function (x) {
+      csvLines.push([x.name, x.qty, x.unitPrice == null ? '' : x.unitPrice,
+        x.lineTotal == null ? '' : x.lineTotal, x.category].map(csvCell).join(','));
+    });
+    return {
+      budget: budget, items: items, pricedTotal: pricedTotal,
+      unpricedCount: unpricedCount,
+      categories: Object.keys(byCategory).map(function (k) { return byCategory[k]; }),
+      remaining: budget > 0 ? budget - pricedTotal : null,
+      overBudget: budget > 0 && pricedTotal > budget,
+      csv: csvLines.join('\n')
+    };
+  }
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -3138,6 +3629,288 @@ function statisticsCalc(text) {
     return { text: lines.join('\n'),
       note: 'نسب المخبوزات مرجعها الدقيق دايمًا — امتصاص الدقيق للمية بيختلف بنوعه، فزوّد المية بالتدريج وراقب قوام العجين.' };
   } },
+{ id: 'ramadan-countdown-manual', cat: 'util', name: 'عدّاد تنازلي لتاريخ تدخله بنفسك',
+  desc: 'عدّ تنازلي بالأيام والأسابيع لتاريخ تكتبه انت بنفسك (زي بداية رمضان حسب مصدرك) — الأداة مش بتخترع أي تاريخ ديني.',
+  keywords: 'ramadan countdown manual date days عد تنازلي رمضان تاريخ يدوي ايام باقي',
+  fields: [F('targetDate', 'التاريخ اللي عايز تعدّ له (من مصدرك انت)', 'date', {}),
+    F('label', 'اسم المناسبة (اختياري)', 'text', { placeholder: 'مثال: بداية رمضان حسب تقويم بلدي' })],
+  run: function (v) {
+    var r = ramadanCountdownManualCalc(v);
+    var head = r.status === 'future'
+      ? 'باقي ' + fmt(r.diffDays, 0) + ' يوم على «' + r.label + '» (' + r.targetIso + '، ' + r.targetWeekday + ')' +
+        (r.weeks > 0 ? ' — يعني ' + fmt(r.weeks, 0) + ' أسبوع و' + fmt(r.extraDays, 0) + ' يوم' : '')
+      : r.status === 'today'
+        ? 'النهارده (' + r.todayIso + ') هو نفس التاريخ اللي كتبته لـ«' + r.label + '».'
+        : 'التاريخ اللي كتبته لـ«' + r.label + '» (' + r.targetIso + ') عدّى من ' + fmt(-r.diffDays, 0) + ' يوم.';
+    return { text: head + '\nاليوم: ' + r.todayIso + ' — التاريخ المستهدف من إدخالك اليدوي: ' + r.targetIso,
+      note: U5_RELIGIOUS_NOTE };
+  } },
+{ id: 'imsakia-template-manual', cat: 'util', name: 'قالب إمساكية بمواقيت يدوية',
+  desc: 'جدول إمساكية منظم قابل للنسخ والتحميل، بمواقيت صلاة تكتبها انت بنفسك لكل يوم أو سطر واحد يتكرر — الأداة مش بتحسب مواقيت ولا بتخترع تواريخ.',
+  keywords: 'imsakia template manual prayer times ramadan timetable إمساكية مواقيت صلاة رمضان جدول يدوي فجر مغرب',
+  fields: [F('startDate', 'تاريخ بداية الجدول (من مصدرك انت)', 'date', {}),
+    F('days', 'عدد أيام الجدول (1–31)', 'number', { min: 1, max: 31, hint: 'عدّله حسب مصدرك — الأداة مش بتحدد طول الشهر' }),
+    F('city', 'المدينة أو المكان (اختياري)', 'text', { placeholder: 'مثال: الزقازيق' }),
+    F('times', 'المواقيت اليدوية — كل سطر: فجر، شروق، ظهر، عصر، مغرب، عشاء (سطر واحد يتكرر، أو سطر لكل يوم)', 'textarea',
+      { wide: true, rows: 6, placeholder: 'صيغة السطر: HH:MM، HH:MM، HH:MM، HH:MM، HH:MM، HH:MM — اكتب مواقيت مدينتك من مصدرك المحلي' })],
+  run: function (v) {
+    var r = imsakiaTemplateManualCalc(v);
+    var lines = ['إمساكية يدوية' + (r.city ? ' — ' + r.city : '') + ' — من ' + r.startIso + ' لمدة ' + fmt(r.days, 0) + ' يوم',
+      'كل المواقيت والتواريخ من إدخال المستخدم اليدوي.',
+      'اليوم | التاريخ | فجر | شروق | ظهر | عصر | مغرب | عشاء | مدة الصيام من مواقيتك',
+      '------------------------'];
+    r.entries.forEach(function (e) {
+      lines.push(e.day + ' | ' + e.iso + ' (' + e.weekday + ') | ' + e.fajr + ' | ' + e.sunrise + ' | ' +
+        e.dhuhr + ' | ' + e.asr + ' | ' + e.maghrib + ' | ' + e.isha + ' | ' +
+        fmt(Math.floor(e.fastingMinutes / 60), 0) + ' ساعة و' + fmt(e.fastingMinutes % 60, 0) + ' دقيقة');
+    });
+    if (r.repeatedSameTimes) {
+      lines.push('------------------------');
+      lines.push('ملحوظة: كتبت سطر مواقيت واحد فاتكرر زي ما هو كل الأيام — المواقيت الحقيقية بتتغير من يوم ليوم، فالأدق تكتب سطر لكل يوم من مصدرك.');
+    }
+    return { text: lines.join('\n'), filename: 'imsakia-manual.csv', mime: 'text/csv',
+      note: U5_RELIGIOUS_NOTE + ' الملف اللي بيتحمل CSV من نفس مواقيتك اليدوية.' };
+  } },
+{ id: 'fitr-zakat-manual-calculator', cat: 'util', name: 'حاسبة زكاة الفطر بقيمة يدوية',
+  desc: 'اضرب عدد الأفراد في قيمة للفرد تكتبها انت بنفسك من مصدرك المحلي، مع زيادة اختيارية — الأداة مش بتحدد القيمة ولا الحكم.',
+  keywords: 'fitr zakat manual calculator per person زكاة الفطر قيمة يدوية عدد افراد حساب',
+  fields: [F('people', 'عدد الأفراد', 'number', { min: 1, max: 1000 }),
+    F('valuePerPerson', 'قيمة الفرد (من مصدرك المحلي الموثوق)', 'number', { step: 'any', hint: 'الأداة مش بتقترح قيمة — اكتبها انت' }),
+    F('extra', 'زيادة اختيارية من عندك', 'number', { step: 'any', value: 0 }),
+    F('currency', 'العملة', 'text', { value: 'جنيه' })],
+  run: function (v) {
+    var r = fitrZakatManualCalc(v);
+    var lines = [fmt(r.people, 0) + ' فرد × ' + fmt(r.valuePerPerson) + ' ' + r.currency + ' (قيمة يدوية منك) = ' + fmt(r.base) + ' ' + r.currency];
+    if (r.extra > 0) lines.push('زيادة اختيارية منك: ' + fmt(r.extra) + ' ' + r.currency);
+    lines.push('الإجمالي: ' + fmt(r.total) + ' ' + r.currency);
+    return { text: lines.join('\n'), note: U5_RELIGIOUS_NOTE };
+  } },
+{ id: 'sadaqah-budget-planner', cat: 'util', name: 'مخطط ميزانية الصدقة',
+  desc: 'خطط صدقتك الشهرية كنسبة من دخلك أو مبلغ ثابت، مع توزيعها على بنود بنسب تكتبها انت وهدف إجمالي اختياري.',
+  keywords: 'sadaqah charity budget planner monthly percent صدقة ميزانية تخطيط نسبة دخل توزيع هدف',
+  fields: [F('monthlyIncome', 'الدخل الشهري', 'number', { step: 'any' }),
+    F('percent', 'نسبة الصدقة من الدخل % (أو سيبها واكتب مبلغ ثابت)', 'number', { step: 'any', value: 0 }),
+    F('fixedAmount', 'مبلغ شهري ثابت (اختياري — بيتلغي النسبة لو كتبته)', 'number', { step: 'any', value: 0 }),
+    F('months', 'عدد شهور الخطة', 'number', { value: 12, min: 1, max: 120 }),
+    F('goalAmount', 'هدف إجمالي عايز توصله (اختياري)', 'number', { step: 'any', value: 0 }),
+    F('allocations', 'توزيع الصدقة (اختياري — كل سطر: البند، النسبة % والمجموع 100)', 'textarea',
+      { wide: true, rows: 4, placeholder: 'مثال للصيغة:\nأسر محتاجة، 50\nأيتام، 30\nمسجد أو مشروع خيري، 20' })],
+  run: function (v) {
+    var r = sadaqahBudgetPlannerCalc(v);
+    var lines = ['صدقتك الشهرية المخططة: ' + fmt(r.monthly) + ' (' + fmt(r.percentOfIncome, 1) + '% من دخلك ' + fmt(r.monthlyIncome) + ')',
+      'الباقي من الدخل بعدها: ' + fmt(r.remainingIncome),
+      'إجمالي ' + fmt(r.months, 0) + ' شهر: ' + fmt(r.totalPlan) + ' — وفي السنة: ' + fmt(r.yearly)];
+    if (r.allocations.length) {
+      lines.push('------------------------');
+      lines.push('التوزيع الشهري حسب نسبك:');
+      r.allocations.forEach(function (a) {
+        lines.push('• ' + a.name + ': ' + fmt(a.percent, 1) + '% = ' + fmt(a.amount));
+      });
+    }
+    if (r.monthsToGoal != null) {
+      lines.push('------------------------');
+      lines.push('هدفك ' + fmt(r.goalAmount) + ' هيتحقق بعد حوالي ' + fmt(r.monthsToGoal, 0) + ' شهر بالمعدل ده.');
+    }
+    return { text: lines.join('\n'),
+      note: 'دي خطة ميزانية حسابية بس على أرقامك انت — مش تحديد لمبلغ أو حكم شرعي. ' + U5_RELIGIOUS_NOTE };
+  } },
+{ id: 'household-chores-schedule', cat: 'util', name: 'جدول مهام البيت بالتناوب',
+  desc: 'وزّع مهام البيت على أفراد الأسرة بالتناوب طول الأسبوع، من قائمة أمثلة جاهزة قابلة للتعديل أو مهامك انت، قابل للنسخ والتحميل.',
+  keywords: 'household chores schedule rotation family tasks جدول مهام بيت تناوب اسرة تنضيف توزيع',
+  fields: [F('people', 'أسماء أفراد البيت (افصل بفاصلة أو سطر)', 'textarea',
+      { wide: true, rows: 3, placeholder: 'مثال:\nمحمود\nأم زكريا' }),
+    SEL('preset', 'قائمة المهام الجاهزة (أمثلة قابلة للتعديل)', [
+      OPT('basic', 'أساسية (6 مهام)'), OPT('full', 'شاملة (10 مهام)'),
+      OPT('none', 'من غير جاهز — مهامي أنا بس')], 'basic'),
+    F('customChores', 'مهامك الإضافية (اختياري — كل سطر: المهمة، كام مرة في الأسبوع)', 'textarea',
+      { wide: true, rows: 4, placeholder: 'مثال للصيغة:\nسقي الزرع، 3\nتنضيف البلكونة، 1' }),
+    F('weeks', 'عدد الأسابيع اللي الجدول يغطيها (نفس التناوب بيتكرر)', 'number', { value: 1, min: 1, max: 8 })],
+  run: function (v) {
+    var r = householdChoresScheduleCalc(v);
+    var lines = ['جدول مهام البيت — ' + fmt(r.totalTasksPerWeek, 0) + ' مهمة في الأسبوع على ' +
+      fmt(r.people.length, 0) + ' فرد بالتناوب' + (r.weeks > 1 ? ' (بيتكرر ' + fmt(r.weeks, 0) + ' أسابيع)' : ''),
+      'القوائم الجاهزة أمثلة قابلة للتعديل — عدّلها على بيتك.', '------------------------'];
+    r.schedule.forEach(function (d) {
+      lines.push(d.day + ':');
+      if (!d.tasks.length) lines.push('  • يوم هادي — مفيش مهام مجدولة');
+      d.tasks.forEach(function (t) { lines.push('  • ' + t.chore + ' — ' + t.person); });
+    });
+    lines.push('------------------------');
+    lines.push('نصيب كل فرد في الأسبوع: ' + r.people.map(function (p) {
+      return p + ' × ' + r.counts[p];
+    }).join('، '));
+    return { text: lines.join('\n'), filename: 'household-chores.txt', mime: 'text/plain',
+      note: 'التناوب حسابي بالترتيب — بدّل بين الأفراد حسب ظروف كل واحد وسنه وقدرته، وعدّل القائمة الجاهزة على احتياج بيتك.' };
+  } },
+{ id: 'newborn-checklist-template', cat: 'util', name: 'قائمة تجهيزات المولود الجديد',
+  desc: 'قائمة تجهيزات مولود منظمة بالأقسام قابلة للنسخ والتحميل، اختر الأقسام اللي تناسبك وزوّد بنودك — البنود أمثلة قابلة للتعديل.',
+  keywords: 'newborn checklist template baby essentials قائمة مولود تجهيزات رضيع بيبي مستلزمات',
+  fields: [F('clothing', 'قسم الملابس', 'checkbox', { value: true }),
+    F('feeding', 'قسم الرضاعة والتغذية', 'checkbox', { value: true }),
+    F('sleep', 'قسم النوم', 'checkbox', { value: true }),
+    F('hygiene', 'قسم النضافة والعناية', 'checkbox', { value: true }),
+    F('documents', 'قسم الأوراق والمشاوير', 'checkbox', { value: true }),
+    F('extraItems', 'بنودك الإضافية (اختياري — كل بند في سطر)', 'textarea',
+      { wide: true, rows: 4, placeholder: 'اكتب أي بند خاص بيك، كل بند في سطر' })],
+  run: function (v) {
+    var r = newbornChecklistCalc(v);
+    var lines = ['قائمة تجهيزات المولود — ' + fmt(r.totalItems, 0) + ' بند (أمثلة قابلة للتعديل على ظروفك والجو)',
+      '------------------------'];
+    r.sections.forEach(function (s) {
+      lines.push(s.label + ':');
+      s.items.forEach(function (item) { lines.push('  ☐ ' + item); });
+    });
+    return { text: lines.join('\n'), filename: 'newborn-checklist.txt', mime: 'text/plain',
+      note: 'دي قائمة تنظيمية بأمثلة عامة قابلة للتعديل، مش إرشاد طبي — أي حاجة تخص صحة المولود أو الرضاعة أو الأدوية اسأل طبيب الأطفال.' };
+  } },
+{ id: 'travel-packing-checklist', cat: 'util', name: 'قائمة تجهيز شنطة السفر',
+  desc: 'قائمة شنطة سفر بكميات ملابس محسوبة على عدد الأيام ونوع الرحلة، قابلة للنسخ والتحميل — البنود أمثلة قابلة للتعديل.',
+  keywords: 'travel packing checklist suitcase trip شنطة سفر تجهيز قائمة ملابس رحلة حقيبة',
+  fields: [F('days', 'عدد أيام السفر', 'number', { value: 4, min: 1, max: 90 }),
+    F('travelers', 'عدد المسافرين', 'number', { value: 1, min: 1, max: 20 }),
+    SEL('tripType', 'نوع الرحلة', [
+      OPT('general', 'سفر عام'), OPT('beach', 'بحر ومصيف'),
+      OPT('business', 'شغل ومؤتمرات'), OPT('family', 'عائلي مع أطفال')], 'general'),
+    F('extraItems', 'بنودك الإضافية (اختياري — كل بند في سطر)', 'textarea',
+      { wide: true, rows: 4, placeholder: 'اكتب أي بند خاص برحلتك، كل بند في سطر' })],
+  run: function (v) {
+    var r = travelPackingChecklistCalc(v);
+    var lines = ['قائمة شنطة السفر — ' + r.tripLabel + '، ' + fmt(r.days, 0) + ' يوم، ' +
+      fmt(r.travelers, 0) + ' مسافر — ' + fmt(r.totalItems, 0) + ' بند (أمثلة قابلة للتعديل)',
+      '------------------------'];
+    r.sections.forEach(function (s) {
+      lines.push(s.label + ':');
+      s.items.forEach(function (item) { lines.push('  ☐ ' + item); });
+    });
+    return { text: lines.join('\n'), filename: 'travel-packing-checklist.txt', mime: 'text/plain',
+      note: 'كميات الملابس تقدير تنظيمي على عدد الأيام — عدّلها على جو وجهتك وإمكانية الغسيل هناك، وراجع قواعد شركة الطيران في السوائل والوزن.' };
+  } },
+{ id: 'school-supplies-checklist', cat: 'util', name: 'قائمة مستلزمات المدرسة',
+  desc: 'مستلزمات مدرسية حسب المرحلة وعدد الطلاب بكميات إجمالية وميزانية اختيارية منك، قابلة للنسخ والتحميل — البنود أمثلة قابلة للتعديل.',
+  keywords: 'school supplies checklist stationery students مستلزمات مدرسة ادوات كراسات اقلام شنطة طلاب',
+  fields: [SEL('stage', 'المرحلة الدراسية', [
+      OPT('primary', 'ابتدائي'), OPT('prep', 'إعدادي'), OPT('secondary', 'ثانوي')], 'primary'),
+    F('students', 'عدد الطلاب', 'number', { value: 1, min: 1, max: 50 }),
+    F('budgetPerStudent', 'ميزانية تقديرية للطالب (اختياري — منك انت، الأداة مش بتسعّر)', 'number', { step: 'any', value: 0 }),
+    F('extraItems', 'بنودك الإضافية (اختياري — كل سطر: البند، الكمية للطالب)', 'textarea',
+      { wide: true, rows: 4, placeholder: 'مثال للصيغة:\nكراسة رسم، 2\nعلبة ألوان مية، 1' })],
+  run: function (v) {
+    var r = schoolSuppliesChecklistCalc(v);
+    var lines = ['مستلزمات ' + r.stageLabel + ' — ' + fmt(r.students, 0) + ' طالب — إجمالي ' +
+      fmt(r.totalPieces, 0) + ' قطعة (أمثلة قابلة للتعديل على طلبات مدرستك)',
+      '------------------------'];
+    r.items.forEach(function (item) {
+      lines.push('☐ ' + item.name + ' — للطالب × ' + fmt(item.perStudent, 0) +
+        (r.students > 1 ? ' — الإجمالي × ' + fmt(item.total, 0) : ''));
+    });
+    if (r.budgetTotal != null) {
+      lines.push('------------------------');
+      lines.push('ميزانيتك التقديرية: ' + fmt(r.budgetPerStudent) + ' للطالب × ' +
+        fmt(r.students, 0) + ' = ' + fmt(r.budgetTotal));
+    }
+    return { text: lines.join('\n'), filename: 'school-supplies-checklist.txt', mime: 'text/plain',
+      note: 'طلبات كل مدرسة بتختلف — راجع قائمة المدرسة الرسمية قبل الشراء، والأسعار والميزانية منك انت.' };
+  } },
+{ id: 'pocket-money-planner', cat: 'util', name: 'مخطط مصروف الأولاد',
+  desc: 'خطط مصروف الأولاد الأسبوعي أو الشهري مع نسبة ادخار وهدف ادخار لكل طفل وإجمالي الخطة والسنة.',
+  keywords: 'pocket money planner kids allowance saving مصروف اولاد اطفال ادخار اسبوعي شهري هدف',
+  fields: [F('amountPerChild', 'المصروف للطفل في المرة', 'number', { step: 'any' }),
+    SEL('period', 'المصروف كل', [OPT('weekly', 'أسبوع'), OPT('monthly', 'شهر')], 'weekly'),
+    F('children', 'عدد الأطفال', 'number', { value: 1, min: 1, max: 50 }),
+    F('periods', 'عدد المرات في الخطة', 'number', { value: 12, min: 1, max: 260 }),
+    F('savePercent', 'نسبة الادخار من المصروف %', 'number', { step: 'any', value: 20 }),
+    F('goalPerChild', 'هدف ادخار للطفل الواحد (اختياري)', 'number', { step: 'any', value: 0 })],
+  run: function (v) {
+    var r = pocketMoneyPlannerCalc(v);
+    var lines = ['مصروف الطفل: ' + fmt(r.amountPerChild) + ' كل ' + r.periodLabel +
+      ' — منها ادخار ' + fmt(r.savePerPeriod) + ' (' + fmt(r.savePercent, 1) + '%) ومصروف حر ' + fmt(r.spendPerPeriod),
+      'إجمالي كل ' + r.periodLabel + ' لـ' + fmt(r.children, 0) + ' طفل: ' + fmt(r.totalPerPeriodAllChildren),
+      'إجمالي الخطة (' + fmt(r.periods, 0) + ' مرة): ' + fmt(r.totalPlan) +
+      ' — ادخار الطفل الواحد فيها: ' + fmt(r.savedPerChildPlan),
+      'تقدير السنة الكاملة: ' + fmt(r.yearlyAllChildren)];
+    if (r.periodsToGoal != null) {
+      lines.push('هدف ادخار الطفل ' + fmt(r.goalPerChild) + ' هيتحقق بعد حوالي ' +
+        fmt(r.periodsToGoal, 0) + ' مرة بالمعدل ده.');
+    } else if (r.goalPerChild > 0) {
+      lines.push('عشان الهدف يتحقق لازم نسبة ادخار أكبر من صفر.');
+    }
+    return { text: lines.join('\n'),
+      note: 'المبلغ المناسب بيختلف بالسن والأسعار حوالين الطفل — اتفق معاه على قاعدة واضحة للادخار والمصروف وخلي الهدف حاجة هو مختارها.' };
+  } },
+{ id: 'car-ownership-cost-calculator', cat: 'util', name: 'حاسبة تكلفة امتلاك عربية',
+  desc: 'التكلفة الحقيقية لامتلاك عربيتك: فرق سعر الشراء والبيع زائد البنزين والصيانة والتأمين والترخيص — بالسنة والشهر والكيلومتر.',
+  keywords: 'car ownership cost calculator total depreciation fuel maintenance تكلفة امتلاك عربية سيارة بنزين صيانة تأمين اهلاك',
+  fields: [F('purchasePrice', 'سعر شراء العربية', 'number', { step: 'any' }),
+    F('years', 'عدد سنين الاستخدام', 'number', { step: 'any', value: 5 }),
+    F('resaleValue', 'قيمة البيع المتوقعة بعد المدة (اختياري)', 'number', { step: 'any', value: 0 }),
+    F('fuelMonthly', 'بنزين / شحن شهريًا', 'number', { step: 'any', value: 0 }),
+    F('maintenanceYearly', 'صيانة وكاوتش سنويًا', 'number', { step: 'any', value: 0 }),
+    F('insuranceYearly', 'تأمين سنويًا', 'number', { step: 'any', value: 0 }),
+    F('registrationYearly', 'ترخيص وضرائب ورسوم سنويًا', 'number', { step: 'any', value: 0 }),
+    F('parkingMonthly', 'جراج / ركن شهريًا', 'number', { step: 'any', value: 0 }),
+    F('otherMonthly', 'مصاريف شهرية أخرى (غسيل، مخالفات متوقعة...)', 'number', { step: 'any', value: 0 }),
+    F('kmPerYear', 'كيلومتراتك في السنة (اختياري — لحساب تكلفة الكيلومتر)', 'number', { step: 'any', value: 0 })],
+  run: function (v) {
+    var r = carOwnershipCostCalc(v);
+    var lines = ['فرق الشراء والبيع (الإهلاك): ' + fmt(r.depreciation) +
+      ' على ' + fmt(r.years, 1) + ' سنة — يعني ' + fmt(r.depreciationPerYear) + ' في السنة',
+      'مصاريف التشغيل: ' + fmt(r.runningYearly) + ' في السنة (' + fmt(r.runningMonthly) + ' في الشهر)',
+      '------------------------',
+      'التكلفة الكلية للامتلاك: ' + fmt(r.totalCost),
+      'يعني: ' + fmt(r.costPerYear) + ' في السنة — ' + fmt(r.costPerMonth) + ' في الشهر'];
+    if (r.costPerKm != null) lines.push('وتكلفة الكيلومتر الواحد: حوالي ' + fmt(r.costPerKm));
+    return { text: lines.join('\n'),
+      note: 'كل الأرقام من تقديرك انت — قيمة البيع والصيانة المفاجئة وأسعار البنزين بتتغير، فزوّد هامش أمان وانت بتقارن بين عربية والتانية.' };
+  } },
+{ id: 'home-maintenance-planner', cat: 'util', name: 'مخطط صيانة البيت الدورية',
+  desc: 'جدول صيانة بيت بمواعيد استحقاق محسوبة من تكرار كل مهمة، من أمثلة جاهزة قابلة للتعديل أو مهامك بآخر مرة اتعملت، قابل للنسخ والتحميل.',
+  keywords: 'home maintenance planner schedule tasks reminder صيانة بيت دورية جدول مهام تكييف فلاتر مواعيد',
+  fields: [F('startDate', 'تاريخ بداية الخطة (سيبه فاضي لليوم)', 'date', {}),
+    F('horizonMonths', 'مدة الخطة بالشهور', 'number', { value: 12, min: 1, max: 36 }),
+    F('includePreset', 'ضمّن أمثلة مهام جاهزة (قابلة للتعديل)', 'checkbox', { value: true }),
+    F('customTasks', 'مهامك الإضافية (اختياري — كل سطر: المهمة، كل كام شهر، واختياريًا آخر مرة YYYY-MM-DD)', 'textarea',
+      { wide: true, rows: 4, placeholder: 'مثال للصيغة:\nتنضيف خزان المية، 6\nمراجعة السخان، 12، 2026-01-15' })],
+  run: function (v) {
+    var r = homeMaintenancePlannerCalc(v);
+    var lines = ['خطة صيانة البيت من ' + r.startIso + ' لحد ' + r.horizonEndIso +
+      ' (' + fmt(r.horizonMonths, 0) + ' شهر) — ' + fmt(r.occurrences.length, 0) + ' استحقاق',
+      'المهام الجاهزة أمثلة قابلة للتعديل على بيتك وأجهزتك.', '------------------------'];
+    if (!r.occurrences.length) lines.push('مفيش استحقاقات جوه مدة الخطة دي — زوّد المدة أو قلّل تكرار المهام.');
+    r.occurrences.forEach(function (o) {
+      lines.push((o.overdueAtStart ? '⚠ متأخرة من ' : '') + o.dueIso + ' (' + o.weekday + '): ' +
+        o.name + ' — كل ' + fmt(o.everyMonths, 0) + ' شهر');
+    });
+    return { text: lines.join('\n'), filename: 'home-maintenance-plan.txt', mime: 'text/plain',
+      note: 'فترات الصيانة الصح بتختلف بالموديل والاستخدام — راجع كتيب كل جهاز، والمهام اللي فيها كهرباء أو غاز خليها لفني مختص.' };
+  } },
+{ id: 'grocery-list-budget-planner', cat: 'util', name: 'قائمة مشتريات بميزانية',
+  desc: 'قائمة بقالة بأسعار تكتبها انت، بإجمالي ومجاميع أقسام وباقي الميزانية، قابلة للنسخ والتحميل CSV.',
+  keywords: 'grocery list budget planner shopping prices قائمة مشتريات بقالة ميزانية اسعار سوبر ماركت طلبات',
+  fields: [F('budget', 'ميزانيتك (اختياري — 0 لو من غير ميزانية)', 'number', { step: 'any', value: 0 }),
+    F('items', 'الأصناف — كل سطر: الصنف، الكمية، سعر الوحدة، القسم (اختياري)', 'textarea',
+      { wide: true, rows: 8, placeholder: 'مثال للصيغة:\nأرز، 2، 35، حبوب وبقوليات\nلبن، 3، 40، ألبان\nبيض، 1، -، ألبان' })],
+  run: function (v) {
+    var r = groceryListBudgetCalc(v);
+    var lines = ['قائمة مشتريات — ' + fmt(r.items.length, 0) + ' صنف', '------------------------'];
+    r.items.forEach(function (x) {
+      lines.push('☐ ' + x.name + ' × ' + fmt(x.qty) +
+        (x.unitPrice == null ? ' — من غير سعر' : ' × ' + fmt(x.unitPrice) + ' = ' + fmt(x.lineTotal)) +
+        ' (' + x.category + ')');
+    });
+    lines.push('------------------------');
+    r.categories.forEach(function (c) {
+      lines.push(c.category + ': ' + fmt(c.items, 0) + ' صنف — ' + fmt(c.total));
+    });
+    lines.push('إجمالي المسعّر: ' + fmt(r.pricedTotal) +
+      (r.unpricedCount ? ' — ولسه ' + fmt(r.unpricedCount, 0) + ' صنف من غير سعر' : ''));
+    if (r.remaining != null) {
+      lines.push(r.overBudget
+        ? 'عدّيت ميزانيتك ' + fmt(r.budget) + ' بمقدار ' + fmt(-r.remaining)
+        : 'باقي من ميزانيتك ' + fmt(r.budget) + ': ' + fmt(r.remaining));
+    }
+    return { text: lines.join('\n'), filename: 'grocery-list.csv', mime: 'text/csv',
+      note: 'الأسعار منك انت وبتتغير من مكان لمكان — حدّثها من آخر فاتورة عشان الميزانية تطلع واقعية.' };
+  } },
     /*__MORE_TOOLS__*/
   ];
 
@@ -3146,6 +3919,7 @@ function statisticsCalc(text) {
 , loanAmortization, savingsGoalCalc, shapeGeometryCalc, triangleSolve, manualCurrencyConvert, zakatCalc, parseDuration, timeDurationCalc, diceCoinRoll, screenPpiCalc, clothingShoeConvert, dateAddSubtract, rentVsBuyCalc, barcodeCode39
 , hijriAgeCalc, countdownToDate, seededRandomGenerate, restaurantBillSplit, multiStopFuelTrip, coordinatesDistance, coordinatesConvert, meetingTimePlanner, dateInfoExplorer, recipeScale, paintTileCalc, statisticsCalc
 , electricityTierBillCalc, travelBudgetCalc, sharedHousingSplitCalc, vehicleSpeedConsumptionCalc, petAgeCalc, carMaintenanceCalc, screenSizeCalc, mapLinksCalc, ovenTempTimeCalc, workShiftScheduleCalc, airConditionerCostCalc, bakersPercentageCalc
+, ramadanCountdownManualCalc, imsakiaTemplateManualCalc, fitrZakatManualCalc, sadaqahBudgetPlannerCalc, householdChoresScheduleCalc, newbornChecklistCalc, travelPackingChecklistCalc, schoolSuppliesChecklistCalc, pocketMoneyPlannerCalc, carOwnershipCostCalc, homeMaintenancePlannerCalc, groceryListBudgetCalc
     /*__MORE_LOGIC_EXPORT__*/
   } };
 });

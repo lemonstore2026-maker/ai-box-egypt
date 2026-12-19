@@ -1702,6 +1702,456 @@
     return { text: lines.join('\n'), count: items.length,
       maxLevel: Math.max.apply(null, items.map(function (i) { return i.level; })) };
   }
+  /* ---- text tools (batch 500) ---- */
+  function tx5Words(s) {
+    return String(s).match(/[\p{L}\p{N}]+(?:['’\-][\p{L}\p{N}]+)*/gu) || [];
+  }
+  function tx5Round1(x) { return Math.round(x * 10) / 10; }
+
+  /* 1. Reading speed from a manually timed read. */
+  function readingSpeedCalc(text, opts) {
+    opts = opts || {};
+    var s = txCapText(text);
+    var words = tx5Words(s).length;
+    if (!words) err('مفيش كلمات في النص ده — الصق النص اللي قرأته فعلًا.');
+    var minutes = num(opts.minutes == null || opts.minutes === '' ? 0 : opts.minutes, 'الدقائق');
+    var seconds = num(opts.seconds == null || opts.seconds === '' ? 0 : opts.seconds, 'الثواني');
+    if (minutes < 0 || minutes > 1440) err('الدقائق لازم تكون بين 0 و1440.');
+    if (seconds < 0 || seconds > 3599) err('الثواني لازم تكون بين 0 و3599.');
+    var total = minutes * 60 + seconds;
+    if (total < 5) err('الزمن قصير جدًا لحساب سرعة موثوقة — اقرأ 5 ثوانٍ على الأقل وسجّل الزمن.');
+    if (total > 86400) err('الزمن أكبر من يوم كامل — راجع الدقائق والثواني.');
+    var wpm = words / (total / 60);
+    var level = wpm < 150 ? 'هادية (قراءة متأنية أو نص صعب)'
+      : wpm < 220 ? 'متوسطة (قراءة عادية للفهم)'
+      : wpm < 320 ? 'سريعة (قراءة نشيطة)'
+      : 'سريعة جدًا (مسح/تصفح سريع غالبًا، راجع مستوى الفهم)';
+    return { words: words, chars: graphemes(s).length, seconds: total,
+      wpm: Math.round(wpm), wordsPerSecond: tx5Round1(words / total),
+      minutesPer1000Words: tx5Round1(1000 / wpm), level: level };
+  }
+
+  /* 2. Arabic readability — disclosed heuristic estimate, not a standard. */
+  function arabicReadabilityEstimate(text) {
+    var s = txCapText(text);
+    var words = tx5Words(s);
+    if (words.length < 20) err('النص قصير جدًا للتقدير — محتاج 20 كلمة على الأقل، وكل ما النص يطول التقدير يبقى أصدق.');
+    var sentences = s.split(/[.!؟?…\n]+/).filter(function (x) { return tx5Words(x).length; }).length || 1;
+    var letters = words.reduce(function (a, w) { return a + graphemes(w).length; }, 0);
+    var longWords = words.filter(function (w) { return graphemes(w).length >= 7; }).length;
+    var avgSentence = words.length / sentences;
+    var avgWord = letters / words.length;
+    var longPct = (longWords / words.length) * 100;
+    /* Heuristic: longer sentences/words and more long words = harder. */
+    var score = 100 - (avgSentence - 10) * 2.2 - (avgWord - 4.5) * 9 - longPct * 0.7;
+    score = Math.max(0, Math.min(100, Math.round(score)));
+    var level = score >= 80 ? 'سهل جدًا — مناسب لجمهور عام وأطفال أكبر سنًا'
+      : score >= 65 ? 'سهل — مناسب لمعظم القراء'
+      : score >= 50 ? 'متوسط — يحتاج قارئًا منتبهًا'
+      : score >= 35 ? 'صعب نسبيًا — نص متخصص أو أكاديمي'
+      : 'صعب — جمل طويلة وكلمات ثقيلة، فكّر في التبسيط';
+    return { words: words.length, sentences: sentences,
+      avgWordsPerSentence: tx5Round1(avgSentence), avgLettersPerWord: tx5Round1(avgWord),
+      longWords: longWords, longWordsPct: tx5Round1(longPct), score: score, level: level };
+  }
+
+  /* 3. Keyword clustering by token similarity (greedy, representative-based). */
+  function tx5NormKeyword(k) {
+    var norm = String(k).toLowerCase().replace(/[\u064B-\u0652\u0640]/g, '')
+      .replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+    /* Light Arabic stemming for matching: drop ال التعريف and plural ات. */
+    return norm.split(' ').map(function (tok) {
+      var t = tok;
+      if (t.length >= 5 && t.indexOf('ال') === 0) t = t.slice(2);
+      if (t.length >= 5 && /ات$/.test(t)) t = t.slice(0, -2);
+      return t;
+    }).join(' ');
+  }
+  function keywordCluster(text, opts) {
+    opts = opts || {};
+    var s = capText(text, 'الكلمات المفتاحية', 100000);
+    var threshold = num(opts.threshold == null || opts.threshold === '' ? 0.5 : opts.threshold, 'درجة التشابه');
+    if (threshold < 0.2 || threshold > 0.95) err('درجة التشابه لازم تكون بين 0.2 و0.95 (المعتاد 0.4–0.6).');
+    var raw = s.split(/[\n,،;؛]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+    if (raw.length < 2) err('اكتب كلمتين مفتاحيتين على الأقل — كل واحدة في سطر أو مفصولة بفاصلة.');
+    if (raw.length > 500) err('الحد الأقصى 500 كلمة مفتاحية في المرة الواحدة.');
+    var seen = {}, items = [];
+    raw.forEach(function (k) {
+      var norm = tx5NormKeyword(k);
+      if (!norm || seen[norm]) return;
+      seen[norm] = 1;
+      items.push({ label: k, tokens: norm.split(' ') });
+    });
+    if (items.length < 2) err('بعد حذف التكرار فاضل أقل من كلمتين — ضيف كلمات مختلفة.');
+    function similarity(a, b) {
+      var setB = {}; b.forEach(function (t) { setB[t] = 1; });
+      var inter = a.filter(function (t) { return setB[t]; }).length;
+      var union = a.length + b.length - inter;
+      var jaccard = union ? inter / union : 0;
+      var containment = inter / Math.min(a.length, b.length);
+      return Math.max(jaccard, containment * 0.9);
+    }
+    var clusters = [];
+    items.forEach(function (item) {
+      var best = null, bestScore = 0;
+      clusters.forEach(function (c) {
+        var sc = similarity(item.tokens, c.rep.tokens);
+        if (sc > bestScore) { bestScore = sc; best = c; }
+      });
+      if (best && bestScore >= threshold) best.items.push(item.label);
+      else clusters.push({ rep: item, items: [item.label] });
+    });
+    clusters.sort(function (a, b) { return b.items.length - a.items.length; });
+    return { total: items.length, duplicatesRemoved: raw.length - items.length,
+      clusterCount: clusters.length,
+      singletons: clusters.filter(function (c) { return c.items.length === 1; }).length,
+      threshold: threshold,
+      clusters: clusters.map(function (c) { return { label: c.rep.label, items: c.items }; }) };
+  }
+
+  /* 4. Email subject checker — length + spammy-word heuristics (estimate). */
+  var TX5_SPAM_WORDS = ['مجاني', 'مجانا', 'اربح', 'ربح', 'جائزة', 'عاجل', 'حصري', 'خصم', 'عرض خاص',
+    'اضغط هنا', 'اشتري الآن', 'لفترة محدودة', 'مضمون', 'كسب', 'هدية', 'free', 'winner', 'win',
+    'prize', 'urgent', 'guaranteed', 'click here', 'buy now', 'limited time', 'cash', 'bonus',
+    'offer', 'discount', 'cheap', 'risk-free', 'act now', 'congratulations'];
+  function emailSubjectCheck(subject) {
+    var s = needText(subject, 'عنوان الإيميل').trim();
+    if (s.length > 500) err('العنوان طويل جدًا — الحد الأقصى 500 حرف للفحص.');
+    var chars = graphemes(s).length;
+    var words = tx5Words(s).length;
+    var lower = s.toLowerCase();
+    var spam = TX5_SPAM_WORDS.filter(function (w) { return lower.indexOf(w) >= 0; });
+    var latin = s.replace(/[^A-Za-z]/g, '');
+    var capsRatio = latin.length >= 4
+      ? Math.round((latin.replace(/[^A-Z]/g, '').length / latin.length) * 100) : 0;
+    var exclamations = (s.match(/!/g) || []).length;
+    var questions = (s.match(/[؟?]/g) || []).length;
+    var emojis = (s.match(/\p{Extended_Pictographic}/gu) || []).length;
+    var issues = [], score = 100;
+    if (chars > 60) { issues.push('العنوان طويل (' + chars + ' حرف) — أغلب صناديق البريد والموبايل بتقص بعد حوالي 40–60 حرف، فالمهم يبقى في الأول.'); score -= chars > 90 ? 25 : 12; }
+    else if (chars < 10) { issues.push('العنوان قصير جدًا (' + chars + ' حرف) — ممكن يبان غامض أو مزعج.'); score -= 10; }
+    if (spam.length) { issues.push('كلمات ممكن تثير فلاتر الإزعاج: ' + spam.join('، ') + '.'); score -= Math.min(40, spam.length * 12); }
+    if (capsRatio >= 60) { issues.push('أغلب الحروف اللاتينية كبيرة (' + capsRatio + '%) — ده بيبان كصراخ وبيزوّد احتمال الإزعاج.'); score -= 15; }
+    if (exclamations > 1) { issues.push('علامات تعجب كتير (' + exclamations + ') — واحدة تكفي.'); score -= 10; }
+    if (questions > 1) { issues.push('علامات استفهام كتير (' + questions + ').'); score -= 5; }
+    if (emojis > 2) { issues.push('إيموجي كتير (' + emojis + ') — واحد أو اتنين بالكتير.'); score -= 8; }
+    if (/\$\$|\b100%\b|!!!/.test(s)) { issues.push('رموز ترويجية صارخة ($$ أو 100% أو !!!).'); score -= 10; }
+    score = Math.max(0, score);
+    var verdict = score >= 85 ? 'عنوان سليم غالبًا'
+      : score >= 65 ? 'مقبول مع ملاحظات'
+      : score >= 45 ? 'محتاج تعديل قبل الإرسال'
+      : 'خطر إزعاج عالي — أعد صياغته';
+    return { chars: chars, words: words, spamWords: spam, capsRatio: capsRatio,
+      exclamations: exclamations, questions: questions, emojis: emojis,
+      score: score, verdict: verdict, issues: issues };
+  }
+
+  /* 5. SMS segments: GSM 03.38 (160/153) vs Unicode UCS-2 (70/67). */
+  var TX5_GSM_BASIC = '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞ\u001BÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà';
+  var TX5_GSM_EXT = '^{}\\[]~|€\f';
+  function smsSegmentCalc(text) {
+    var s = capText(text, 'نص الرسالة', 10000);
+    var basic = {}, ext = {}, i;
+    for (i = 0; i < TX5_GSM_BASIC.length; i++) basic[TX5_GSM_BASIC[i]] = 1;
+    for (i = 0; i < TX5_GSM_EXT.length; i++) ext[TX5_GSM_EXT[i]] = 1;
+    var gsm = true, units = 0, extCount = 0;
+    for (i = 0; i < s.length; i++) {
+      if (basic[s[i]]) units += 1;
+      else if (ext[s[i]]) { units += 2; extCount++; }
+      else { gsm = false; break; }
+    }
+    var encoding, single, concat;
+    if (gsm) { encoding = 'GSM-7'; single = 160; concat = 153; }
+    else { encoding = 'Unicode (UCS-2)'; units = s.length; single = 70; concat = 67; }
+    var segments = units <= single ? 1 : Math.ceil(units / concat);
+    var capacity = segments === 1 ? single : segments * concat;
+    return { encoding: encoding, chars: graphemes(s).length, units: units,
+      extChars: gsm ? extCount : 0, segments: segments,
+      perSegment: segments === 1 ? single : concat,
+      remainingInLast: capacity - units };
+  }
+
+  /* 6. WhatsApp formatting helper. */
+  function whatsappFormat(text, opts) {
+    opts = opts || {};
+    var s = txCapText(text);
+    var style = opts.style == null ? 'bold' : String(opts.style);
+    var list = opts.list == null ? 'none' : String(opts.list);
+    var markers = { none: '', bold: '*', italic: '_', strike: '~', 'bold-italic': '*_' };
+    if (style !== 'mono' && !(style in markers)) err('اختر تنسيق النص من القائمة.');
+    if (['none', 'bullets', 'numbered', 'quote'].indexOf(list) < 0) err('اختر شكل القائمة من القائمة.');
+    if (style === 'none' && list === 'none') err('اختر تنسيقًا واحدًا على الأقل (عريض/مائل/قائمة…) عشان يبقى فيه تغيير.');
+    var lines = tx4Lines(s);
+    var out, styled = 0;
+    if (style === 'mono') {
+      out = '```\n' + s.trim() + '\n```';
+      styled = 1;
+    } else {
+      var m = markers[style];
+      var close = style === 'bold-italic' ? '_*' : m;
+      var n = 0;
+      out = lines.map(function (line) {
+        var t = line.trim();
+        if (!t) return '';
+        var body = m ? m + t + close : t;
+        if (m) styled++;
+        if (list === 'bullets') return '- ' + body;
+        if (list === 'numbered') { n++; return n + '. ' + body; }
+        if (list === 'quote') return '> ' + body;
+        return body;
+      }).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    }
+    if (!out) err('النص بقى فاضي بعد التنسيق — راجع المدخل.');
+    return { text: out, style: style, list: list, styledLines: styled };
+  }
+
+  /* 7. Acronym generator (Arabic + Latin phrases, one per line). */
+  var TX5_STOP = { 'في': 1, 'من': 1, 'إلى': 1, 'الى': 1, 'على': 1, 'و': 1, 'أو': 1, 'او': 1,
+    'the': 1, 'of': 1, 'and': 1, 'for': 1, 'to': 1, 'in': 1, 'a': 1, 'an': 1 };
+  function acronymGenerate(text, opts) {
+    opts = opts || {};
+    var s = capText(text, 'العبارة', 10000);
+    var style = opts.style == null ? 'plain' : String(opts.style);
+    if (['plain', 'dotted', 'spaced'].indexOf(style) < 0) err('اختر شكل الاختصار من القائمة.');
+    var phrases = tx4Lines(s).map(function (l) { return l.trim(); }).filter(Boolean);
+    if (!phrases.length) err('اكتب عبارة واحدة على الأقل.');
+    if (phrases.length > 100) err('الحد الأقصى 100 عبارة في المرة الواحدة.');
+    var rows = [], skipped = 0;
+    phrases.forEach(function (phrase) {
+      var words = tx5Words(phrase).filter(function (w) {
+        return !(opts.skipStopwords && TX5_STOP[w.toLowerCase()]);
+      });
+      if (words.length < 2) { skipped++; return; }
+      var letters = words.map(function (w) {
+        var first = graphemes(w)[0] || '';
+        return /[A-Za-z]/.test(first) ? first.toUpperCase() : first;
+      });
+      var acronym = style === 'dotted' ? letters.join('.') + '.'
+        : style === 'spaced' ? letters.join(' ') : letters.join('');
+      rows.push({ phrase: phrase, acronym: acronym, words: words.length });
+    });
+    if (!rows.length) err('كل عبارة محتاجة كلمتين على الأقل عشان يطلع منها اختصار.');
+    return { rows: rows, count: rows.length, skipped: skipped, style: style,
+      text: rows.map(function (r) { return r.acronym + ' — ' + r.phrase; }).join('\n') };
+  }
+
+  /* 8. Arabic passphrase generator (secure random, entropy disclosed). */
+  var TX5_PASS_WORDS = ['قمر', 'نهر', 'جبل', 'بحر', 'نجم', 'شمس', 'ورد', 'نخل', 'رمل', 'مطر',
+    'ريح', 'سحاب', 'فجر', 'ليل', 'نور', 'باب', 'دار', 'طريق', 'جسر', 'برج', 'حصن', 'قصر',
+    'سوق', 'حقل', 'بستان', 'عين', 'قلب', 'روح', 'حلم', 'أمل', 'سلام', 'حب', 'فرح', 'قوة',
+    'حكمة', 'علم', 'كتاب', 'قلم', 'ورق', 'حبر', 'ذهب', 'فضة', 'لؤلؤ', 'مرجان', 'عنبر', 'مسك',
+    'زعفران', 'قهوة', 'تمر', 'زيتون', 'ليمون', 'برتقال', 'تفاح', 'عنب', 'رمان', 'تين', 'خوخ',
+    'حصان', 'صقر', 'نسر', 'غزال', 'أسد', 'ذئب', 'ثعلب', 'أرنب', 'سلحفاة', 'فراشة', 'نحلة', 'حمامة'];
+  function arabicPassphraseGenerate(opts) {
+    opts = opts || {};
+    var words = Math.round(num(opts.words == null || opts.words === '' ? 4 : opts.words, 'عدد الكلمات'));
+    var count = Math.round(num(opts.count == null || opts.count === '' ? 5 : opts.count, 'عدد الاقتراحات'));
+    var separator = opts.separator == null ? '-' : String(opts.separator);
+    if (words < 3 || words > 10) err('عدد الكلمات لازم يكون بين 3 و10 (4 فأكثر أقوى).');
+    if (count < 1 || count > 20) err('عدد الاقتراحات لازم يكون بين 1 و20.');
+    if (['-', '_', ' ', '.'].indexOf(separator) < 0) err('اختر الفاصل بين الكلمات من القائمة.');
+    var bank = TX5_PASS_WORDS, phrases = [], guard = 0;
+    while (phrases.length < count && guard++ < count * 50) {
+      var parts = [], used = {};
+      while (parts.length < words) {
+        var w = bank[secureRandomInt(bank.length)];
+        if (used[w]) continue;
+        used[w] = 1; parts.push(w);
+      }
+      var phrase = parts.join(separator);
+      if (opts.addNumber) phrase += separator + (10 + secureRandomInt(90));
+      if (phrases.indexOf(phrase) < 0) phrases.push(phrase);
+    }
+    var entropy = Math.round(words * (Math.log(bank.length) / Math.LN2) +
+      (opts.addNumber ? Math.log(90) / Math.LN2 : 0));
+    return { phrases: phrases, count: phrases.length, wordsPerPhrase: words,
+      bankSize: bank.length, entropyBits: entropy };
+  }
+
+  /* 9. Text <-> binary / hex (UTF-8 bytes). */
+  function textBinaryHexConvert(text, opts) {
+    opts = opts || {};
+    var mode = opts.mode == null ? 'to-binary' : String(opts.mode);
+    if (['to-binary', 'from-binary', 'to-hex', 'from-hex'].indexOf(mode) < 0) err('اختر نوع التحويل من القائمة.');
+    var s = capText(text, 'النص', mode.indexOf('from') === 0 ? 400000 : 20000);
+    var bytes, i;
+    if (mode === 'to-binary' || mode === 'to-hex') {
+      bytes = new TextEncoder().encode(s);
+      var parts = [];
+      for (i = 0; i < bytes.length; i++) {
+        parts.push(mode === 'to-binary'
+          ? bytes[i].toString(2).padStart(8, '0')
+          : bytes[i].toString(16).padStart(2, '0'));
+      }
+      return { text: parts.join(' '), mode: mode, bytes: bytes.length };
+    }
+    var cleaned = s.replace(/0x/gi, ' ').replace(/[\s,;|_-]+/g, ' ').trim();
+    if (!cleaned) err('الصق البيانات الثنائية/الست عشرية الأول.');
+    var groups = cleaned.split(' ');
+    if (mode === 'from-binary') {
+      var badBin = groups.filter(function (g) { return !/^[01]{8}$/.test(g); });
+      if (badBin.length) err('كل مجموعة ثنائية لازم تكون 8 خانات من 0 و1 بس — أول مجموعة غلط: «' + badBin[0].slice(0, 20) + '».');
+      bytes = new Uint8Array(groups.map(function (g) { return parseInt(g, 2); }));
+    } else {
+      var joined = groups.join('');
+      if (!/^[0-9a-fA-F]+$/.test(joined)) err('البيانات الست عشرية فيها حروف غير صالحة — المسموح 0-9 وa-f بس.');
+      if (joined.length % 2) err('عدد الخانات الست عشرية لازم يكون زوجي (كل بايت خانتين).');
+      bytes = new Uint8Array(joined.length / 2);
+      for (i = 0; i < bytes.length; i++) bytes[i] = parseInt(joined.substr(i * 2, 2), 16);
+    }
+    var decoded;
+    try { decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+    catch (e) { err('البيانات دي مش نص UTF-8 صالح بعد فكها — راجع النسخ أو نوع التحويل.'); }
+    return { text: decoded, mode: mode, bytes: bytes.length };
+  }
+
+  /* 10. Base32 (RFC 4648) encode/decode. */
+  var TX5_B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  function base32Convert(text, opts) {
+    opts = opts || {};
+    var mode = opts.mode == null ? 'encode' : String(opts.mode);
+    if (mode !== 'encode' && mode !== 'decode') err('اختر التشفير أو فك التشفير.');
+    var s = capText(text, mode === 'encode' ? 'النص' : 'بيانات Base32', mode === 'encode' ? 50000 : 200000);
+    var i;
+    if (mode === 'encode') {
+      var bytes = new TextEncoder().encode(s), out = '';
+      for (i = 0; i < bytes.length; i += 5) {
+        var chunk = bytes.slice(i, i + 5), bits = 0, bitCount = 0, enc = '';
+        for (var j = 0; j < chunk.length; j++) {
+          bits = (bits << 8) | chunk[j]; bitCount += 8;
+          while (bitCount >= 5) { bitCount -= 5; enc += TX5_B32[(bits >> bitCount) & 31]; }
+        }
+        if (bitCount > 0) enc += TX5_B32[(bits << (5 - bitCount)) & 31];
+        while (enc.length < 8) enc += '=';
+        out += enc;
+      }
+      return { text: out, mode: mode, bytes: bytes.length };
+    }
+    var cleaned = s.replace(/\s+/g, '').toUpperCase();
+    if (!cleaned) err('الصق بيانات Base32 الأول.');
+    if (!/^[A-Z2-7]+={0,6}$/.test(cleaned)) err('Base32 صالح حروفه A-Z و2-7 بس، والحشو = في الآخر — راجع البيانات.');
+    if (cleaned.length % 8) err('طول Base32 لازم يكون مضاعفات 8 (شامل الحشو =) — ممكن يكون ناقص حروف.');
+    var body = cleaned.replace(/=+$/, '');
+    var rem = body.length % 8;
+    if ([1, 3, 6].indexOf(rem) >= 0) err('طول البيانات من غير الحشو غير صالح في Base32 — راجع النسخ.');
+    var decBytes = [], buffer = 0, bitsLeft = 0;
+    for (i = 0; i < body.length; i++) {
+      buffer = (buffer << 5) | TX5_B32.indexOf(body[i]); bitsLeft += 5;
+      if (bitsLeft >= 8) { bitsLeft -= 8; decBytes.push((buffer >> bitsLeft) & 255); }
+    }
+    var decoded;
+    try { decoded = new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(decBytes)); }
+    catch (e) { err('البيانات بعد فكها مش نص UTF-8 صالح — ممكن تكون بيانات ثنائية أو منسوخة غلط.'); }
+    return { text: decoded, mode: mode, bytes: decBytes.length };
+  }
+
+  /* 11. Themed Arabic placeholder text (distinct from generic lorem). */
+  var TX5_LOREM_THEMES = {
+    general: { label: 'عام', titles: ['نظرة عامة', 'أهم النقاط', 'التفاصيل الكاملة', 'خطوات البداية', 'أسئلة شائعة'],
+      sentences: ['هذا نص تجريبي لعرض شكل المحتوى قبل كتابة النص النهائي.', 'يمكنك استبدال هذه الفقرات بنصك الحقيقي في أي وقت.', 'الهدف هنا اختبار التباعد وحجم الخط وطول الأسطر على الشاشة.', 'جرّب تغيير عدد الفقرات لترى كيف يتوزع المحتوى في الصفحة.', 'النص التجريبي يساعد المصمم على ضبط التخطيط قبل وصول المحتوى.'] },
+    tech: { label: 'تقنية', titles: ['نظرة تقنية', 'المزايا الرئيسية', 'طريقة العمل', 'الأداء والأمان', 'ابدأ الآن'],
+      sentences: ['توفر المنصة تجربة سريعة وآمنة تعمل مباشرة من المتصفح دون تثبيت.', 'تتم معالجة البيانات محليًا على جهاز المستخدم حفاظًا على الخصوصية.', 'صُممت الواجهة لتكون واضحة على الهاتف والحاسوب على حد سواء.', 'يمكنك تصدير نتائجك أو نسخها بضغطة واحدة في أي لحظة.', 'تحديثات مستمرة تضيف أدوات جديدة بناءً على ملاحظات المستخدمين.'] },
+    education: { label: 'تعليم', titles: ['أهداف الدرس', 'الشرح المبسط', 'أمثلة تطبيقية', 'تدريبات سريعة', 'ملخص الدرس'],
+      sentences: ['في هذا الدرس نتعرف على الفكرة الأساسية خطوة بخطوة وبأمثلة قريبة.', 'ابدأ بالمثال الأسهل ثم انتقل تدريجيًا إلى التمارين الأصعب.', 'راجع الملخص في نهاية الدرس لتثبيت أهم النقاط في ذهنك.', 'التدريب اليومي القصير أفضل من جلسة طويلة واحدة كل أسبوع.', 'لا تتردد في إعادة قراءة الشرح إذا بدت أي خطوة غير واضحة.'] },
+    business: { label: 'تجارة وأعمال', titles: ['عن الشركة', 'خدماتنا', 'لماذا نحن؟', 'خطط الأسعار', 'تواصل معنا'],
+      sentences: ['نقدم حلولًا عملية تساعد الشركات الصغيرة على النمو بثقة.', 'فريقنا يرافقك من أول استشارة حتى تسليم المشروع بالكامل.', 'أسعار واضحة من البداية دون أي رسوم خفية أو مفاجآت.', 'مئات العملاء يثقون بنا لإدارة أعمالهم اليومية بكفاءة.', 'احجز مكالمة تعريفية مجانية لاكتشاف الخطة المناسبة لك.'] }
+  };
+  function arabicLoremThemed(opts) {
+    opts = opts || {};
+    var theme = opts.theme == null ? 'general' : String(opts.theme);
+    var format = opts.format == null ? 'paragraphs' : String(opts.format);
+    if (!TX5_LOREM_THEMES[theme]) err('اختر موضوع النص التجريبي من القائمة.');
+    if (['paragraphs', 'headings', 'list'].indexOf(format) < 0) err('اختر شكل النص التجريبي من القائمة.');
+    var count = Math.round(num(opts.count == null || opts.count === '' ? 3 : opts.count, 'العدد'));
+    var max = format === 'list' ? 50 : 20;
+    if (count < 1 || count > max) err('العدد لازم يكون بين 1 و' + max + ' للشكل ده.');
+    var bank = TX5_LOREM_THEMES[theme];
+    function pick(arr) { return arr[secureRandomInt(arr.length)]; }
+    function paragraph() {
+      var n = 3 + secureRandomInt(3), parts = [], last = '';
+      for (var i = 0; i < n; i++) { var sent = pick(bank.sentences); if (sent === last) sent = pick(bank.sentences); last = sent; parts.push(sent); }
+      return parts.join(' ');
+    }
+    var out = [], i;
+    if (format === 'paragraphs') { for (i = 0; i < count; i++) out.push(paragraph()); }
+    else if (format === 'headings') {
+      for (i = 0; i < count; i++) out.push(bank.titles[i % bank.titles.length] + '\n' + paragraph());
+    } else { for (i = 0; i < count; i++) out.push('- ' + pick(bank.sentences)); }
+    return { text: out.join(format === 'list' ? '\n' : '\n\n'), theme: theme,
+      themeLabel: bank.label, format: format, count: count };
+  }
+
+  /* 12. Meeting action-items extractor (keyword heuristics, review needed). */
+  var TX5_ACTION_RE = /(سوف|سيقوم|ستقوم|مطلوب|مهمة|مهام|يجب|لازم|مسؤول عن|مسئول عن|يتولى|تتولى|يرسل|ترسل|يجهز|تجهز|تجهيز|إعداد|اعداد|تحضير|يراجع|تراجع|يتابع|تتابع|ينفذ|تنفذ|يعدّ|يعد |تعد |action|todo|to do|task|assign|follow up|deadline)/i;
+  function meetingActionItems(text) {
+    var s = txCapText(text, 'محضر الاجتماع');
+    var lines = tx4Lines(s).map(function (l) { return l.trim(); }).filter(Boolean);
+    if (!lines.length) err('الصق محضر الاجتماع أو ملاحظاته الأول.');
+    if (lines.length > 2000) err('المحضر طويل جدًا — الحد الأقصى 2000 سطر في المرة الواحدة.');
+    var items = [];
+    lines.forEach(function (line) {
+      var clean = line.replace(/^[-•*\d.)\s]+/, '').trim();
+      if (!TX5_ACTION_RE.test(clean)) return;
+      var owner = '';
+      var mention = /@([\p{L}\p{N}_-]+)/u.exec(clean);
+      if (mention) owner = mention[1];
+      else {
+        var named = /^([\p{L}][\p{L}\s]{1,30}?)\s*[:：]\s*/u.exec(clean);
+        if (named && tx5Words(named[1]).length <= 3) owner = named[1].trim();
+      }
+      var due = '';
+      var dueMatch = /(?:بحلول|قبل|يوم|بتاريخ|deadline[:\s]*|by)\s+([^\n،,؛;]{2,40})/i.exec(clean);
+      if (dueMatch) due = dueMatch[1].trim().replace(/[.。]+$/, '');
+      else {
+        var dateMatch = /(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4})/.exec(clean);
+        if (dateMatch) due = dateMatch[1];
+      }
+      items.push({ text: clean, owner: owner, due: due });
+    });
+    return { items: items, count: items.length, scannedLines: lines.length,
+      withOwner: items.filter(function (i) { return i.owner; }).length,
+      withDue: items.filter(function (i) { return i.due; }).length };
+  }
+
+  /* 13. Arabic cover-letter template (fixed template, edit before sending). */
+  function coverLetterTemplateAr(opts) {
+    opts = opts || {};
+    function field(v, what, max) {
+      var val = needText(v, what).trim();
+      if (val.length > max) err('خانة «' + what + '» طويلة جدًا — الحد الأقصى ' + max + ' حرف.');
+      return val;
+    }
+    var name = field(opts.name, 'اسمك', 100);
+    var job = field(opts.job, 'المسمى الوظيفي', 120);
+    var company = field(opts.company, 'اسم الشركة', 120);
+    var years = opts.years == null || opts.years === '' ? null
+      : Math.round(num(opts.years, 'سنوات الخبرة'));
+    if (years != null && (years < 0 || years > 60)) err('سنوات الخبرة لازم تكون بين 0 و60.');
+    var skillsRaw = txCapOptional(opts.skills, 2000, 'المهارات');
+    var skills = skillsRaw.split(/[\n,،;؛]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+    if (skills.length > 12) err('الحد الأقصى 12 مهارة — اختر الأقرب للوظيفة.');
+    var achievement = txCapOptional(opts.achievement, 600, 'أبرز إنجاز').trim();
+    var recipient = txCapOptional(opts.recipient, 120, 'المخاطَب').trim() || 'السيد/ة مسؤول التوظيف';
+    var expLine = years == null ? ''
+      : years === 0 ? ' وأنا في بداية مسيرتي المهنية، متحمس لتطبيق ما تعلمته عمليًا'
+      : ' ولديّ خبرة عملية تمتد إلى ' + years + (years === 1 ? ' سنة' : years === 2 ? ' سنتين' : ' سنوات') + ' في هذا المجال';
+    var parts = [
+      'تحية طيبة وبعد،',
+      'أتقدم إليكم بطلب شغل وظيفة «' + job + '» المعلن عنها لدى ' + company + '،' +
+        expLine + '، وأرى أن خلفيتي ومهاراتي تتناسب مع متطلبات الدور وطبيعة عمل فريقكم.'
+    ];
+    if (skills.length) {
+      parts.push('من أبرز ما أقدمه: ' + skills.join('، ') +
+        '. أحرص في عملي على الجودة والالتزام بالمواعيد والتعاون مع الفريق لتحقيق أهداف واضحة وقابلة للقياس.');
+    }
+    if (achievement) parts.push('ومن أبرز إنجازاتي: ' + achievement.replace(/[.。]+$/, '') + '.');
+    parts.push('يسعدني فرصة مناقشة كيف يمكنني الإسهام في نجاح ' + company +
+      ' خلال مقابلة شخصية في الوقت المناسب لكم. شاكرًا لكم حسن اهتمامكم، وأتطلع إلى ردكم الكريم.');
+    parts.push('مع خالص التقدير،\n' + name);
+    return { text: recipient + ' في ' + company + ' المحترم،\n\n' + parts.join('\n\n'),
+      name: name, job: job, company: company, skills: skills.length };
+  }
   /*__MORE_LOGIC__*/
 
   var TOOLS = [
@@ -2378,6 +2828,183 @@
           note: 'فهرس من ' + fmt(r.count, 0) + ' عنوان حتى المستوى ' + r.maxLevel +
             '. روابط Markdown مبنية من العنوان نفسه — لو منصتك بتولّد روابط مختلفة، عدّلها.' };
       } },
+    { id: 'reading-speed-calculator', cat: 'text', name: 'حاسبة سرعة القراءة', desc: 'الصق نصًا قرأته واكتب الزمن اللي خدته بالدقائق والثواني، واحسب سرعتك بالكلمات في الدقيقة ومستواها ووقت قراءة 1000 كلمة.',
+      keywords: 'reading speed calculator wpm words per minute حاسبة سرعة قراءة كلمات دقيقة زمن',
+      fields: [F('text', 'النص اللي قرأته', 'textarea', { wide: true, placeholder: 'الصق النص كاملًا هنا…' }),
+        F('minutes', 'زمن القراءة — دقائق', 'number', { value: 1, min: 0, max: 1440 }),
+        F('seconds', 'زمن القراءة — ثوانٍ إضافية', 'number', { value: 0, min: 0, max: 3599 })],
+      run: function (v) {
+        var r = readingSpeedCalc(v.text, v);
+        return { text: 'الكلمات: ' + fmt(r.words, 0) + ' كلمة في ' + fmt(r.seconds, 0) + ' ثانية\n' +
+          'سرعتك: ' + fmt(r.wpm, 0) + ' كلمة/دقيقة (' + r.wordsPerSecond + ' كلمة/ثانية)\n' +
+          'المستوى: ' + r.level + '\n' +
+          'بنفس السرعة، 1000 كلمة تاخد حوالي ' + r.minutesPer1000Words + ' دقيقة.',
+          note: 'اقرأ النص كاملًا بصوت داخلي طبيعي ووقّت نفسك من أول كلمة لآخر كلمة. السرعة بتختلف حسب صعوبة النص والهدف (فهم عميق ولا تصفح).' };
+      } },
+    { id: 'arabic-readability-estimator', cat: 'text', name: 'مقدّر سهولة القراءة العربية (تقريبي)', desc: 'تقدير تقريبي لسهولة قراءة نص عربي من طول الجمل والكلمات ونسبة الكلمات الطويلة، مع درجة من 100 ومستوى مقترح للجمهور.',
+      keywords: 'arabic readability estimator score سهولة قراءة عربي تقدير مستوى نص صعوبة',
+      fields: [F('text', 'النص العربي', 'textarea', { wide: true, placeholder: 'الصق النص هنا (20 كلمة على الأقل، والأطول أصدق)…' })],
+      run: function (v) {
+        var r = arabicReadabilityEstimate(v.text);
+        return { text: 'درجة السهولة التقديرية: ' + r.score + ' من 100\nالمستوى: ' + r.level + '\n' +
+          'الكلمات: ' + fmt(r.words, 0) + ' في ' + fmt(r.sentences, 0) + ' جملة\n' +
+          'متوسط طول الجملة: ' + r.avgWordsPerSentence + ' كلمة\n' +
+          'متوسط طول الكلمة: ' + r.avgLettersPerWord + ' حرف\n' +
+          'الكلمات الطويلة (7 حروف فأكثر): ' + fmt(r.longWords, 0) + ' (' + r.longWordsPct + '%)',
+          note: 'ده تقدير تقريبي بمعادلة بسيطة على طول الجمل والكلمات — مش مقياس عربي معتمد ولا بيقيس وضوح الأفكار. استخدمه كمؤشر مقارنة بين نسخ نصك بس.' };
+      } },
+    { id: 'keyword-clusterer', cat: 'text', name: 'مجمّع الكلمات المفتاحية', desc: 'جمّع قائمة كلمات مفتاحية (SEO أو بحث) في مجموعات متشابهة بتشابه الكلمات المشتركة، مع تجاهل الهمزات والتاء المربوطة وأل التعريف وحذف التكرار.',
+      keywords: 'keyword clusterer grouping seo similarity تجميع كلمات مفتاحية مجموعات تشابه سيو',
+      fields: [F('text', 'الكلمات المفتاحية (كل واحدة في سطر أو بفواصل)', 'textarea', { wide: true,
+          placeholder: 'تصميم شعارات\nتصميم شعار احترافي\nاسعار تصميم الشعارات\nتسويق الكتروني\nخدمات التسويق الالكتروني' }),
+        F('threshold', 'درجة التشابه المطلوبة (0.2–0.95)', 'number', { value: 0.5, min: 0.2, max: 0.95,
+          hint: 'أعلى = مجموعات أضيق وأدق، أقل = مجموعات أوسع. جرّب 0.4–0.6.' })],
+      run: function (v) {
+        var r = keywordCluster(v.text, v);
+        var lines = r.clusters.map(function (c, i) {
+          return 'مجموعة ' + (i + 1) + ' (' + c.items.length + '): ' + c.label + '\n' +
+            c.items.map(function (k) { return '  - ' + k; }).join('\n');
+        });
+        return { text: lines.join('\n\n'),
+          note: fmt(r.total, 0) + ' كلمة مفتاحية اتقسمت على ' + r.clusterCount + ' مجموعة (' +
+            r.singletons + ' منفردة) بدرجة تشابه ' + r.threshold +
+            (r.duplicatesRemoved ? '، واتشال ' + r.duplicatesRemoved + ' تكرار' : '') +
+            '. التشابه لفظي (كلمات مشتركة) مش دلالي — راجع المجموعات قبل اعتمادها لخطة محتوى.' };
+      } },
+    { id: 'email-subject-checker', cat: 'text', name: 'فاحص عنوان الإيميل (تقريبي)', desc: 'افحص عنوان إيميل تسويقي قبل الإرسال: الطول المناسب للموبايل، كلمات ممكن تثير فلاتر الإزعاج، الحروف الكبيرة وعلامات التعجب والإيموجي — درجة وملاحظات.',
+      keywords: 'email subject checker spam score headline فاحص عنوان ايميل ازعاج سبام تسويق',
+      fields: [F('subject', 'عنوان الإيميل', 'text', { wide: true, placeholder: 'مثال: خصم 50% على التصميم — لفترة محدودة!!' })],
+      run: function (v) {
+        var r = emailSubjectCheck(v.subject);
+        var lines = ['الدرجة التقديرية: ' + r.score + ' من 100 — ' + r.verdict,
+          'الطول: ' + r.chars + ' حرف، ' + r.words + ' كلمة' +
+            (r.capsRatio ? '، حروف لاتينية كبيرة: ' + r.capsRatio + '%' : '') +
+            '، تعجب: ' + r.exclamations + '، استفهام: ' + r.questions + '، إيموجي: ' + r.emojis];
+        if (r.issues.length) lines.push('', 'الملاحظات:', r.issues.map(function (i) { return '- ' + i; }).join('\n'));
+        else lines.push('', 'مفيش ملاحظات — الطول مناسب ومفيش كلمات مزعجة معروفة.');
+        return { text: lines.join('\n'),
+          note: 'فحص تقريبي بقواعد عامة وقائمة كلمات شائعة — فلاتر الإزعاج الحقيقية بتعتمد كمان على سمعة المرسل والمحتوى والروابط، فالنتيجة مؤشر مش ضمان وصول.' };
+      } },
+    { id: 'sms-segment-calculator', cat: 'text', name: 'حاسبة مقاطع رسائل SMS', desc: 'اعرف رسالتك هتتقسم كام مقطع SMS قبل ما تبعتها: إنجليزي GSM-7 (160/153) أو عربي/يونيكود (70/67)، مع الحروف المتبقية في آخر مقطع.',
+      keywords: 'sms segment calculator gsm unicode characters حاسبة مقاطع رسائل نصية حروف عربي انجليزي',
+      fields: [F('text', 'نص الرسالة', 'textarea', { wide: true, placeholder: 'اكتب الرسالة زي ما هتتبعت بالظبط…' })],
+      run: function (v) {
+        var r = smsSegmentCalc(v.text);
+        return { text: 'الترميز: ' + r.encoding + '\n' +
+          'الحروف: ' + fmt(r.chars, 0) + ' (' + fmt(r.units, 0) + ' وحدة ترميز' +
+            (r.extChars ? '، منها ' + r.extChars + ' حرف ممتد بيتحسب باتنين' : '') + ')\n' +
+          'عدد المقاطع: ' + r.segments + ' (سعة المقطع ' + r.perSegment + ')\n' +
+          'المتبقي في آخر مقطع: ' + r.remainingInLast + ' وحدة قبل ما يزيد مقطع جديد.',
+          note: 'حرف عربي واحد بيحوّل الرسالة كلها ليونيكود (70 حرف للمقطع). الحساب قياسي GSM 03.38/UCS-2، لكن بعض شركات الاتصالات أو بوابات الإرسال ممكن تحسب أو تسعّر بشكل مختلف — تأكد من مزودك.' };
+      } },
+    { id: 'whatsapp-formatting-helper', cat: 'text', name: 'مساعد تنسيق واتساب', desc: 'نسّق رسالة واتساب جاهزة للنسخ: عريض ومائل ومشطوب وخط ثابت، مع قوائم نقطية/مرقمة أو اقتباس — كل سطر بيتنسق لوحده.',
+      keywords: 'whatsapp formatting bold italic strikethrough list تنسيق واتساب عريض مائل مشطوب قائمة اقتباس',
+      fields: [F('text', 'نص الرسالة (كل سطر عنصر)', 'textarea', { wide: true, placeholder: 'عرض اليوم\nخصم على كل التصميمات\nاطلب دلوقتي' }),
+        SEL('style', 'تنسيق النص', [OPT('bold', 'عريض *نص*'), OPT('italic', 'مائل _نص_'),
+          OPT('bold-italic', 'عريض ومائل *_نص_*'), OPT('strike', 'مشطوب ~نص~'),
+          OPT('mono', 'خط ثابت ```نص``` (للكود/الأرقام)'), OPT('none', 'من غير تنسيق نص')], 'bold'),
+        SEL('list', 'شكل الأسطر', [OPT('none', 'أسطر عادية'), OPT('bullets', 'قائمة نقطية -'),
+          OPT('numbered', 'قائمة مرقمة 1.'), OPT('quote', 'اقتباس >')], 'none')],
+      run: function (v) {
+        var r = whatsappFormat(v.text, v);
+        return { text: r.text,
+          note: 'انسخ الناتج والصقه في واتساب زي ما هو — الرموز (* _ ~) هتختفي ويظهر التنسيق. لو النص الأصلي فيه نفس الرموز ممكن تتداخل، راجع قبل الإرسال.' };
+      } },
+    { id: 'acronym-generator', cat: 'text', name: 'مولّد الاختصارات', desc: 'طلّع اختصار من أول حرف في كل كلمة لعبارة عربية أو إنجليزية (أو قائمة عبارات)، عادي أو بنقط أو بمسافات، مع خيار تجاهل كلمات الربط.',
+      keywords: 'acronym generator abbreviation initials مولد اختصارات حروف اولى عبارة اسم',
+      fields: [F('text', 'العبارة (أو عبارات، كل واحدة في سطر)', 'textarea', { wide: true,
+          placeholder: 'منصة مدار للتعليم الذكي\nArtificial Intelligence Box' }),
+        SEL('style', 'شكل الاختصار', [OPT('plain', 'متصل — ABC'), OPT('dotted', 'بنقط — A.B.C.'),
+          OPT('spaced', 'بمسافات — A B C')], 'plain'),
+        F('skipStopwords', 'تجاهل كلمات الربط (في، من، the، of…)', 'checkbox', { value: true })],
+      run: function (v) {
+        var r = acronymGenerate(v.text, v);
+        return { text: r.text,
+          note: r.count + ' اختصار من أول حرف في كل كلمة' +
+            (r.skipped ? '، واتجاهل ' + r.skipped + ' عبارة أقل من كلمتين' : '') +
+            '. الاختصار العربي بيجمع الحروف الأولى بس ومش بيكوّن كلمة منطوقة بالضرورة.' };
+      } },
+    { id: 'arabic-password-phrase-generator', cat: 'text', name: 'مولّد عبارة مرور عربية', desc: 'عبارات مرور من كلمات عربية عشوائية آمنة (سهلة الحفظ وصعبة التخمين) بفاصل تختاره، مع تقدير قوة الإنتروبيا بالبت.',
+      keywords: 'arabic passphrase password generator secure عبارة مرور كلمة سر عربية امنة عشوائية',
+      fields: [F('words', 'عدد الكلمات في العبارة', 'number', { value: 4, min: 3, max: 10,
+          hint: '4 كلمات فأكثر أقوى بكتير من كلمة سر قصيرة معقدة.' }),
+        F('count', 'عدد الاقتراحات', 'number', { value: 5, min: 1, max: 20 }),
+        SEL('separator', 'الفاصل بين الكلمات', [OPT('-', 'شرطة -'), OPT('_', 'شرطة سفلية _'),
+          OPT(' ', 'مسافة'), OPT('.', 'نقطة .')], '-'),
+        F('addNumber', 'إضافة رقم عشوائي من خانتين في الآخر', 'checkbox', { value: true })],
+      run: function (v) {
+        var r = arabicPassphraseGenerate(v);
+        return { text: r.phrases.join('\n'),
+          note: 'قوة تقديرية حوالي ' + r.entropyBits + ' بت (بنك ' + r.bankSize +
+            ' كلمة، اختيار عشوائي آمن على جهازك ومش بيتبعت لأي مكان). تنبيه: بعض المواقع بترفض الحروف العربية في كلمات السر أو بتغيّر شكلها — جرّب تسجيل الدخول بعد الحفظ، واحفظها في مدير كلمات سر.' };
+      } },
+    { id: 'text-binary-hex-converter', cat: 'text', name: 'محول النص والثنائي والست عشري', desc: 'حوّل نصًا (عربي أو إنجليزي) لثنائي أو ست عشري بترميز UTF-8 والعكس، مع فحص صارم للمجموعات والأخطاء.',
+      keywords: 'text binary hex converter utf8 encode decode محول نص ثنائي ست عشري ترميز',
+      fields: [F('text', 'النص أو البيانات', 'textarea', { wide: true, dir: 'auto', placeholder: 'مثال: مرحبا أو 01001101 01100101…' }),
+        SEL('mode', 'نوع التحويل', [OPT('to-binary', 'نص ← ثنائي (مجموعات 8)'),
+          OPT('from-binary', 'ثنائي ← نص'), OPT('to-hex', 'نص ← ست عشري'),
+          OPT('from-hex', 'ست عشري ← نص')], 'to-binary')],
+      run: function (v) {
+        var r = textBinaryHexConvert(v.text, v);
+        return { text: r.text, note: fmt(r.bytes, 0) + ' بايت بترميز UTF-8 — الحرف العربي بياخد بايتين غالبًا، فعدد المجموعات أكبر من عدد الحروف.' };
+      } },
+    { id: 'base32-converter', cat: 'text', name: 'محول Base32', desc: 'شفّر نصًا إلى Base32 (RFC 4648) أو فك تشفيره، بترميز UTF-8 وحشو = القياسي — مفيد لمفاتيح التحقق والأنظمة اللي بتفضل حروفًا وأرقامًا بس.',
+      keywords: 'base32 converter encode decode rfc4648 محول تشفير فك ترميز',
+      fields: [F('text', 'النص أو بيانات Base32', 'textarea', { wide: true, dir: 'auto', placeholder: 'مثال: AI BOX أو IFBAE3DF…' }),
+        SEL('mode', 'الاتجاه', [OPT('encode', 'نص ← Base32'), OPT('decode', 'Base32 ← نص')], 'encode')],
+      run: function (v) {
+        var r = base32Convert(v.text, v);
+        return { text: r.text, note: fmt(r.bytes, 0) + ' بايت UTF-8. Base32 ترميز مش تشفير حماية — أي حد يقدر يفكه، فمتستخدموش لإخفاء أسرار.' };
+      } },
+    { id: 'arabic-lorem-generator', cat: 'text', name: 'نص عربي تجريبي بموضوعات', desc: 'نص عربي تجريبي جاهز للتصميمات حسب الموضوع (عام/تقنية/تعليم/تجارة) وبأشكال فقرات أو عناوين مع فقرات أو قائمة — جمل عربية سليمة مش كلمات عشوائية.',
+      keywords: 'arabic lorem placeholder dummy themed text نص عربي تجريبي موضوعات تصميم فقرات عناوين قائمة',
+      fields: [SEL('theme', 'الموضوع', [OPT('general', 'عام'), OPT('tech', 'تقنية'),
+          OPT('education', 'تعليم'), OPT('business', 'تجارة وأعمال')], 'general'),
+        SEL('format', 'الشكل', [OPT('paragraphs', 'فقرات'), OPT('headings', 'عناوين + فقرات'),
+          OPT('list', 'قائمة نقطية')], 'paragraphs'),
+        F('count', 'العدد', 'number', { value: 3, min: 1, max: 50, hint: 'الحد: 20 فقرة/قسم، 50 عنصر قائمة.' })],
+      run: function (v) {
+        var r = arabicLoremThemed(v);
+        return { text: r.text,
+          note: r.count + ' من نص تجريبي بموضوع «' + r.themeLabel + '» — استبدله بالمحتوى الحقيقي قبل النشر. للكلمات/الجمل العشوائية العامة استخدم مولّد Lorem Ipsum.' };
+      } },
+    { id: 'meeting-action-items-extractor', cat: 'text', name: 'مستخرج مهام الاجتماع', desc: 'الصق محضر اجتماع واستخرج أسطر المهام والمسؤوليات (بكلمات مثل: مطلوب، سيقوم، مهمة) مع المسؤول @ والموعد لو مكتوبين.',
+      keywords: 'meeting action items extractor tasks minutes مستخرج مهام اجتماع محضر مسؤوليات مواعيد',
+      fields: [F('text', 'محضر الاجتماع أو ملاحظاته', 'textarea', { wide: true,
+          placeholder: 'ناقشنا خطة الإطلاق\n@سارة: تجهيز التصميمات بحلول يوم الخميس\nمطلوب مراجعة الميزانية قبل 2026-12-25' })],
+      run: function (v) {
+        var r = meetingActionItems(v.text);
+        if (!r.count) {
+          return { text: 'مفيش أسطر مهام واضحة في ' + fmt(r.scannedLines, 0) + ' سطر.',
+            note: 'الاستخراج بكلمات مفتاحية (مطلوب، سيقوم، مهمة، يجب…) — لو المهام مكتوبة بصياغة تانية مش هتتلقط. جرّب كتابة كل مهمة في سطر يبدأ بالمسؤول أو «مطلوب».' };
+        }
+        var lines = r.items.map(function (item, i) {
+          return (i + 1) + '. ' + item.text +
+            (item.owner ? '\n   المسؤول: ' + item.owner : '') +
+            (item.due ? '\n   الموعد: ' + item.due : '');
+        });
+        return { text: lines.join('\n'), filename: 'action-items.txt', mime: 'text/plain',
+          note: r.count + ' مهمة من ' + fmt(r.scannedLines, 0) + ' سطر (' + r.withOwner +
+            ' بمسؤول واضح، ' + r.withDue + ' بموعد). استخراج تقريبي بالكلمات المفتاحية — راجع المحضر الأصلي عشان متضيعش مهمة بصياغة مختلفة.' };
+      } },
+    { id: 'cover-letter-template-ar', cat: 'text', name: 'خطاب تقديم وظيفي (قالب عربي)', desc: 'خطاب تقديم (Cover Letter) عربي من قالب ثابت: الوظيفة والشركة وسنوات الخبرة ومهاراتك وأبرز إنجاز — عدّله على حالتك قبل الإرسال.',
+      keywords: 'cover letter template arabic job application خطاب تقديم وظيفي قالب عربي توظيف',
+      fields: [F('name', 'اسمك', 'text', { placeholder: 'مثال: محمود زكريا' }),
+        F('job', 'المسمى الوظيفي', 'text', { placeholder: 'مثال: مدير فني / Art Director' }),
+        F('company', 'اسم الشركة', 'text', { placeholder: 'مثال: شركة الأفق للإعلام' }),
+        F('recipient', 'المخاطَب (اختياري)', 'text', { placeholder: 'السيد/ة مسؤول التوظيف' }),
+        F('years', 'سنوات الخبرة (اختياري)', 'number', { min: 0, max: 60 }),
+        F('skills', 'أهم المهارات (بفواصل أو أسطر، حتى 12)', 'textarea', { wide: true,
+          placeholder: 'إدارة الهويات البصرية، تصميم السوشيال ميديا، مونتاج الفيديو' }),
+        F('achievement', 'أبرز إنجاز (اختياري)', 'textarea', { wide: true,
+          placeholder: 'مثال: قيادة إعادة تصميم هوية زادت تفاعل المنصات بنسبة واضحة' })],
+      run: function (v) {
+        var r = coverLetterTemplateAr(v);
+        return { text: r.text, filename: 'cover-letter.txt', mime: 'text/plain',
+          note: 'خطاب من قالب ثابت لوظيفة «' + r.job + '» في ' + r.company +
+            (r.skills ? ' بـ' + r.skills + ' مهارة' : '') +
+            ' — خصّصه بإنجازات وأرقام حقيقية من خبرتك وراجعه قبل الإرسال، ومتسيبش أي صياغة عامة مش شبهك.' };
+      } },
     /*__MORE_TOOLS__*/
   ];
 
@@ -2386,6 +3013,7 @@
 , extractiveSummarize, francoToArabic, arabicTransliterate, removeEmojiLinks, paragraphFormat, markdownStrip, duplicateWordRemove, punctuationFix, extractNumbersStats, charFrequency, palindromeCheck, textRepeat
 , platformCharCount, duplicateParagraphs, headingsOutline, quoteFormat, sentenceLengthAnalyze, extractHashtagsMentions, shuffleLines, repeatedPhrases, arabicHamzaFix, unicodeInspect, invisibleCharsRemove, tabsSpacesConvert, caesarCipher
     , punctuationAudit, headlineTemplates, poetryMeterEstimate, speechChunks, usernameGenerate, listFormat, keywordSentences, textToMarkdownTable, sentenceOpenerRepetition, formalLetterGenerate, presentationTiming, ocrTextClean, tocGenerate
+    , readingSpeedCalc, arabicReadabilityEstimate, keywordCluster, emailSubjectCheck, smsSegmentCalc, whatsappFormat, acronymGenerate, arabicPassphraseGenerate, textBinaryHexConvert, base32Convert, arabicLoremThemed, meetingActionItems, coverLetterTemplateAr
     /*__MORE_LOGIC_EXPORT__*/
   } };
 });

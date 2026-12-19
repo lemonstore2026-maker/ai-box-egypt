@@ -228,6 +228,19 @@
     ["presentation-timing","text","عدّاد زمن الإلقاء والعرض","احسب زمن إلقاء نصك أو عرضك التقديمي من عدد كلماته وسرعة كلامك، مع نطاق بطيء/سريع ونصيب كل شريحة وعدد شرائح مقترح.","presentation timing speaking time speech duration زمن القاء عرض تقديمي مدة كلام شرائح"],
     ["ocr-text-cleaner","text","منقّح نصوص OCR (تقريبي)","ينضّف النصوص المستخرجة من صور ومستندات ممسوحة: يجمع الحروف العربية المتفرقة، يظبط مسافات الترقيم، ويشيل رموز غريبة — إصلاحات تقريبية لازم تراجعها.","ocr text cleaner fix scanned منقح نصوص ممسوحة اصلاح حروف متفرقة ترقيم"],
     ["table-of-contents-generator","text","مولّد فهرس محتويات","حوّل عناوين مرقمة (1. / 1.1) أو Markdown (#) لفهرس محتويات متدرج بروابط Markdown أو نص عادي، مع ترقيم تلقائي للعناوين غير المرقمة.","table of contents toc generator headings index فهرس محتويات عناوين ترقيم روابط"],
+    ["reading-speed-calculator","text","حاسبة سرعة القراءة","الصق نصًا قرأته واكتب الزمن اللي خدته بالدقائق والثواني، واحسب سرعتك بالكلمات في الدقيقة ومستواها ووقت قراءة 1000 كلمة.","reading speed calculator wpm words per minute حاسبة سرعة قراءة كلمات دقيقة زمن"],
+    ["arabic-readability-estimator","text","مقدّر سهولة القراءة العربية (تقريبي)","تقدير تقريبي لسهولة قراءة نص عربي من طول الجمل والكلمات ونسبة الكلمات الطويلة، مع درجة من 100 ومستوى مقترح للجمهور.","arabic readability estimator score سهولة قراءة عربي تقدير مستوى نص صعوبة"],
+    ["keyword-clusterer","text","مجمّع الكلمات المفتاحية","جمّع قائمة كلمات مفتاحية (SEO أو بحث) في مجموعات متشابهة بتشابه الكلمات المشتركة، مع تجاهل الهمزات والتاء المربوطة وأل التعريف وحذف التكرار.","keyword clusterer grouping seo similarity تجميع كلمات مفتاحية مجموعات تشابه سيو"],
+    ["email-subject-checker","text","فاحص عنوان الإيميل (تقريبي)","افحص عنوان إيميل تسويقي قبل الإرسال: الطول المناسب للموبايل، كلمات ممكن تثير فلاتر الإزعاج، الحروف الكبيرة وعلامات التعجب والإيموجي — درجة وملاحظات.","email subject checker spam score headline فاحص عنوان ايميل ازعاج سبام تسويق"],
+    ["sms-segment-calculator","text","حاسبة مقاطع رسائل SMS","اعرف رسالتك هتتقسم كام مقطع SMS قبل ما تبعتها: إنجليزي GSM-7 (160/153) أو عربي/يونيكود (70/67)، مع الحروف المتبقية في آخر مقطع.","sms segment calculator gsm unicode characters حاسبة مقاطع رسائل نصية حروف عربي انجليزي"],
+    ["whatsapp-formatting-helper","text","مساعد تنسيق واتساب","نسّق رسالة واتساب جاهزة للنسخ: عريض ومائل ومشطوب وخط ثابت، مع قوائم نقطية/مرقمة أو اقتباس — كل سطر بيتنسق لوحده.","whatsapp formatting bold italic strikethrough list تنسيق واتساب عريض مائل مشطوب قائمة اقتباس"],
+    ["acronym-generator","text","مولّد الاختصارات","طلّع اختصار من أول حرف في كل كلمة لعبارة عربية أو إنجليزية (أو قائمة عبارات)، عادي أو بنقط أو بمسافات، مع خيار تجاهل كلمات الربط.","acronym generator abbreviation initials مولد اختصارات حروف اولى عبارة اسم"],
+    ["arabic-password-phrase-generator","text","مولّد عبارة مرور عربية","عبارات مرور من كلمات عربية عشوائية آمنة (سهلة الحفظ وصعبة التخمين) بفاصل تختاره، مع تقدير قوة الإنتروبيا بالبت.","arabic passphrase password generator secure عبارة مرور كلمة سر عربية امنة عشوائية"],
+    ["text-binary-hex-converter","text","محول النص والثنائي والست عشري","حوّل نصًا (عربي أو إنجليزي) لثنائي أو ست عشري بترميز UTF-8 والعكس، مع فحص صارم للمجموعات والأخطاء.","text binary hex converter utf8 encode decode محول نص ثنائي ست عشري ترميز"],
+    ["base32-converter","text","محول Base32","شفّر نصًا إلى Base32 (RFC 4648) أو فك تشفيره، بترميز UTF-8 وحشو = القياسي — مفيد لمفاتيح التحقق والأنظمة اللي بتفضل حروفًا وأرقامًا بس.","base32 converter encode decode rfc4648 محول تشفير فك ترميز"],
+    ["arabic-lorem-generator","text","نص عربي تجريبي بموضوعات","نص عربي تجريبي جاهز للتصميمات حسب الموضوع (عام/تقنية/تعليم/تجارة) وبأشكال فقرات أو عناوين مع فقرات أو قائمة — جمل عربية سليمة مش كلمات عشوائية.","arabic lorem placeholder dummy themed text نص عربي تجريبي موضوعات تصميم فقرات عناوين قائمة"],
+    ["meeting-action-items-extractor","text","مستخرج مهام الاجتماع","الصق محضر اجتماع واستخرج أسطر المهام والمسؤوليات (بكلمات مثل: مطلوب، سيقوم، مهمة) مع المسؤول @ والموعد لو مكتوبين.","meeting action items extractor tasks minutes مستخرج مهام اجتماع محضر مسؤوليات مواعيد"],
+    ["cover-letter-template-ar","text","خطاب تقديم وظيفي (قالب عربي)","خطاب تقديم (Cover Letter) عربي من قالب ثابت: الوظيفة والشركة وسنوات الخبرة ومهاراتك وأبرز إنجاز — عدّله على حالتك قبل الإرسال.","cover letter template arabic job application خطاب تقديم وظيفي قالب عربي توظيف"],
     ["json-formatter","dev","تنسيق JSON","نسّق أو صغّر أو رتّب مفاتيح JSON مع رسالة خطأ واضحة.","json formatter validator minify sort تنسيق تحقق"],
     ["json-to-csv","dev","JSON إلى CSV","حوّل مصفوفة كائنات JSON لجدول CSV يفتح في Excel.","json to csv convert excel تحويل جدول"],
     ["csv-to-json","dev","CSV إلى JSON","حوّل جدول CSV لـJSON جاهز للاستخدام في الكود.","csv to json convert تحويل جدول اكسل"],
@@ -305,6 +318,24 @@
     ["dockerfile-generator","dev","توليد Dockerfile","قوالب Dockerfile جاهزة: Node وPython وGo وPHP ومواقع ثابتة، بإصدار ومنفذ من عندك.","dockerfile generator docker node python go php container توليد حاوية قالب"],
     ["postman-collection-to-requests","dev","Postman Collection لقائمة طلبات","حوّل مجموعة Postman (JSON) لقائمة طلبات مقروءة بالمجلدات والهيدرز والمتغيرات.","postman collection requests list export api تحويل مجموعة طلبات قائمة"],
     ["cache-control-header-builder","dev","توليد هيدر Cache-Control","ابني Cache-Control من قوالب جاهزة: ملفات ثابتة وHTML وAPI وبيانات خاصة وحساسة.","cache-control header builder http caching immutable هيدر كاش تخزين مؤقت"],
+    ["css-box-model-calculator","dev","حاسبة نموذج صندوق CSS","احسب أبعاد المحتوى والصندوق الكلي مع الحشو والحدود والهامش، بـcontent-box أو border-box.","css box model calculator padding border margin content-box border-box نموذج الصندوق حشو حدود هامش"],
+    ["sql-in-clause-generator","dev","توليد قائمة SQL IN","حوّل قائمة قيم (كل قيمة في سطر) لعبارة IN جاهزة، بهروب آمن لعلامات التنصيص وحذف المكرر.","sql in clause generator list values quote escape قائمة قيم استعلام"],
+    ["json-schema-from-json","dev","JSON Schema من عينة JSON","استنتج JSON Schema (Draft 2020-12) من عينة JSON: أنواع وحقول مطلوبة وصيغ معروفة زي الإيميل.","json schema infer generate from sample draft استنتاج مخطط عينة"],
+    ["zod-schema-from-json","dev","Zod Schema من JSON","ولّد كود Zod Schema ونوع TypeScript مستنتج من عينة JSON، مع حقول اختيارية وقابلة لـnull.","zod schema typescript infer validation generate تحقق أنواع استنتاج"],
+    ["env-example-generator","dev","توليد .env.example (إخفاء القيم)","حوّل ملف .env لنسخة .env.example آمنة للمشاركة: المفاتيح والتعليقات بس، والقيم كلها مخفية.","env example generator hide secrets dotenv template إخفاء أسرار قالب متغيرات بيئة"],
+    ["semver-range-checker","dev","فحص نطاق SemVer","اتأكد إن إصدار معين جوه نطاق زي ^1.2.3 أو >=2.0.0 <3.0.0 أو 1.2.x — بصيغة npm الشائعة.","semver range check satisfies caret tilde npm version نطاق إصدار توافق"],
+    ["cron-next-runs","dev","مواعيد Cron الجاية","احسب أقرب مواعيد تشغيل (لحد 50) من تعبير Cron بسيط 5 خانات، من دلوقتي أو من تاريخ تختاره.","cron next runs schedule times calculator مواعيد تشغيل جدولة تعبير"],
+    ["base58-converter","dev","ترميز وفك Base58","رمّز أو فك نصوص Base58 بأبجدية بيتكوين — بيدعم العربي UTF-8 وبيكشف الحروف الممنوعة.","base58 encode decode bitcoin alphabet ترميز فك أبجدية"],
+    ["html-table-from-csv","dev","جدول HTML من CSV","حوّل CSV لجدول HTML جاهز للصق، مع عناوين أعمدة وكل الخلايا مهروبة بأمان من الحقن.","html table csv convert thead tbody escape جدول تحويل"],
+    ["svg-optimizer-simple","dev","تصغير وتنضيف SVG (مبسّط)","صغّر SVG بشيل التعليقات والبيانات الوصفية والمسافات الزايدة، ونضّفه من السكربتات والأحداث الخطرة.","svg optimize minify clean sanitize remove script تصغير تنضيف أيقونة"],
+    ["tailwind-class-sorter","dev","ترتيب كلاسات Tailwind","رتّب كلاسات Tailwind بترتيب منطقي ثابت: تخطيط ثم مسافات ثم ألوان، مع حذف المكرر.","tailwind class sorter order prettier plugin ترتيب كلاسات تنسيق"],
+    ["pagination-calculator","dev","حاسبة ترقيم الصفحات","من إجمالي العناصر وحجم الصفحة: عدد الصفحات والإزاحة ومدى العناصر وشريط صفحات بنقط حذف.","pagination calculator pages offset limit window ترقيم صفحات إزاحة"],
+    ["rate-limit-token-bucket-calculator","dev","حاسبة Token Bucket لحد الطلبات","احسب أقصى دفعة طلبات والمعدل المستدام ووقت الانتظار من سعة الدلو ومعدل تعبئته.","rate limit token bucket calculator burst refill throttle حد طلبات دلو معدل"],
+    ["uuid-inspector","dev","فحص وتحليل UUID","اعرف إصدار أي UUID ونوعه، وطلّع الوقت المضمّن فيه لو كان v1 أو v6 أو v7.","uuid inspector version variant timestamp decode v1 v4 v7 تحليل إصدار وقت"],
+    ["mac-address-formatter","dev","تنسيق عنوان MAC","حوّل عنوان MAC بين صيغ النقطتين والشرطة وCisco والمتصلة، واعرف نوعه وبادئة الشركة OUI.","mac address formatter converter oui multicast cisco عنوان شبكة تنسيق"],
+    ["ipv6-expander-compressor","dev","توسيع وضغط IPv6","وسّع عنوان IPv6 لصورته الكاملة 8 مجموعات أو اضغطه بقاعدة RFC 5952، مع تصنيف نوعه.","ipv6 expand compress rfc5952 address canonical توسيع ضغط عنوان"],
+    ["cidr-splitter","dev","تقسيم شبكة CIDR لشبكات فرعية","قسّم شبكة IPv4 لبادئة أطول وطلّع كل الشبكات الفرعية بعناوينها وعدد الأجهزة المتاحة.","cidr splitter subnet split ipv4 subnets تقسيم شبكة فرعية عناوين"],
+    ["pwa-manifest-generator","dev","توليد PWA Manifest (قالب)","ابني ملف manifest.webmanifest لتطبيق ويب قابل للتثبيت: اسم وأيقونات وألوان ووضع عرض.","pwa manifest webmanifest generator installable template قالب تطبيق ويب تثبيت"],
     ["password-generator","util","مولّد كلمات سر قوية","كلمات سر عشوائية آمنة من متصفحك، مع تقدير قوتها.","password generator strong secure كلمة سر قوية عشوائي"],
     ["uuid-generator","util","مولّد UUID","معرفات فريدة v4 بعشوائية آمنة من المتصفح.","uuid guid generator unique معرف فريد"],
     ["timestamp-converter","util","محول الطابع الزمني","حوّل Unix Timestamp لتاريخ مفهوم والعكس.","unix timestamp epoch convert date وقت تاريخ"],
@@ -363,6 +394,18 @@
     ["work-shift-schedule-generator","util","مولّد جدول ورديات عمل","جدول ورديات متكرر من تاريخ بداية ونمط ورديات، مع توزيع الفريق بالتناوب وعدّ كل وردية.","work shift schedule generator roster rotation ورديات جدول عمل تناوب فريق مواعيد"],
     ["air-conditioner-cost-estimate","util","تكلفة تشغيل التكييف التقريبية","استهلاك وتكلفة تكييفك من قدرته وكفاءته EER وساعات التشغيل وسعر الكيلووات، مع نسبة شغل الكمبروسر.","air conditioner cost estimate btu eer kwh تكييف تكلفة تشغيل استهلاك كهرباء قدرة حصان"],
     ["bakers-percentage-calculator","util","حاسبة نسب العجين Baker's Percentage","نسب مكونات العجين كنسبة من وزن الدقيق (الدقيق دايمًا 100%)، ونسبة الترطيب، وتكبير الوصفة لوزن عجين مستهدف.","bakers percentage dough hydration flour bread عجين خبز نسبة دقيق ترطيب مكونات مخبوزات"],
+    ["ramadan-countdown-manual","util","عدّاد تنازلي لتاريخ تدخله بنفسك","عدّ تنازلي بالأيام والأسابيع لتاريخ تكتبه انت بنفسك (زي بداية رمضان حسب مصدرك) — الأداة مش بتخترع أي تاريخ ديني.","ramadan countdown manual date days عد تنازلي رمضان تاريخ يدوي ايام باقي"],
+    ["imsakia-template-manual","util","قالب إمساكية بمواقيت يدوية","جدول إمساكية منظم قابل للنسخ والتحميل، بمواقيت صلاة تكتبها انت بنفسك لكل يوم أو سطر واحد يتكرر — الأداة مش بتحسب مواقيت ولا بتخترع تواريخ.","imsakia template manual prayer times ramadan timetable إمساكية مواقيت صلاة رمضان جدول يدوي فجر مغرب"],
+    ["fitr-zakat-manual-calculator","util","حاسبة زكاة الفطر بقيمة يدوية","اضرب عدد الأفراد في قيمة للفرد تكتبها انت بنفسك من مصدرك المحلي، مع زيادة اختيارية — الأداة مش بتحدد القيمة ولا الحكم.","fitr zakat manual calculator per person زكاة الفطر قيمة يدوية عدد افراد حساب"],
+    ["sadaqah-budget-planner","util","مخطط ميزانية الصدقة","خطط صدقتك الشهرية كنسبة من دخلك أو مبلغ ثابت، مع توزيعها على بنود بنسب تكتبها انت وهدف إجمالي اختياري.","sadaqah charity budget planner monthly percent صدقة ميزانية تخطيط نسبة دخل توزيع هدف"],
+    ["household-chores-schedule","util","جدول مهام البيت بالتناوب","وزّع مهام البيت على أفراد الأسرة بالتناوب طول الأسبوع، من قائمة أمثلة جاهزة قابلة للتعديل أو مهامك انت، قابل للنسخ والتحميل.","household chores schedule rotation family tasks جدول مهام بيت تناوب اسرة تنضيف توزيع"],
+    ["newborn-checklist-template","util","قائمة تجهيزات المولود الجديد","قائمة تجهيزات مولود منظمة بالأقسام قابلة للنسخ والتحميل، اختر الأقسام اللي تناسبك وزوّد بنودك — البنود أمثلة قابلة للتعديل.","newborn checklist template baby essentials قائمة مولود تجهيزات رضيع بيبي مستلزمات"],
+    ["travel-packing-checklist","util","قائمة تجهيز شنطة السفر","قائمة شنطة سفر بكميات ملابس محسوبة على عدد الأيام ونوع الرحلة، قابلة للنسخ والتحميل — البنود أمثلة قابلة للتعديل.","travel packing checklist suitcase trip شنطة سفر تجهيز قائمة ملابس رحلة حقيبة"],
+    ["school-supplies-checklist","util","قائمة مستلزمات المدرسة","مستلزمات مدرسية حسب المرحلة وعدد الطلاب بكميات إجمالية وميزانية اختيارية منك، قابلة للنسخ والتحميل — البنود أمثلة قابلة للتعديل.","school supplies checklist stationery students مستلزمات مدرسة ادوات كراسات اقلام شنطة طلاب"],
+    ["pocket-money-planner","util","مخطط مصروف الأولاد","خطط مصروف الأولاد الأسبوعي أو الشهري مع نسبة ادخار وهدف ادخار لكل طفل وإجمالي الخطة والسنة.","pocket money planner kids allowance saving مصروف اولاد اطفال ادخار اسبوعي شهري هدف"],
+    ["car-ownership-cost-calculator","util","حاسبة تكلفة امتلاك عربية","التكلفة الحقيقية لامتلاك عربيتك: فرق سعر الشراء والبيع زائد البنزين والصيانة والتأمين والترخيص — بالسنة والشهر والكيلومتر.","car ownership cost calculator total depreciation fuel maintenance تكلفة امتلاك عربية سيارة بنزين صيانة تأمين اهلاك"],
+    ["home-maintenance-planner","util","مخطط صيانة البيت الدورية","جدول صيانة بيت بمواعيد استحقاق محسوبة من تكرار كل مهمة، من أمثلة جاهزة قابلة للتعديل أو مهامك بآخر مرة اتعملت، قابل للنسخ والتحميل.","home maintenance planner schedule tasks reminder صيانة بيت دورية جدول مهام تكييف فلاتر مواعيد"],
+    ["grocery-list-budget-planner","util","قائمة مشتريات بميزانية","قائمة بقالة بأسعار تكتبها انت، بإجمالي ومجاميع أقسام وباقي الميزانية، قابلة للنسخ والتحميل CSV.","grocery list budget planner shopping prices قائمة مشتريات بقالة ميزانية اسعار سوبر ماركت طلبات"],
     ["color-converter","design","محول الألوان","HEX وRGB وHSL لأي لون مع معاينة فورية.","color converter hex rgb hsl لون تحويل"],
     ["palette-generator","design","مولّد لوحة ألوان","لوحة متناسقة من لون أساسي — اضغط أي لون لنسخه.","color palette generator scheme لوحة الوان تناسق"],
     ["gradient-generator","design","مولّد تدرج CSS","تدرج لوني بزاوية من اختيارك وكود CSS جاهز للنسخ.","gradient generator css linear تدرج الوان خلفية"],
@@ -428,6 +471,21 @@
     ["brand-color-checker","design","فاحص ألوان الهوية","الصق ألوان هويتك (كل لون في سطر باسمه) وهنفحص التكرار والألوان الشبه بعض وتوازن الغامق والفاتح والمحايد وتباين النص فوق كل لون — مع متغيرات CSS جاهزة.","brand color checker palette consistency identity audit فاحص الوان هوية اتساق لوحة تباين"],
     ["price-card-generator","design","بطاقة سعر وعرض لمتجر","بطاقة عرض 1080×1080 باسم المنتج والسعر قبل وبعد ونسبة خصم محسوبة تلقائيًا، مع صورة منتج اختيارية فوق — الأسعار اللي تكتبها هي اللي هتظهر، راجعها قبل النشر.","price card sale offer discount shop product بطاقة سعر عرض خصم متجر منتج تخفيض"],
     ["image-edge-sketch","design","تحويل صورة لرسم خطي تقريبي","استخراج حواف بسيط (Sobel) يحوّل صورتك لخطوط سوداء على أبيض أو العكس. تنبيه: ده تقريبي وبيبرز كل التفاصيل والضوضاء — مش رسم فني ولا تتبع فيكتور.","edge detection sketch line art sobel outline رسم خطي حواف سكتش خطوط صورة"],
+    ["reels-cover-template","design","غلاف ريلز 1080×1920","غلاف ريلز طولي بعنوان كبير وفرعي، بتدرج أو صورة خلفية اختيارية — العنوان محطوط بعيد عن مناطق واجهة المنصة فوق وتحت.","reels cover template thumbnail vertical غلاف ريلز صورة مصغرة طولي عنوان انستجرام تيك توك"],
+    ["story-template-generator","design","قالب ستوري","قالب ستوري 1080×1920 بتلاتة أنماط: اقتباس أو إعلان أو عرض، مع زر دعوة اختياري وصورة خلفية اختيارية.","story template generator instagram quote offer announce قالب ستوري انستجرام اقتباس عرض اعلان"],
+    ["carousel-slides-template","design","شريحة كاروسيل","شريحة واحدة من كاروسيل تعليمي أو تسويقي، برقم الشريحة وشريط تقدم — غيّر الرقم والنص وولّد كل شريحة لوحدها (حتى 20 شريحة).","carousel slide template instagram swipe شريحة كاروسيل انستجرام شرائح تعليمي تقدم"],
+    ["podcast-cover-generator","design","غلاف بودكاست","غلاف بودكاست مربع 1400 أو 3000 بكسل باسم البرنامج والمقدّم والحلقة، بتدرج أو صورة خلفية اختيارية.","podcast cover art generator square غلاف بودكاست مربع حلقة برنامج صوتي"],
+    ["event-poster-template","design","ملصق فعالية","ملصق فعالية باسمها وتاريخها ومكانها بمقاس طولي أو ستوري أو مربع — التاريخ نص حر زي ما تكتبه بالظبط.","event poster template flyer date place ملصق فعالية بوستر حدث تاريخ مكان دعوة"],
+    ["menu-template-generator","design","قالب قائمة طعام","قائمة أصناف وأسعار بصورة واحدة عرضها 1080 وارتفاعها حسب عدد الأصناف — حتى 12 صنف، كل صنف في سطر بصيغة الاسم | السعر.","menu template generator restaurant price list قالب قائمة طعام مطعم منيو اسعار اصناف"],
+    ["testimonial-card-generator","design","بطاقة رأي عميل","بطاقة مربعة 1080×1080 لرأي عميل مع نجوم واسمه ووصفه — النص زي ما تكتبه، ومسؤولية صدقه عليك.","testimonial card review stars customer بطاقة رأي عميل تقييم نجوم شهادة"],
+    ["photo-strip-generator","design","شريط صور","شريط صور زي كابينة التصوير: من صورتين لـ4 صور مربعة رأسي أو أفقي مع تعليق تحت — الصور بتتقص من المنتصف لمربعات.","photo strip booth collage vertical horizontal شريط صور كابينة تصوير صور متتالية"],
+    ["polaroid-frame-generator","design","إطار بولارويد","صورتك في إطار بولارويد أبيض بحافة سفلية واسعة وتعليق اختياري — الصورة بتتصغر لحد 1200 بكسل كحد أقصى.","polaroid frame instant photo caption white border اطار بولارويد صورة فورية تعليق ابيض"],
+    ["rounded-image-corners","design","زوايا صورة مدوّرة شفافة","دوّر زوايا صورتك وخلي اللي برّه الانحناء شفاف — الناتج PNG بس عشان الشفافية، والصورة بتتصغر لحد 2400 بكسل.","rounded corners transparent png radius image زوايا مدورة شفافة صورة انحناء"],
+    ["blur-background-fill","design","ملء الخلفية بتمويه","حط صورتك كاملة في مقاس جديد والفراغ حواليها يتملى بنسخة مموهة منها — بدل القص أو الأشرطة السوداء.","blur background fill fit portrait story no crop تمويه خلفية ملء فراغ صورة كاملة بدون قص"],
+    ["tiled-watermark-image","design","علامة مائية متكررة","علامة مائية نصية مكررة ومائلة على كل الصورة لحماية المعاينات — الصورة بتتصغر لحد 2400 بكسل، والعلامة مش حماية قانونية.","tiled watermark repeated diagonal protect preview علامة مائية متكررة مائلة حماية معاينة"],
+    ["css-scrollbar-generator","design","مولّد شريط تمرير CSS","شريط تمرير مخصص بعرض وألوان وانحناء من اختيارك — كود WebKit لمتصفحات كروم وسفاري والقياسي لفايرفوكس.","css scrollbar generator webkit custom thumb track شريط تمرير مخصص سكرول بار"],
+    ["css-loading-spinner-generator","design","مولّد مؤشر تحميل CSS","مؤشر تحميل CSS خالص: حلقة أو نقط أو أعمدة أو نبض، بحجم ولون وسرعة من اختيارك — مع كود HTML للاستخدام.","css loading spinner generator loader animation مؤشر تحميل لودر انتظار حركة"],
+    ["font-pairing-suggester","design","مقترح مزاوجة خطوط","اقتراحات مزاوجة خط عناوين مع خط نص حسب الاستخدام — قائمة ذوقية معلنة، والخطوط لازم تضيفها لمشروعك بنفسك.","font pairing suggester typography heading body مزاوجة خطوط خط عناوين نص تايبوجرافي"],
     ["vat-calculator","biz","حاسبة ضريبة القيمة المضافة","أضف الضريبة أو استخرجها — مصر 14% والسعودية 15% أو نسبة خاصة.","vat tax calculator ضريبة قيمة مضافة مصر سعودية"],
     ["discount-calculator","biz","حاسبة الخصم","السعر بعد الخصم وقيمة التوفير، أو السعر الأصلي من سعر نهائي.","discount calculator sale price خصم سعر تخفيض"],
     ["profit-margin","biz","حاسبة هامش الربح","الربح وهامشه من سعر البيع ونسبة الزيادة على التكلفة.","profit margin markup ربح هامش تكلفة بيع"],
@@ -489,6 +547,20 @@
     ["hiring-cost-calculator","biz","حاسبة تكلفة التوظيف","التكلفة الحقيقية للموظف في أول سنة: مرتب محمّل بأعباء بتدخلها بنفسك + توظيف وتأهيل ومعدات.","hiring cost calculator employee loaded cost تكلفة توظيف موظف مرتب أعباء تأهيل"],
     ["swot-analysis-template","biz","قالب تحليل SWOT تفاعلي","قالب تحليل SWOT: قوة وضعف وفرص وتهديدات، مع أسئلة بتربطهم ببعض لتحويلهم لخطة.","swot analysis template strengths weaknesses opportunities threats تحليل سوات قالب قوة ضعف فرص تهديدات"],
     ["consultant-hourly-rate-calculator","biz","حاسبة سعر ساعة استشاري","سعر ساعة ويوم استشاري من دخلك المستهدف وساعاتك القابلة للفوترة ومصاريفك واحتياطي ضرائب تقديري.","consultant hourly rate day rate calculator سعر ساعة استشاري يوم دخل مستهدف فوترة"],
+    ["youtube-content-plan-template","biz","قالب خطة محتوى يوتيوب","قالب خطة فيديوهات يوتيوب لأسابيع: محاور محتوى وصيغ متنوعة وقائمة تجهيز لكل فيديو.","youtube content plan template calendar videos channel خطة محتوى يوتيوب قالب فيديوهات قناة تقويم"],
+    ["reels-content-calendar-template","biz","قالب تقويم محتوى ريلز","قالب تقويم ريلز يومي لحد 30 يوم: محاور متناوبة وأفكار بدايات جاذبة وقواعد تنفيذ.","reels content calendar template instagram short video تقويم ريلز قالب محتوى انستجرام فيديو قصير"],
+    ["adsense-earnings-estimator-manual","biz","مقدّر أرباح AdSense (إدخال يدوي)","تقدير شهري ويومي وسنوي من مشاهدات وRPM انت بتدخلهم بنفسك — تقديري بإدخال يدوي، من غير أي وعد بأرباح.","adsense earnings estimator rpm manual revenue calculator أرباح ادسنس تقدير مشاهدات يوتيوب موقع"],
+    ["video-description-template","biz","قالب وصف فيديو","قالب وصف فيديو منظم: ملخص وفصول زمنية وروابط وهاشتاجات ودعوة إجراء.","video description template youtube chapters hashtags وصف فيديو قالب يوتيوب فصول هاشتاج"],
+    ["interview-questions-template","biz","قالب أسئلة مقابلة عمل","قالب أسئلة مقابلة حسب المسمى والمستوى والمهارات، مع نموذج تقييم سريع للمرشح.","interview questions template hiring candidate evaluation أسئلة مقابلة قالب توظيف مرشح تقييم"],
+    ["job-description-template","biz","قالب وصف وظيفي وإعلان توظيف","قالب إعلان وظيفة كامل: الدور والمسؤوليات والمتطلبات والمزايا وطريقة التقديم.","job description template posting hiring vacancy وصف وظيفي قالب إعلان توظيف وظيفة شاغرة"],
+    ["employee-onboarding-checklist","biz","قائمة تأهيل موظف جديد (قالب)","قالب قائمة تأهيل من قبل أول يوم لحد 90 يوم، بتواريخ محسوبة من تاريخ البدء وأدوات مطلوبة.","employee onboarding checklist template new hire 30 60 90 تأهيل موظف جديد قائمة قالب استقبال"],
+    ["ecommerce-return-rate-calculator","biz","حاسبة معدل مرتجعات التجارة الإلكترونية","معدل المرتجعات بالطلبات وبالقيمة وصافي المبيعات بعد المرتجعات لنفس الفترة.","ecommerce return rate calculator refunds orders معدل مرتجعات متجر إلكتروني استرجاع طلبات"],
+    ["cart-abandonment-calculator","biz","حاسبة معدل ترك سلة الشراء","معدل ترك السلة ومعدل إكمال الشراء وقيمة السلال المتروكة بمتوسط قيمة سلة بتدخله.","cart abandonment rate calculator checkout ecommerce ترك سلة شراء متجر إكمال طلب"],
+    ["average-order-value-calculator","biz","حاسبة متوسط قيمة الطلب AOV","متوسط قيمة الطلب من الإيراد وعدد الطلبات، والفجوة لهدف بتحدده وعدد المنتجات لكل طلب.","average order value aov calculator ecommerce متوسط قيمة الطلب متجر مبيعات"],
+    ["stock-days-cover-calculator","biz","حاسبة أيام تغطية المخزون","المخزون الحالي يكفي كام يوم بمتوسط بيعك اليومي، ونقطة إعادة الطلب وكمية مقترحة لهدف تغطية.","stock days cover inventory reorder point calculator أيام تغطية مخزون إعادة طلب بيع يومي"],
+    ["supplier-comparison-template","biz","قالب مقارنة موردين","قالب مقارنة موردين بتكلفة الوحدة شاملة الشحن عند الحد الأدنى، والأرخص والأسرع وأسئلة قبل القرار.","supplier comparison template landed cost sourcing مقارنة موردين قالب تكلفة وحدة شحن توريد"],
+    ["email-campaign-metrics-calculator","biz","حاسبة مؤشرات حملة بريد إلكتروني","معدلات الارتداد والفتح والنقر والتحويل وعائد الحملة من أرقام منصتك.","email campaign metrics open rate ctr ctor conversion roi حملة بريد مؤشرات فتح نقر تحويل"],
+    ["press-release-template","biz","قالب بيان صحفي","قالب بيان صحفي منظم: عنوان وملخص وتفاصيل وتصريح وتعريف بالجهة وتواصل إعلامي.","press release template media announcement بيان صحفي قالب إعلام إعلان خبر"],
     ["grade-percentage","edu","حاسبة المجموع والنسبة والتقدير","اكتب درجات موادك سطر لكل مادة، وخد المجموع والنسبة المئوية والتقدير العام وتقدير كل مادة.","grade percentage total marks result مجموع نسبة مئوية تقدير درجات نتيجة امتحان"],
     ["gpa-calculator","edu","حاسبة المعدل التراكمي GPA","معدل الفصل من المواد وساعاتها المعتمدة ونقاطها على نظام 4.0، مع المعدل التراكمي لو كتبت السابق.","gpa calculator cumulative credit hours معدل تراكمي ساعات معتمدة نقاط جامعة فصل"],
     ["study-schedule-generator","edu","مولّد جدول مذاكرة أسبوعي","جدول أسبوعي بيوزع ساعاتك المتاحة على المواد حسب صعوبة أو أولوية كل مادة — توزيع حسابي تقدر تعدّله.","study schedule planner timetable weekly جدول مذاكرة خطة اسبوعي تنظيم وقت مواد"],
@@ -523,6 +595,17 @@
     ["fractions-percent-drill","edu","تدريب كسور ونسب مئوية تفاعلي","تدريب تفاعلي على تبسيط الكسور وجمعها وتحويلها لنسب مئوية وحساب نسبة من عدد، بتصحيح فوري وشرح.","fractions percent drill simplify practice كسور نسب مئوية تدريب تبسيط جمع تحويل"],
     ["student-id-card-template","edu","مولّد بطاقة تعريف طالب (قالب)","بطاقة تعريف طالب بقالب كانفس وتحميل PNG ومكان فاضي للصورة — قالب، مش بطاقة رسمية.","student id card template generator بطاقة تعريف طالب قالب مدرسة تحميل"],
     ["study-days-remaining-planner","edu","حاسبة أيام دراسة متبقية وهدف يومي","كام يوم فاضل على الامتحان وكام درس أو صفحة لازم تخلصها في يوم المذاكرة والساعة.","study days remaining daily goal exam countdown plan أيام متبقية هدف يومي مذاكرة امتحان خطة"],
+    ["parent-teacher-meeting-template","edu","قالب اجتماع ولي أمر ومعلم","قالب اجتماع ولي أمر: جدول أعمال ونقاط قوة ومتابعة وأهداف وجدول خطوات بمسؤول وموعد.","parent teacher meeting template conference قالب اجتماع ولي أمر معلم طالب متابعة"],
+    ["student-progress-report-template","edu","قالب تقرير تقدم طالب","قالب تقرير تقدم: درجات المواد ونسبها والمجموع العام ونقاط القوة وخطوات التحسين — قالب، مش مستند رسمي.","student progress report template grades قالب تقرير تقدم طالب درجات مستوى"],
+    ["lesson-plan-template","edu","قالب خطة درس","قالب خطة درس بأهداف ووسائل وسير درس موزع بالدقائق على مدة الحصة وتقويم وتكليف.","lesson plan template teacher objectives قالب خطة درس تحضير معلم أهداف حصة"],
+    ["classroom-seating-planner","edu","مخطط جلوس فصل دراسي","أسماء الطلاب تتحول لشبكة جلوس صفوف ومقاعد، بنفس الترتيب أو بتوزيع عشوائي.","classroom seating planner chart grid students مخطط جلوس فصل مقاعد صفوف طلاب"],
+    ["random-student-picker","edu","اختيار طالب عشوائي","اختيار طالب أو أكتر عشوائيًا من قائمة الأسماء، من غير تكرار أو بتكرار مسموح.","random student picker name selector classroom اختيار طالب عشوائي أسماء فصل قرعة"],
+    ["homework-tracker-template","edu","قالب متابع واجبات منزلية","قالب جدول متابعة واجبات أسبوعي بالمواد وأيام الأسبوع لحد 8 أسابيع.","homework tracker template checklist weekly قالب متابع واجبات منزلية جدول أسبوعي"],
+    ["reading-log-template","edu","قالب سجل قراءة","قالب سجل قراءة يومي بهدف دقائق وتواريخ اختيارية وخانات للكتاب والصفحات وتوقيع ولي الأمر.","reading log template tracker minutes books قالب سجل قراءة متابعة كتب دقائق"],
+    ["exam-day-checklist","edu","قائمة يوم الامتحان","قائمة تجهيز ليوم الامتحان: الليلة اللي قبلها والصباح وداخل اللجنة وبعدها، مع إضافاتك الخاصة.","exam day checklist preparation test قائمة يوم الامتحان تجهيز اختبار مذاكرة"],
+    ["arabic-handwriting-practice-generator","edu","مولّد تدريب خط عربي","تدريب خط عربي على حرف أو كلمة أو جملة: نموذج وتفكيك حروف وسطور تتبع أو نسخ أو إملاء.","arabic handwriting practice generator tracing letters تدريب خط عربي كتابة حروف تتبع إملاء"],
+    ["math-worksheet-generator","edu","مولّد ورقة تدريبات رياضيات","ورقة مسائل حسابية بمفتاح إجابات: جمع وطرح وضرب وقسمة أو مختلط، ببذرة اختيارية لتكرار نفس الورقة.","math worksheet generator problems answers seed ورقة تدريبات رياضيات مسائل إجابات حساب"],
+    ["attendance-register-analyzer","edu","محلّل سجل حضور الطلاب","تحليل سجل حضور: نسبة الفصل وترتيب الطلاب والحضور الكامل ومين تحت حد الحضور المطلوب.","attendance register analyzer report absence late تحليل سجل حضور غياب تأخير طلاب"],
     ["tdee-calorie-calculator","health","حاسبة السعرات اليومية TDEE","سعرات الحفاظ على وزنك بمعادلة Mifflin-St Jeor وسعرات نقص أو زيادة معتدلة. حساب تقريبي إرشادي، مش نصيحة طبية.","tdee calorie calculator bmr mifflin maintenance deficit سعرات حرارية حرق وزن نشاط حفاظ نقص زيادة"],
     ["ideal-weight-calculator","health","حاسبة الوزن المثالي","وزنك المثالي التقريبي بمعادلات Devine وRobinson وMiller ونطاق BMI الصحي. حساب تقريبي إرشادي، مش نصيحة طبية.","ideal weight calculator devine robinson miller bmi وزن مثالي طول نطاق صحي"],
     ["daily-water-intake","health","حاسبة احتياج الماء اليومي","مية يومية تقريبية من وزنك ومجهودك والجو. حساب تقريبي إرشادي، مش نصيحة طبية.","daily water intake hydration liters احتياج ماء مياه شرب ترطيب لتر وزن"],
@@ -549,6 +632,15 @@
     ["vo2-max-cooper-test","health","تقدير VO2 Max باختبار كوبر","قدّر أقصى استهلاك أكسجين VO2 Max من المسافة اللي جريتها في 12 دقيقة بمعادلة كوبر التقريبية. حساب تقريبي إرشادي، مش نصيحة طبية.","vo2 max cooper test 12 minute run fitness اكسجين كوبر اختبار جري لياقة قلبية"],
     ["backpack-load-check","health","وزن الشنطة والحمل الآمن الإرشادي","وزن شنطتك كنسبة من وزن جسمك ومقارنته بنطاقات إرشادية شائعة لشنط المدرسة واليومية والمشي الطويل. حساب تقريبي إرشادي، مش نصيحة طبية.","backpack load weight safe percent body شنطة وزن حمل امن مدرسة ظهر نسبة جسم"],
     ["eye-break-20-20-20","health","استراحات عين ووضعية 20-20-20","مؤقّت قاعدة 20-20-20: كل 20 دقيقة شغل بص 20 ثانية لحاجة على بعد 20 قدم (6 متر)، مع تذكير بالوضعية والحركة. حساب تقريبي إرشادي، مش نصيحة طبية.","eye break 20-20-20 posture screen timer استراحة عين وضعية جلوس شاشة مؤقت حركة"],
+    ["fasting-hours-calculator-manual","health","حاسبة ساعات الصيام بمواقيت يدوية","احسب مدة الصيام وفترة الإفطار من وقتي فجر ومغرب تكتبهما انت بنفسك من مصدرك المحلي — الأداة مش بتحسب مواقيت. حساب تقريبي إرشادي، مش نصيحة طبية.","fasting hours calculator manual fajr maghrib ساعات صيام فجر مغرب يدوي مدة افطار"],
+    ["medication-schedule-template","health","قالب جدول مواعيد الأدوية","رتّب أدويتك وجرعاتك ومواعيدها زي ما هي مكتوبة في روشتتك بالظبط في جدول يومي قابل للنسخ والتحميل — الأداة مش بتقترح دواء ولا جرعة. حساب تقريبي إرشادي، مش نصيحة طبية.","medication schedule template doses reminder جدول ادوية مواعيد جرعات روشتة تنظيم"],
+    ["blood-pressure-log-analyzer","health","تحليل سجل قراءات الضغط (متوسطات فقط)","متوسطات وصفية لقراءات ضغطك اللي تكتبها: متوسط الانقباضي والانبساطي والنبض وأقل وأعلى قراءة — من غير أي تصنيف أو تشخيص. حساب تقريبي إرشادي، مش نصيحة طبية.","blood pressure log analyzer average systolic diastolic سجل ضغط قراءات متوسط انقباضي انبساطي نبض"],
+    ["blood-sugar-log-analyzer","health","تحليل سجل قراءات السكر (متوسطات فقط)","متوسطات وصفية لقراءات سكرك اللي تكتبها، إجمالًا وحسب وصفك انت لكل قراءة — من غير أي تصنيف أو تشخيص. حساب تقريبي إرشادي، مش نصيحة طبية.","blood sugar glucose log analyzer average سجل سكر قراءات متوسط جلوكوز صايم بعد الاكل"],
+    ["weight-trend-analyzer","health","تحليل اتجاه الوزن","اتجاه وزنك من قراءات مؤرخة تكتبها: التغير الكلي ومعدل الأسبوع بخط اتجاه حسابي وتوقع حسابي لأربع أسابيع. حساب تقريبي إرشادي، مش نصيحة طبية.","weight trend analyzer log slope weekly change اتجاه وزن سجل تغير معدل اسبوعي ميزان"],
+    ["menstrual-cycle-estimator","health","تقدير مواعيد الدورة الشهرية","مواعيد دورات جاية بتقدير حسابي من تاريخ آخر دورة وطول دورتك المعتاد اللي تدخليهما بنفسك. حساب تقريبي إرشادي، مش نصيحة طبية.","menstrual cycle estimator period tracker dates دورة شهرية تقدير مواعيد حيض تقويم"],
+    ["child-height-predictor","health","تقدير طول الطفل المتوقع","تقدير حسابي تقريبي لطول الطفل البالغ من طولي الأب والأم بمعادلة منتصف الوالدين، مع نطاق واسع. حساب تقريبي إرشادي، مش نصيحة طبية.","child height predictor mid parental adult height طول طفل متوقع والدين نمو قامة"],
+    ["calorie-deficit-planner","health","مخطط عجز السعرات اليدوي","خطط عجز سعرات من سعرات حفاظ تكتبها انت بنفسك، مع معدل نزول حسابي تقريبي ووزن نهاية متوقع. حساب تقريبي إرشادي، مش نصيحة طبية.","calorie deficit planner manual maintenance target عجز سعرات حفاظ هدف نزول وزن تخطيط"],
+    ["weekly-workout-volume-calculator","health","حاسبة حجم التمرين الأسبوعي","اجمع مجموعات وتكرارات وحجم أوزان تمرينك الأسبوعي من تمارين تكتبها انت، إجمالًا وحسب العضلة. حساب تقريبي إرشادي، مش نصيحة طبية.","weekly workout volume calculator sets reps tonnage حجم تمرين اسبوعي مجموعات تكرارات اوزان عضلات"],
     ["images-to-pdf","files","صور إلى PDF","اجمع حتى 30 صورة في ملف PDF واحد، كل صورة في صفحة — بيتبني على جهازك من غير أي مكتبات أو رفع. الصور بتتعاد ترميزها JPEG جوه الـPDF، فالشفافية بتتملّى أبيض ومفيش طبقة نص قابلة للبحث.","images to pdf convert jpg png pdf صور تحويل ملف صفحات"],
     ["csv-tsv-converter","files","تحويل CSV وTSV","حوّل الجداول بين فواصل الفاصلة (CSV) وفواصل التاب (TSV) مع الحفاظ على الخلايا المقتبسة اللي فيها فواصل أو أسطر.","csv tsv converter tab comma spreadsheet تحويل جدول فواصل تاب اكسل"],
     ["merge-text-files","files","دمج ملفات نصية","ادمج حتى 30 ملفًا نصيًا (txt وmd وcsv وlog) في ملف واحد، بعناوين بأسماء الملفات أو فواصل أو من غير فواصل.","merge text files combine join txt دمج ملفات نصية تجميع"],
@@ -571,6 +663,14 @@
     ["html-file-text-extractor","files","استخراج نص من ملف HTML","ارفع ملف HTML وخد نصه الصافي من غير وسوم وسكربتات وستايلات، مع عنوان الصفحة وعدد الروابط — مستخرج مبسّط، والمحتوى اللي بيتبني بـ JavaScript مش هيظهر.","html to text extractor strip tags استخراج نص ملف وسوم صفحة"],
     ["text-file-shrinker","files","تقليص ملف نصي بإزالة الفراغات","قلّص حجم ملف نصي بإزالة الفراغات الزائدة (مسافات آخر الأسطر، أسطر فاضية مكررة، نهايات CRLF) مع تقرير قبل/بعد ونسبة التوفير — ده مش ضغط ZIP، إزالة فراغات بس.","shrink text file whitespace minify reduce size تقليص ملف نصي فراغات حجم تصغير"],
     ["csv-splitter","files","تقسيم CSV لأجزاء","قسّم ملف CSV كبير لأجزاء بعدد صفوف تختاره، وصف العناوين بيتكرر في أول كل جزء عشان كل جزء يفتح لوحده في Excel — الناتج ملف واحد فيه الأجزاء معنونة (مش ZIP).","split csv parts chunks rows تقسيم جدول اجزاء صفوف اكسل"],
+    ["csv-column-extractor","files","استخراج أعمدة من CSV","ارفع ملف CSV واستخرج أعمدة معينة بس بأسمائها أو أرقامها (بالترتيب اللي تكتبه) في ملف CSV جديد جاهز لـ Excel.","csv column extractor select columns pick استخراج اعمدة جدول اختيار اكسل"],
+    ["csv-row-filter","files","فلترة صفوف CSV بشرط","ارفع ملف CSV وفلتر صفوفه بشرط على عمود واحد: يحتوي، يساوي، يبدأ بـ، أكبر/أصغر رقميًا، فاضي/مش فاضي — والناتج CSV بالعناوين.","csv row filter condition where search فلترة صفوف جدول شرط بحث تصفية"],
+    ["json-keys-paths-extractor","files","مستخرج مفاتيح ومسارات JSON","ارفع ملف JSON وطلّع خريطة كاملة بمساراته ($.user.name) وأنواع قيمها، عشان تفهم بنية أي API أو ملف إعدادات بسرعة.","json keys paths extractor structure map مستخرج مفاتيح مسارات بنية جيسون خريطة"],
+    ["srt-vtt-converter","files","محول ترجمة SRT وVTT","حوّل ملف ترجمة بين SRT وVTT في الاتجاهين (أو كشف تلقائي من الملف): توقيتات مظبوطة، ترقيم SRT، وترويسة WEBVTT.","srt vtt converter subtitles convert محول ترجمة تحويل توقيتات فيديو"],
+    ["ini-json-converter","files","محول INI وJSON","حوّل ملف إعدادات INI لأقسام ومفاتيح في JSON والعكس، مع تقرير بالأقسام والمفاتيح والمكرر والمتجاهل.","ini json converter config settings محول اعدادات اقسام مفاتيح تحويل"],
+    ["log-file-analyzer","files","محلّل ملفات السجل Log","ارفع ملف سجل وحلّله: عدد الأخطاء والتحذيرات والمعلومات، النطاق الزمني، أكثر الرسائل تكرارًا، وعيّنة من أسطر الأخطاء.","log file analyzer errors warnings parse محلل ملفات سجل اخطاء تحذيرات تكرار"],
+    ["eml-headers-parser","files","قارئ ترويسات إيميل EML (مبسّط)","ارفع ملف إيميل .eml واقرأ ترويساته: من، إلى، الموضوع (حتى لو مشفر MIME)، التاريخ وعدد محطات الاستلام — من غير جسم الرسالة أو المرفقات.","eml headers parser email mime subject قارئ ترويسات ايميل موضوع مرسل ملف"],
+    ["ics-events-parser","files","قارئ أحداث تقويم ICS","ارفع ملف تقويم .ics واعرض أحداثه مرتبة بالتاريخ: العنوان والبداية والنهاية والمكان والوصف، مع تنبيه للأحداث المتكررة.","ics calendar events parser ical قارئ احداث تقويم مواعيد اجتماعات"],
 /*__INDEX_END__*/
   ];
   var INDEX = INDEX_RAW.map(function (r) {
@@ -582,6 +682,49 @@
     return String(s || '').toLowerCase()
       .replace(/[\u064B-\u0652\u0640]/g, '')
       .replace(/[إأآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي');
+  }
+  /* Arabic colloquial search synonyms: searching بالعامية يوصل للأداة
+     (e.g. مرتب -> راتب, تصغير -> ضغط, لينك -> رابط). Groups are
+     bidirectional; every term is normalized the same way as the query. */
+  var SYNONYM_GROUPS = [
+    ['صورة','صور','صوره','فوتو'], ['فاتورة','فواتير'], ['راتب','مرتب','رواتب','مرتبات'],
+    ['ضغط','تصغير','ضاغط','مضغوط'], ['حاسبة','حساب','احسب','حاسبه'],
+    ['تحويل','محول','حول','تحويلات'], ['مولد','انشاء','صانع','توليد'],
+    ['قالب','قوالب','نموذج','نماذج'], ['جدول','جداول'], ['دراسة','مذاكرة','تعليم','دراسه'],
+    ['امتحان','اختبار','امتحانات'], ['صحة','صحي','صحه'], ['وزن','تخسيس','دايت','رجيم'],
+    ['سعرات','كالوري','كالورى'], ['فلوس','مصاريف','ميزانية','مصروفات'],
+    ['متجر','تسوق','بيع','محل'], ['فيديو','ريلز','يوتيوب','فيديوهات'],
+    ['باسورد','password','سرية'], ['رابط','لينك','url','روابط'],
+    ['ملف','ملفات'], ['نص','نصوص','كتابة','كتابه'], ['لون','الوان','ألوان'],
+    ['خط','فونت','خطوط'], ['طفل','اطفال','أطفال','ابني','رضيع'],
+    ['معلم','مدرس','استاذ','أستاذ'], ['طالب','طلاب','تلميذ','تلاميذ'],
+    ['رمضان','صيام','فطار','سحور','إمساكية','امساكية'], ['قرآن','قران','حفظ','مصحف'],
+    ['سيارة','عربية','عربيه','سيارات'], ['بيت','منزل','شقة','شقه'],
+    ['سفر','رحلة','اجازة','إجازة','رحله'], ['شغل','عمل','وظيفة','وظيفه'],
+    ['اجتماع','ميتينج','اجتماعات'], ['عميل','عملاء','زبون','زباين'],
+    ['سعر','تسعير','اسعار','أسعار'], ['خصم','تخفيض','عرض','عروض'],
+    ['ضريبة','ضرايب','ضرائب'], ['هاتف','موبايل','جوال','تليفون'],
+    ['برمجة','كود','مطور','برمجه'], ['تصميم','ديزاين'], ['تسويق','اعلان','إعلان','اعلانات'],
+    ['محتوى','بوست','منشور','محتوي'], ['صوت','اوديو','صوتيات'],
+    ['ترجمة','ترجم','ترجمه'], ['وقت','زمن','موعد','مواعيد'],
+    ['عمر','سن','أعمار'], ['اكل','طعام','وصفة','مطبخ','أكل'],
+    ['نوم','ارق','أرق'], ['رياضة','تمرين','جيم','رياضه','تمارين'],
+    ['ماء','مياه','شرب','ميه'], ['دواء','علاج','ادوية','أدوية'],
+    ['مدرسة','مدرسه','مدارس'], ['جامعة','جامعه','كلية','كليه'],
+    ['شهادة','شهاده','تقدير'], ['بطاقة','بطاقه','كارت'],
+    ['هدية','هديه','هدايا'], ['عيد','اعياد','أعياد'],
+    ['زكاة','زكاه','صدقة','صدقه','فطرة','فطره'],
+    ['قائمة','قائمه','قوائم','لستة','لسته'], ['مصروف','مصاريف الجيب'],
+    ['أدسنس','ادسنس','adsense','ارباح','أرباح'], ['قناة','قناه','قنوات']
+  ];
+  var SYNONYMS = {};
+  SYNONYM_GROUPS.forEach(function (group) {
+    var norm = group.map(normalizeSearch);
+    norm.forEach(function (term) { SYNONYMS[term] = norm; });
+  });
+  function expandSearchWord(word) {
+    var w = normalizeSearch(word);
+    return SYNONYMS[w] ? SYNONYMS[w].slice() : [w];
   }
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -618,6 +761,19 @@
     };
     var favorites = store.get('aibox-tools-favorites');
     var recents = store.get('aibox-tools-recents');
+    /* usage counter for «الأكثر استخدامًا عندك» — localStorage only,
+       on-device, never sent anywhere. */
+    var usage = (function () {
+      try {
+        var v = JSON.parse(localStorage.getItem('aibox-tools-usage') || '{}');
+        return (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
+      } catch (e) { return {}; }
+    })();
+    function usageCount(id) { return Number(usage[id]) || 0; }
+    function topUsedIds() {
+      return Object.keys(usage).filter(function (id) { return usageCount(id) > 0; })
+        .sort(function (a, b) { return usageCount(b) - usageCount(a); });
+    }
     function isFav(id) { return favorites.indexOf(id) >= 0; }
     function toggleFav(id) {
       if (isFav(id)) favorites = favorites.filter(function (x) { return x !== id; });
@@ -628,6 +784,8 @@
     function pushRecent(id) {
       recents = [id].concat(recents.filter(function (x) { return x !== id; })).slice(0, 12);
       store.set('aibox-tools-recents', recents);
+      usage[id] = usageCount(id) + 1;
+      try { localStorage.setItem('aibox-tools-usage', JSON.stringify(usage)); } catch (e) {}
       renderChips();
     }
 
@@ -661,10 +819,12 @@
       var cats = CATEGORIES.slice();
       if (favorites.length) cats.push({ id: 'fav', name: 'المفضلة ★' });
       if (recents.length) cats.push({ id: 'recent', name: 'استخدمتها مؤخرًا' });
+      if (topUsedIds().length) cats.push({ id: 'top', name: 'الأكثر استخدامًا عندك' });
       cats.forEach(function (cat) {
         var n = cat.id === 'all' ? INDEX.length
           : cat.id === 'fav' ? favorites.length
           : cat.id === 'recent' ? recents.length
+          : cat.id === 'top' ? topUsedIds().length
           : INDEX.filter(function (t) { return t.cat === cat.id; }).length;
         var chip = el('button', 'tools-chip' + (state.cat === cat.id ? ' active' : ''));
         chip.type = 'button';
@@ -673,6 +833,11 @@
         chip.appendChild(el('span', 'n', '(' + n + ')'));
         chip.addEventListener('click', function () {
           state.cat = cat.id;
+          /* shareable category link: #tools?cat=<id> (real categories only) */
+          if (CATEGORIES.some(function (c) { return c.id === cat.id; })) {
+            history.replaceState(null, '', location.pathname + location.search +
+              (cat.id === 'all' ? '#tools' : '#tools?cat=' + cat.id));
+          }
           if (CATEGORIES.some(function (c) { return c.id === cat.id; }) && cat.id !== 'all') {
             loadCategory(cat.id).catch(function () {}); /* warm the module on filter */
           }
@@ -681,22 +846,46 @@
         });
         chipsWrap.appendChild(chip);
       });
+      if (topUsedIds().length) {
+        var resetBtn = el('button', 'tools-chip tools-reset-usage', 'صفّر عدّاد الاستخدام');
+        resetBtn.type = 'button';
+        resetBtn.setAttribute('aria-label', 'تصفير عدّاد الأكثر استخدامًا على هذا الجهاز');
+        resetBtn.addEventListener('click', function () {
+          usage = {};
+          try { localStorage.removeItem('aibox-tools-usage'); } catch (e) {}
+          if (state.cat === 'top') state.cat = 'all';
+          renderChips(); renderGrid();
+        });
+        chipsWrap.appendChild(resetBtn);
+      }
     }
     renderChips();
-      if (state.cat !== 'all' && tool.cat !== state.cat) return false;
     function matches(tool) {
       if (state.cat === 'fav' && !isFav(tool.id)) return false;
       if (state.cat === 'recent' && recents.indexOf(tool.id) < 0) return false;
-      if (state.cat !== 'all' && state.cat !== 'fav' && state.cat !== 'recent' && tool.cat !== state.cat) return false;
+      if (state.cat === 'top' && usageCount(tool.id) <= 0) return false;
+      if (state.cat !== 'all' && state.cat !== 'fav' && state.cat !== 'recent' && state.cat !== 'top' && tool.cat !== state.cat) return false;
       if (!state.query) return true;
       var hay = normalizeSearch(tool.name + ' ' + tool.desc + ' ' + tool.keywords + ' ' + CAT_NAME[tool.cat]);
-      return normalizeSearch(state.query).split(/\s+/).filter(Boolean).every(function (w) { return hay.indexOf(w) >= 0; });
+      var hayTokens = hay.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+      return normalizeSearch(state.query).split(/\s+/).filter(Boolean).every(function (w) {
+        var syns = expandSearchWord(w);
+        if (syns.length > 1) {
+          /* synonym words match whole tokens only, so مرتب does not
+             drag in مرتبة/مرتبط, while راتب/مرتب keywords still hit */
+          return syns.some(function (syn) { return hayTokens.indexOf(syn) >= 0; });
+        }
+        return hay.indexOf(w) >= 0;
+      });
     }
     function renderGrid() {
       grid.replaceChildren();
       var visible = INDEX.filter(matches);
       if (state.cat === 'recent') {
         visible.sort(function (a, b) { return recents.indexOf(a.id) - recents.indexOf(b.id); });
+      }
+      if (state.cat === 'top') {
+        visible.sort(function (a, b) { return usageCount(b.id) - usageCount(a.id); });
       }
       visible.forEach(function (tool) {
         var card = el('div', 'tool-card');
@@ -737,6 +926,23 @@
     }
     renderGrid();
 
+    /* copy shareable link for the current category/section */
+    var copySectionBtn = section.querySelector('[data-tools-copy-section]');
+    if (copySectionBtn) {
+      copySectionBtn.addEventListener('click', function () {
+        var isRealCat = CATEGORIES.some(function (c) { return c.id === state.cat; }) && state.cat !== 'all';
+        var link = location.origin + location.pathname + (isRealCat ? '#tools?cat=' + state.cat : '#tools');
+        var original = copySectionBtn.textContent;
+        function done(ok) {
+          copySectionBtn.textContent = ok ? 'اتنسخ الرابط ✓' : link;
+          setTimeout(function () { copySectionBtn.textContent = original; }, 2200);
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(link).then(function () { done(true); }, function () { done(false); });
+        } else done(false);
+      });
+    }
+
     /* ---------- workspace ---------- */
     var current = null; /* {tool, values(), result} */
     var cleanups = [];
@@ -751,7 +957,9 @@
       state.openId = null;
       current = null;
       if (/^#tools\//.test(location.hash)) {
-        history.replaceState(null, '', location.pathname + location.search + '#tools');
+        var keepCat = CATEGORIES.some(function (c) { return c.id === state.cat; }) && state.cat !== 'all';
+        history.replaceState(null, '', location.pathname + location.search +
+          (keepCat ? '#tools?cat=' + state.cat : '#tools'));
       }
     }
     document.addEventListener('keydown', function (e) {
@@ -1360,12 +1568,23 @@
 
     /* deep links: #tools/<id> opens the tool directly; #tools stays the section */
     function openFromHash() {
-      var m = /^#tools\/(.+)$/.exec(location.hash || '');
-      if (!m) return false;
-      var meta = INDEX.filter(function (t) { return t.id === decodeURIComponent(m[1]); })[0];
-      if (!meta) return false;
-      if (state.openId !== meta.id) openTool(meta);
-      return true;
+      var hash = location.hash || '';
+      var m = /^#tools\/(.+)$/.exec(hash);
+      if (m) {
+        var meta = INDEX.filter(function (t) { return t.id === decodeURIComponent(m[1]); })[0];
+        if (!meta) return false;
+        if (state.openId !== meta.id) openTool(meta);
+        return true;
+      }
+      var cm = /^#tools\?cat=([a-z]+)$/.exec(hash);
+      if (cm && CATEGORIES.some(function (c) { return c.id === cm[1]; })) {
+        state.cat = cm[1];
+        if (cm[1] !== 'all') loadCategory(cm[1]).catch(function () {});
+        renderChips(); renderGrid();
+        section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return true;
+      }
+      return false;
     }
     window.addEventListener('hashchange', function () {
       if (!openFromHash() && location.hash === '#tools' && state.openId) closeWorkspace();
@@ -1374,5 +1593,6 @@
   }
 
 
-  return { INDEX: INDEX, CATEGORIES: CATEGORIES, CAT_NAME: CAT_NAME, helpers: HELPERS, mount: mount };
+  return { INDEX: INDEX, CATEGORIES: CATEGORIES, CAT_NAME: CAT_NAME, helpers: HELPERS, mount: mount,
+    normalizeSearch: normalizeSearch, expandSearchWord: expandSearchWord, SYNONYM_GROUPS: SYNONYM_GROUPS };
 });
