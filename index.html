@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="tools.css">
 <style>
 :root{
   --ink:#12283A; --wood:#5B3B2A; --light:#F2D98B; --paper:#FBF8F1;
@@ -273,6 +274,7 @@ body.assistant-open{overflow:hidden}
     </a>
     <nav class="nav-links">
       <a href="#features">ماذا تحصل</a>
+      <a href="#tools">الأدوات</a>
       <a href="#professions">لمن AI BOX؟</a>
       <a href="#pricing">الباقات</a>
       <a href="#models">النماذج</a>
@@ -303,6 +305,7 @@ body.assistant-open{overflow:hidden}
     <div class="hero-cta">
       <a class="btn" href="#join">احجز مكانك في قائمة الانتظار</a>
       <a class="btn btn-ghost" href="#try" data-open-assistant>جرّب المساعد مجانًا</a>
+      <a class="btn btn-ghost" href="#tools">جرّب 36 أداة مجانية</a>
     </div>
     <p class="hero-note">من غير دفع الآن — سجّل اهتمامك وهنكلمك على واتساب عند فتح باب العضوية.</p>
     <div class="stats">
@@ -371,6 +374,36 @@ body.assistant-open{overflow:hidden}
         <p>دروس قصيرة عملية، جلسات تدريب جماعية، ودعم فني يرد عليك بالعربي ويساعدك تختار الأداة المناسبة لكل مهمة.</p>
       </div>
     </div>
+  </div>
+</section>
+
+
+<!-- الأدوات المجانية -->
+<section id="tools">
+  <div class="wrap">
+    <div class="tools-head">
+      <span class="tools-badge"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" fill="#12283A"/><rect x="13" y="3" width="8" height="8" fill="#5B3B2A"/><rect x="3" y="13" width="8" height="8" fill="#5B3B2A"/><rect x="13" y="13" width="8" height="8" fill="#12283A"/></svg>جديد في AI BOX</span>
+      <h2>36 أداة مجانية… <span class="accent">تشتغل على جهازك</span></h2>
+      <p class="sub">أدوات يومية للنصوص والمطوّرين والتصميم والأعمال: عدّاد كلمات، تنسيق JSON، فلاتر صور، حاسبات ضريبة وخصم وروابط واتساب وUTM وغيرها. كلها مجانية وبتشتغل داخل متصفحك — ملفاتك لا تغادر جهازك، وبدون تسجيل.</p>
+    </div>
+    <div class="tools-proof">
+      <span><svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7" fill="none" stroke="#5B3B2A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>36 أداة مجانية</span>
+      <span><svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7" fill="none" stroke="#5B3B2A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>تعمل داخل متصفحك</span>
+      <span><svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7" fill="none" stroke="#5B3B2A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>ملفاتك لا تغادر جهازك</span>
+      <span><svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7" fill="none" stroke="#5B3B2A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>بدون تسجيل</span>
+    </div>
+    <div class="tools-toolbar">
+      <div class="tools-search">
+        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="#5B3B2A" stroke-width="2.4"/><path d="m16.5 16.5 4.5 4.5" stroke="#5B3B2A" stroke-width="2.4" stroke-linecap="round"/></svg>
+        <input type="search" data-tools-search placeholder="دوّر على أداة… مثال: ضريبة، JSON، كلمة سر، صورة" aria-label="ابحث في الأدوات المجانية">
+      </div>
+      <div class="tools-chips" data-tools-chips role="group" aria-label="تصفية الأدوات حسب الفئة"></div>
+      <p class="tools-count" data-tools-count aria-live="polite"></p>
+    </div>
+    <div class="tools-grid" data-tools-grid></div>
+    <p class="tools-empty" data-tools-empty hidden>مفيش أداة مطابقة لبحثك — جرّب كلمة تانية أو امسح الفلاتر.</p>
+    <div class="tools-workspace" data-tools-workspace hidden></div>
+    <noscript><p class="tools-empty">الأدوات المجانية محتاجة تفعيل JavaScript في متصفحك عشان تشتغل على جهازك.</p></noscript>
   </div>
 </section>
 
@@ -1678,5 +1711,6 @@ html[data-theme="dark"] .eyebrow{color:var(--light)}
   document.addEventListener('keydown',function(e){if(e.key==='Escape')panel.classList.remove('open');});
 })();
 </script>
+<script src="tools.js"></script>
 </body>
 </html>
